@@ -4,8 +4,8 @@ import { clamp, lerp } from './noise.js';
 // Física arcade del vehículo. No toca nada gráfico: recibe entradas, avanza a paso fijo
 // y su estado (pos, vel, yaw...) es serializable -> base para el multijugador.
 
-const G = 27; // gravedad "arcade": más que la real para que el auto pese y caiga firme
-const ENGINE = 16; // aceleración del motor (m/s²)
+const G = 24; // gravedad "arcade": más que la real para que el auto pese y caiga firme
+const ENGINE = 17; // aceleración del motor (m/s²)
 const BRAKE = 34;
 const REVERSE = 8;
 const MAX_REVERSE = 12;
@@ -55,7 +55,7 @@ export class CarSim {
     const n = T.normalAt(pos.x, pos.z, this.normal);
 
     // El volante no es instantáneo.
-    this.steer += (inp.steer - this.steer) * Math.min(1, dt * 5);
+    this.steer += (inp.steer - this.steer) * Math.min(1, dt * 6.5);
 
     if (this.contact) {
       this.airTime = 0;
@@ -101,7 +101,7 @@ export class CarSim {
       let target = -(vF / WHEELBASE) * Math.tan(this.steer * maxAngle);
       const lim = (inp.handbrake ? 34 : 17) / Math.max(speed, 1);
       target = clamp(target, -lim, lim) * (inp.handbrake ? 1.35 : 1);
-      this.yawRate += (target - this.yawRate) * Math.min(1, dt * 6); // inercia al girar
+      this.yawRate += (target - this.yawRate) * Math.min(1, dt * 8.5); // inercia al girar
     } else {
       // En el aire: un poco de control para "acomodar" el auto.
       this.airTime += dt;

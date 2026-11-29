@@ -3,44 +3,135 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { clamp } from './noise.js';
 import { part, B } from './geom.js';
 
-// Modelo low-poly de una camioneta de desierto (diseño propio) + animación visual.
-// Toda la carrocería es UNA malla con colores por vértice (1 draw call) y 4 ruedas.
+// Camioneta de desierto tipo "trophy truck" (diseño propio), low-poly.
+// Carrocería = 1 malla (colores por vértice) + 1 malla de luces + calcomanías + 4 ruedas + 4 amortiguadores.
 
-const WHEEL_R = 0.55;
+const WHEEL_R = 0.58;
+const W = 2.1; // ancho de carrocería
+const WX = 1.2; // posición lateral de las ruedas
+const WZ = 1.75; // posición longitudinal de los ejes
+const V = (x, y, z) => new THREE.Vector3(x, y, z);
+
+// ---------- utilidades de modelado ----------
+
+/** Extruye un perfil lateral (puntos [z, y]) a lo ancho del auto. */
+function sideExtrude(list, pts, width, hex, bevel = 0.04) {
+  const shape = new THREE.Shape(pts.map(([z, y]) => new THREE.Vector2(z, y)));
+  const geo = new THREE.ExtrudeGeometry(shape, {
+    depth: width - bevel * 2, bevelEnabled: bevel > 0, bevelThickness: bevel, bevelSize: bevel, bevelSegments: 1,
+  });
+  geo.translate(0, 0, -(width - bevel * 2) / 2);
+  geo.rotateY(-Math.PI / 2); // x del perfil -> eje longitudinal (z) del auto
+  return part(list, geo, hex);
+}
+
+/** Tubo entre dos puntos. */
+function tube(list, a, b, r, hex, seg = 6) {
+  const dir = new THREE.Vector3().subVectors(b, a);
+  const g = new THREE.CylinderGeometry(r, r, dir.length(), seg);
+  g.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(V(0, 1, 0), dir.normalize()));
+  const m = a.clone().add(b).multiplyScalar(0.5);
+  return part(list, g, hex, m.x, m.y, m.z);
+}
+
+/** Placa plana entre dos puntos del perfil ([z, y]), con ancho en x. */
+function slab(list, [z1, y1], [z2, y2], width, thick, hex, x = 0, out = 0) {
+  const dz = z2 - z1, dy = y2 - y1, len = Math.hypot(dz, dy);
+  const nY = dz / len, nZ = -dy / len; // normal hacia "afuera"
+  return part(list, B(width, thick, len), hex, x, (y1 + y2) / 2 + nY * out, (z1 + z2) / 2 + nZ * out, Math.atan2(-dy, dz));
+}
+
+function tireGeo() {
+  const prof = [[0.36, -0.25], [0.5, -0.27], [0.56, -0.21], [WHEEL_R, -0.08], [WHEEL_R, 0.08], [0.56, 0.21], [0.5, 0.27], [0.36, 0.25]]
+    .map(([r, y]) => new THREE.Vector2(r, y));
+  return new THREE.LatheGeometry(prof, 18);
+}
 
 let wheelGeo = null;
 function getWheelGeo() {
   if (wheelGeo) return wheelGeo;
-  const parts = [];
-  const tire = new THREE.CylinderGeometry(WHEEL_R, WHEEL_R, 0.45, 12);
-  tire.rotateZ(Math.PI / 2);
-  part(parts, tire, 0x1b1b1b, 0, 0, 0);
-  const hub = new THREE.CylinderGeometry(0.25, 0.25, 0.47, 6);
-  hub.rotateZ(Math.PI / 2);
-  part(parts, hub, 0x9aa0a6, 0, 0, 0);
-  return (wheelGeo = mergeGeometries(parts));
+  const p = [];
+  part(p, tireGeo(), 0x1c1c1e);
+  part(p, new THREE.CylinderGeometry(0.37, 0.37, 0.3, 10), 0x6f767e); // llanta (hundida)
+  part(p, new THREE.CylinderGeometry(0.39, 0.39, 0.05, 10), 0x2a2a2e, 0, 0.21, 0); // aro beadlock
+  part(p, new THREE.CylinderGeometry(0.39, 0.39, 0.05, 10), 0x2a2a2e, 0, -0.21, 0);
+  part(p, new THREE.CylinderGeometry(0.11, 0.13, 0.48, 6), 0x2a2a2e); // maza
+  for (let k = 0; k < 5; k++) { // rayos
+    const a = (k / 5) * Math.PI * 2;
+    const g = B(0.08, 0.36, 0.3);
+    g.translate(0, 0, 0.18);
+    g.rotateY(a);
+    part(p, g, 0xb9c0c8);
+  }
+  const geo = mergeGeometries(p);
+  geo.rotateZ(Math.PI / 2); // eje de la rueda = x
+  return (wheelGeo = geo);
 }
 
 function bodyGeometry(paint, accent) {
   const p = [];
-  const white = accent, dark = 0x26262a, glass = 0x22303a, metal = 0x9aa0a6;
-  part(p, B(1.9, 0.45, 4.9), dark, 0, 0.95, 0); // chasis
-  part(p, B(2.25, 0.55, 2.6), paint, 0, 1.35, -0.15); // carrocería
-  part(p, B(2.1, 0.4, 1.7), paint, 0, 1.28, 1.95, 0.08); // capó
-  part(p, B(2.15, 0.12, 0.5), white, 0, 1.18, 2.75); // paragolpes
-  part(p, B(1.85, 0.75, 1.5), glass, 0, 1.98, 0.05); // cabina
-  part(p, B(1.9, 0.1, 1.6), white, 0, 2.4, 0.05); // techo
-  part(p, B(2.28, 0.18, 2.62), white, 0, 1.5, -0.15); // franja
-  part(p, B(2.0, 0.35, 1.9), paint, 0, 1.25, -2.1); // caja
-  for (const x of [-0.85, 0.85]) part(p, B(0.1, 0.1, 2.0), metal, x, 1.95, -1.55, -0.35); // jaula
-  const spare = new THREE.CylinderGeometry(0.5, 0.5, 0.35, 10);
-  part(p, spare, 0x1b1b1b, 0, 1.55, -2.1);
-  part(p, B(1.7, 0.16, 0.16), dark, 0, 2.52, 0.7); // barra de luces
-  part(p, B(1.5, 0.1, 0.06), 0xfff2b0, 0, 2.52, 0.79);
-  for (const [x, z] of [[-1.15, 1.75], [1.15, 1.75], [-1.15, -1.75], [1.15, -1.75]]) part(p, B(0.55, 0.12, 1.4), dark, x, 1.32, z);
+  const dark = 0x232326, glass = 0x1d2a33, metal = 0x9aa1a8, trim = 0x3a3a3f;
+
+  // Silueta principal: caja trasera, cabina, parabrisas, capó y trompa.
+  sideExtrude(p, [[-2.55, 0.85], [-2.6, 1.42], [-0.78, 1.48], [-0.62, 2.32], [0.42, 2.38], [1.3, 1.66], [2.4, 1.4], [2.8, 1.12], [2.6, 0.85]], W, paint, 0.05);
+  // Zócalo oscuro y franja de color.
+  sideExtrude(p, [[-2.62, 0.8], [-2.62, 1.0], [2.66, 1.0], [2.56, 0.8]], W + 0.04, trim, 0);
+  sideExtrude(p, [[-2.62, 1.06], [-2.62, 1.16], [2.62, 1.16], [2.66, 1.06]], W + 0.05, accent, 0);
+  // Ventanas laterales, parabrisas y luneta.
+  sideExtrude(p, [[-0.5, 1.72], [-0.42, 2.22], [0.36, 2.27], [1.1, 1.72]], W + 0.05, glass, 0);
+  slab(p, [0.4, 2.35], [1.25, 1.68], W - 0.3, 0.04, glass, 0, 0.04);
+  slab(p, [-0.66, 2.25], [-0.71, 1.85], W - 0.5, 0.04, glass, 0, 0.04);
+  // Franjas sobre techo y capó.
+  for (const x of [-0.28, 0.28]) {
+    slab(p, [-0.6, 2.33], [0.42, 2.39], 0.22, 0.03, accent, x, 0.04);
+    slab(p, [1.35, 1.65], [2.38, 1.41], 0.22, 0.03, accent, x, 0.05);
+  }
+  // Toma de aire en el capó y parrilla.
+  slab(p, [1.6, 1.62], [2.05, 1.52], 0.7, 0.12, dark, 0, 0.08);
+  part(p, B(1.3, 0.24, 0.06), dark, 0, 1.0, 2.7);
+  // Chasis, cubre-cárter y paragolpes tubular.
+  part(p, B(1.6, 0.26, 4.7), dark, 0, 0.78, 0);
+  slab(p, [2.25, 0.62], [2.95, 0.95], 1.3, 0.06, metal);
+  tube(p, V(-1.0, 1.02, 2.95), V(1.0, 1.02, 2.95), 0.06, metal);
+  for (const x of [-0.7, 0.7]) tube(p, V(x, 1.02, 2.95), V(x, 1.15, 2.55), 0.05, metal);
+  tube(p, V(-1.05, 1.0, -2.75), V(1.05, 1.0, -2.75), 0.06, metal);
+  // Guardabarros ensanchados sobre cada rueda.
+  for (const z of [WZ, -WZ]) for (const x of [-WX, WX]) {
+    slab(p, [z - 0.9, 1.08], [z - 0.4, 1.46], 0.52, 0.08, dark, x);
+    slab(p, [z - 0.4, 1.46], [z + 0.45, 1.46], 0.52, 0.08, dark, x);
+    slab(p, [z + 0.45, 1.46], [z + 0.92, 1.1], 0.52, 0.08, dark, x);
+  }
+  // Jaula antivuelco sobre la caja.
+  for (const x of [-0.8, 0.8]) {
+    tube(p, V(x, 2.3, -0.62), V(x, 1.48, -2.45), 0.05, metal);
+    tube(p, V(x, 1.92, -1.5), V(x, 1.48, -1.5), 0.045, metal);
+  }
+  tube(p, V(-0.8, 2.3, -0.62), V(0.8, 2.3, -0.62), 0.05, metal);
+  tube(p, V(-0.8, 1.92, -1.5), V(0.8, 1.92, -1.5), 0.045, metal);
+  // Rueda de auxilio acostada en la caja.
+  const spare = tireGeo();
+  spare.scale(0.85, 0.85, 0.85);
+  part(p, spare, 0x1c1c1e, 0, 1.68, -1.95);
+  part(p, new THREE.CylinderGeometry(0.3, 0.3, 0.3, 8), 0x8d949c, 0, 1.68, -1.95);
+  // Barra de luces (carcasa) y espejos.
+  part(p, B(1.75, 0.2, 0.2), dark, 0, 2.58, 0.5);
+  for (const x of [-0.7, 0.7]) tube(p, V(x, 2.4, 0.4), V(x, 2.5, 0.5), 0.03, dark);
+  for (const x of [-1.13, 1.13]) part(p, B(0.1, 0.12, 0.2), dark, x, 1.82, 1.05);
+  // Antena con banderín (clásico del desierto).
+  tube(p, V(0.85, 1.5, -2.45), V(0.85, 3.7, -2.62), 0.015, dark, 4);
+  part(p, B(0.02, 0.28, 0.42), 0xff7a1a, 0.85, 3.55, -2.85);
   return mergeGeometries(p);
 }
 
+function lightsGeometry() {
+  const p = [];
+  for (let k = -2.5; k <= 2.5; k += 1) part(p, B(0.24, 0.13, 0.04), 0xfff6d0, k * 0.27, 2.58, 0.61);
+  for (const x of [-0.72, 0.72]) slab(p, [2.55, 1.28], [2.72, 1.16], 0.36, 0.05, 0xfff2c0, x, 0.03);
+  for (const x of [-0.82, 0.82]) part(p, B(0.3, 0.14, 0.04), 0xff2a1a, x, 1.3, -2.66);
+  return mergeGeometries(p);
+}
+
+// ---------- texturas generadas ----------
 let blobTex = null;
 function getBlobTex() {
   if (blobTex) return blobTex;
@@ -53,6 +144,27 @@ function getBlobTex() {
   g.fillStyle = grd;
   g.fillRect(0, 0, 64, 64);
   return (blobTex = new THREE.CanvasTexture(c));
+}
+
+function numberTexture(num) {
+  const c = document.createElement('canvas');
+  c.width = c.height = 128;
+  const g = c.getContext('2d');
+  g.fillStyle = '#fff';
+  g.beginPath();
+  g.arc(64, 64, 60, 0, Math.PI * 2);
+  g.fill();
+  g.lineWidth = 6;
+  g.strokeStyle = '#111';
+  g.stroke();
+  g.fillStyle = '#111';
+  g.font = 'bold 72px system-ui, sans-serif';
+  g.textAlign = 'center';
+  g.textBaseline = 'middle';
+  g.fillText(String(num), 64, 70);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
 }
 
 function makeLabel(text, color) {
@@ -75,32 +187,59 @@ function makeLabel(text, color) {
   return s;
 }
 
+const _up0 = V(0, 1, 0);
+let sharedLights = null, shockGeo = null, shockMat = null, lightMat = null;
+
 export class CarView {
-  constructor(color = 0xe8622c, accent = 0xf2efe8) {
+  constructor(color = 0xe8622c, accent = 0xf2efe8, number = 7) {
     this.object = new THREE.Group(); // contenedor: auto + sombra + nombre
     this.root = new THREE.Group();
     this.body = new THREE.Group();
     this.object.add(this.root);
     this.root.add(this.body);
 
-    const mat = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true });
+    const mat = new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.55, metalness: 0.15 });
+    this.mat = mat;
     const bodyMesh = new THREE.Mesh(bodyGeometry(color, accent), mat);
     bodyMesh.castShadow = true;
     this.body.add(bodyMesh);
 
+    lightMat ??= new THREE.MeshBasicMaterial({ vertexColors: true });
+    sharedLights ??= lightsGeometry();
+    this.body.add(new THREE.Mesh(sharedLights, lightMat));
+
+    // Número en las puertas.
+    this.numTex = numberTexture(number);
+    const decal = new THREE.MeshLambertMaterial({ map: this.numTex, transparent: true, alphaTest: 0.5 });
+    for (const s of [-1, 1]) {
+      const d = new THREE.Mesh(new THREE.PlaneGeometry(0.55, 0.55), decal);
+      d.position.set(s * (W / 2 + 0.06), 1.42, 0.25);
+      d.rotation.y = (s * Math.PI) / 2;
+      this.body.add(d);
+    }
+
+    // Ruedas y amortiguadores.
+    shockGeo ??= (() => { const g = new THREE.CylinderGeometry(0.07, 0.07, 1, 6); g.translate(0, 0.5, 0); return g; })();
+    shockMat ??= new THREE.MeshLambertMaterial({ color: 0xd9a21b });
     this.wheels = [];
     const wg = getWheelGeo();
-    for (const [x, z, front] of [[1.15, 1.75, true], [-1.15, 1.75, true], [1.15, -1.75, false], [-1.15, -1.75, false]]) {
+    for (const [x, z, front] of [[WX, WZ, true], [-WX, WZ, true], [WX, -WZ, false], [-WX, -WZ, false]]) {
       const pivot = new THREE.Group();
       pivot.position.set(x, WHEEL_R, z);
       const spinner = new THREE.Mesh(wg, mat);
       spinner.castShadow = true;
       pivot.add(spinner);
       this.root.add(pivot);
-      this.wheels.push({ pivot, spinner, front, attach: new THREE.Vector3(x, WHEEL_R, z), offset: 0 });
+      const shock = new THREE.Mesh(shockGeo, shockMat);
+      this.root.add(shock);
+      this.wheels.push({
+        pivot, spinner, front, shock, offset: 0,
+        attach: V(x, WHEEL_R, z),
+        top: V(Math.sign(x) * 0.62, 1.78, z - Math.sign(z) * 0.25),
+      });
     }
 
-    const blobGeo = new THREE.PlaneGeometry(3.4, 5.8);
+    const blobGeo = new THREE.PlaneGeometry(3.4, 5.9);
     blobGeo.rotateX(-Math.PI / 2);
     this.blob = new THREE.Mesh(blobGeo, new THREE.MeshBasicMaterial({ map: getBlobTex(), transparent: true, depthWrite: false }));
     this.blob.renderOrder = 1;
@@ -108,16 +247,21 @@ export class CarView {
     this.object.add(this.blob);
 
     this.label = null;
-    this.bodyOff = 0;
-    this.bodyVel = 0;
+    // Suspensión visual: la carrocería "flota" sobre el terreno con un resorte.
+    this.susp = 0;
+    this.suspVel = 0;
+    this.prevY = null;
+    this.slowVy = 0;
     this.pitch = 0;
+    this.roll = 0;
     this._q = new THREE.Quaternion();
     this._m = new THREE.Matrix4();
-    this._up = new THREE.Vector3(0, 1, 0);
-    this._n = new THREE.Vector3();
-    this._f = new THREE.Vector3();
-    this._x = new THREE.Vector3();
-    this._w = new THREE.Vector3();
+    this._up = V(0, 1, 0);
+    this._n = V(0, 0, 0);
+    this._f = V(0, 0, 0);
+    this._x = V(0, 0, 0);
+    this._w = V(0, 0, 0);
+    this._a = V(0, 0, 0);
     this.first = true;
   }
 
@@ -133,66 +277,78 @@ export class CarView {
 
   update(sim, terrain, dt) {
     const root = this.root;
-    root.position.copy(sim.pos);
 
-    // Orientación: alinear con el suelo o, en el aire, volver lento a horizontal
-    // inclinando la trompa según la velocidad vertical.
+    // --- Suspensión: filtra los saltos bruscos de altura (pozos, whoops) y los devuelve con un resorte.
+    if (this.prevY === null || this.first || Math.abs(sim.pos.y - this.prevY) > 3) {
+      this.prevY = sim.pos.y; this.susp = 0; this.suspVel = 0; this.slowVy = 0;
+    }
+    const dy = sim.pos.y - this.prevY;
+    this.prevY = sim.pos.y;
+    if (dt > 0) {
+      this.slowVy += (dy / dt - this.slowVy) * Math.min(1, dt * 5);
+      if (sim.contact) this.susp -= dy - this.slowVy * dt; // sólo la parte "rápida" del movimiento
+      if (sim.landImpact > 0) {
+        this.suspVel -= Math.min(sim.landImpact, 22) * 0.16;
+        sim.landImpact = 0;
+      }
+      this.suspVel += (-38 * this.susp - 6.5 * this.suspVel) * dt; // resorte blando, poco amortiguado
+      this.susp = clamp(this.susp + this.suspVel * dt, -0.42, 0.32);
+    }
+    root.position.set(sim.pos.x, sim.pos.y + this.susp, sim.pos.z);
+
+    // --- Orientación: alinear con el suelo; en el aire volver lento a horizontal.
     const up = this._up;
     if (sim.contact) {
-      terrain.normalAt(sim.pos.x, sim.pos.z, this._n, 1.8);
-      up.lerp(this._n, 1 - Math.exp(-12 * dt));
+      terrain.normalAt(sim.pos.x, sim.pos.z, this._n, 2.2);
+      up.lerp(this._n, 1 - Math.exp(-7 * dt));
     } else {
       this._n.set(0, 1, 0);
       up.lerp(this._n, 1 - Math.exp(-1.5 * dt));
     }
     up.normalize();
     const f = this._f.set(Math.sin(sim.yaw), 0, Math.cos(sim.yaw));
-    if (!sim.contact) {
-      const hs = Math.max(sim.speed, 1);
-      f.y = clamp(sim.vel.y / hs, -0.6, 0.6) * 0.5;
-    }
+    if (!sim.contact) f.y = clamp(sim.vel.y / Math.max(sim.speed, 1), -0.6, 0.6) * 0.5;
     f.addScaledVector(up, -f.dot(up)).normalize();
-    const x = this._x.crossVectors(up, f);
-    this._m.makeBasis(x, up, f);
+    this._m.makeBasis(this._x.crossVectors(up, f), up, f);
     this._q.setFromRotationMatrix(this._m);
     if (this.first) { root.quaternion.copy(this._q); this.first = false; }
-    else root.quaternion.slerp(this._q, 1 - Math.exp(-14 * dt));
+    else root.quaternion.slerp(this._q, 1 - Math.exp(-12 * dt));
     root.updateMatrixWorld(true);
 
-    // Suspensión visual de cada rueda.
+    // --- Ruedas: buscan el suelo; los amortiguadores se estiran entre rueda y chasis.
     for (const w of this.wheels) {
       const p = this._w.copy(w.attach).applyMatrix4(root.matrixWorld);
       const ground = terrain.heightAt(p.x, p.z) + WHEEL_R;
-      const target = clamp((ground - p.y) / Math.max(up.y, 0.5), -0.45, 0.3);
-      w.offset += (target - w.offset) * Math.min(1, dt * 25);
+      const target = clamp((ground - p.y) / Math.max(up.y, 0.5), -0.6, 0.3);
+      w.offset += (target - w.offset) * Math.min(1, dt * 22);
       w.pivot.position.y = w.attach.y + w.offset;
       if (w.front) w.pivot.rotation.y = -sim.steer * 0.45;
       w.spinner.rotation.x = sim.wheelRot;
+      const bot = this._a.set(w.attach.x * 0.8, w.pivot.position.y, w.attach.z);
+      const dir = this._w.subVectors(w.top, bot);
+      const len = dir.length();
+      w.shock.position.copy(bot);
+      w.shock.quaternion.setFromUnitVectors(_up0, dir.divideScalar(len));
+      w.shock.scale.set(1, len, 1);
     }
 
-    // Peso: la carrocería se hunde al aterrizar y cabecea al acelerar / frenar.
-    if (sim.landImpact > 0) {
-      this.bodyVel -= Math.min(sim.landImpact, 20) * 0.22;
-      sim.landImpact = 0;
-    }
-    this.bodyVel += (-this.bodyOff * 90 - this.bodyVel * 11) * dt;
-    this.bodyOff = clamp(this.bodyOff + this.bodyVel * dt, -0.35, 0.25);
-    this.body.position.y = this.bodyOff;
-    const pitchTarget = clamp(-(sim.longAccel || 0) * 0.0045, -0.07, 0.07);
-    this.pitch += (pitchTarget - this.pitch) * Math.min(1, dt * 6);
-    this.body.rotation.x = this.pitch;
-    this.body.rotation.z = clamp(sim.yawRate * sim.forwardSpeed * 0.005, -0.09, 0.09);
+    // --- Cabeceo al acelerar/frenar y rolido al doblar (más marcados: suspensión blanda).
+    const pitchT = clamp(-(sim.longAccel || 0) * 0.006, -0.09, 0.09);
+    const rollT = clamp(sim.yawRate * sim.forwardSpeed * 0.007, -0.12, 0.12);
+    this.pitch += (pitchT - this.pitch) * Math.min(1, dt * 5);
+    this.roll += (rollT - this.roll) * Math.min(1, dt * 5);
+    this.body.rotation.set(this.pitch, 0, this.roll);
+    this.body.position.y = -this.susp * 0.35; // la carrocería se hunde un poco más que las ruedas
 
     if (this.blob.visible) {
       const g = terrain.heightAt(sim.pos.x, sim.pos.z);
-      const hgt = sim.pos.y - g;
       this.blob.position.set(sim.pos.x, g + 0.08, sim.pos.z);
       this.blob.rotation.y = sim.yaw;
-      const s = clamp(1 - hgt * 0.08, 0.4, 1);
+      const s = clamp(1 - (sim.pos.y - g) * 0.08, 0.4, 1);
       this.blob.scale.set(s, 1, s);
       this.blob.material.opacity = s;
     }
-    if (this.label) this.label.position.set(sim.pos.x, sim.pos.y + 3.6, sim.pos.z);
+    if (this.label) this.label.position.set(sim.pos.x, sim.pos.y + 4.2, sim.pos.z);
   }
 
   /** Posición mundial de las ruedas traseras (para el polvo). */
@@ -206,8 +362,10 @@ export class CarView {
 
   dispose() {
     this.object.traverse((o) => {
-      if (o.isMesh && o.geometry !== wheelGeo && o !== this.blob) o.geometry.dispose();
+      if (o.isMesh && ![wheelGeo, sharedLights, shockGeo].includes(o.geometry) && o !== this.blob) o.geometry.dispose();
       if (o.isSprite) o.material.map.dispose();
     });
+    this.numTex.dispose();
+    this.mat.dispose();
   }
 }

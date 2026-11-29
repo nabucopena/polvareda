@@ -60,10 +60,11 @@ let view = null;
 const remotes = new Map(); // id -> { car: RemoteCar, view: CarView, color }
 const hex = (css) => parseInt(css.slice(1), 16);
 const accentFor = (css) => (css === '#f2f2f2' ? 0x2a2a2e : 0xf2efe8);
+const numberFor = (css) => [7, 21, 3, 88, 12, 44, 9, 1][Math.max(0, COLORS.indexOf(css))];
 
 function setMyCar(color) {
   if (view) { scene.remove(view.object); view.dispose(); }
-  view = new CarView(hex(color), accentFor(color));
+  view = new CarView(hex(color), accentFor(color), numberFor(color));
   view.setBlobShadow(!quality.settings.shadows);
   scene.add(view.object);
 }
@@ -73,7 +74,7 @@ function ensureRemote(id) {
   if (r) return r;
   const p = session?.players.get(id);
   if (!p) return null;
-  const v = new CarView(hex(p.color), accentFor(p.color));
+  const v = new CarView(hex(p.color), accentFor(p.color), numberFor(p.color));
   v.setName(p.name, p.color);
   v.setBlobShadow(!quality.settings.shadows);
   scene.add(v.object);
@@ -347,7 +348,7 @@ function updateCamera(dt) {
   const speed = sim.speed;
   if (mode === 'menu') {
     cam.orbit += dt * 0.12;
-    camera.position.set(sim.pos.x + Math.sin(cam.orbit) * 11, sim.pos.y + 3.2, sim.pos.z + Math.cos(cam.orbit) * 11);
+    camera.position.set(sim.pos.x + Math.sin(cam.orbit) * 8.5, sim.pos.y + 2.6, sim.pos.z + Math.cos(cam.orbit) * 8.5);
     camera.lookAt(sim.pos.x, sim.pos.y + 1.2, sim.pos.z);
     sky.position.copy(camera.position);
     return;
@@ -364,13 +365,15 @@ function updateCamera(dt) {
     camera.lookAt(_v.set(0, 1.9, 14).applyMatrix4(view.root.matrixWorld));
   } else {
     const far = cam.mode === 1;
-    const dist = far ? 10 : 6.2 + clamp(speed, 0, 50) * 0.025;
-    const height = far ? 3.8 : 2.4;
+    // La cámara va más alta que el techo (2,5 m) y apunta lejos: el auto queda en el tercio
+    // inferior y la pista de adelante se ve por encima de él.
+    const dist = far ? 11 : 7.4 + clamp(speed, 0, 50) * 0.03;
+    const height = far ? 5.6 : 4.1;
     const fx = Math.sin(cam.yaw), fz = Math.cos(cam.yaw);
     camera.position.set(sim.pos.x - fx * dist, cam.y + height, sim.pos.z - fz * dist);
     const minY = terrain.heightAt(camera.position.x, camera.position.z) + 1.0;
     if (camera.position.y < minY) camera.position.y = minY;
-    camera.lookAt(sim.pos.x + fx * 3.5, cam.y + 1.3, sim.pos.z + fz * 3.5);
+    camera.lookAt(sim.pos.x + fx * 11, cam.y + 1.0, sim.pos.z + fz * 11);
   }
   if (cam.shake > 0.01) {
     camera.position.x += (Math.random() - 0.5) * cam.shake;

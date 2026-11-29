@@ -8,6 +8,7 @@ export function part(list, src, hex, x = 0, y = 0, z = 0, rx = 0) {
   // Todas no indexadas, para poder fusionar cajas/cilindros con poliedros.
   const geo = src.index ? src.toNonIndexed() : src;
   geo.deleteAttribute('uv');
+  geo.clearGroups();
   if (rx) geo.rotateX(rx);
   geo.translate(x, y, z);
   _c.set(hex);
