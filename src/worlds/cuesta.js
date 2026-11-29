@@ -25,7 +25,7 @@ class Blocks {
     const bx = Math.floor(x / BLOCK), bz = Math.floor(z / BLOCK);
     const k = (bx + 1000) * 4000 + bz + 1000;
     let a = this.map.get(k);
-    if (!a) this.map.set(k, (a = { pos: [], col: [], idx: [], cx: (bx + 0.5) * BLOCK, cz: (bz + 0.5) * BLOCK }));
+    if (!a) this.map.set(k, (a = { pos: [], col: [], idx: [], uv: [], cx: (bx + 0.5) * BLOCK, cz: (bz + 0.5) * BLOCK }));
     return a;
   }
   /** Agrega una geometría no indexada con atributo de color (de part()/mergeGeometries). */
@@ -45,6 +45,7 @@ class Blocks {
       const col = new Uint8Array(a.col.length);
       for (let i = 0; i < col.length; i++) col[i] = Math.round(clamp(a.col[i], 0, 1) * 255);
       geo.setAttribute('color', new THREE.BufferAttribute(col, 3, true));
+      if (a.uv.length) geo.setAttribute('uv', new THREE.Float32BufferAttribute(a.uv, 2));
       const nv = a.pos.length / 3;
       geo.setIndex(new THREE.BufferAttribute(nv < 65535 ? new Uint16Array(a.idx) : new Uint32Array(a.idx), 1));
       geo.computeBoundingSphere();
@@ -68,7 +69,7 @@ export const SURFACES = [
   { kind: 'roca', grip: 0.5, drag: 5.0, visc: 0.68, amp: 0.45, ridge: 1.1 },
   { kind: 'tierra', grip: 0.42, drag: 4.2, visc: 0.41, amp: 0.25, ridge: 0.25 },
   { kind: 'ripio', grip: 0.4, drag: 4.5, visc: 0.4, amp: 0.1, ridge: 0 },
-  { kind: 'agua', grip: 0.32, drag: 9.0, visc: 0.75, amp: 0, ridge: 0, carve: -0.7 },
+  { kind: 'agua', grip: 0.32, drag: 9.0, visc: 0.75, amp: 0, ridge: 0 },
 ];
 const S_ASPHALT = { kind: 'asfalto', grip: 1, drag: 0, visc: 0 };
 const S_DIRT = { kind: 'camino', grip: 0.85, drag: 0.2, visc: 0 };
@@ -81,6 +82,65 @@ function decodeSurface(s) {
   let k = 0;
   for (let i = 0; i < bytes.length; i += 2) { grid.fill(bytes[i], k, k + bytes[i + 1]); k += bytes[i + 1]; }
   return { ...s, grid };
+}
+
+/**
+ * Perfil de ríos y arroyos: re-muestreo cada 5 m, sentido de la corriente según el relieve,
+ * nivel que SIEMPRE baja (con una pendiente mínima) y empalme de los arroyos con el río.
+ */
+function buildRiverProfiles(features, T) {
+  const STEP = 5, MIN_DROP = 0.004 * STEP; // al menos 0,4 % de pendiente
+  const make = (pts, hw, depth) => {
+    const P = [];
+    for (let k = 0; k < pts.length - 1; k++) {
+      const [ax, az] = pts[k], [bx, bz] = pts[k + 1];
+      const m = Math.max(1, Math.ceil(Math.hypot(bx - ax, bz - az) / STEP));
+      for (let i = 0; i < m; i++) P.push({ x: ax + ((bx - ax) * i) / m, z: az + ((bz - az) * i) / m });
+    }
+    const last = pts[pts.length - 1];
+    P.push({ x: last[0], z: last[1] });
+    for (const p of P) p.h = T.demAt(p.x, p.z);
+    if (P[0].h < P[P.length - 1].h) P.reverse(); // la corriente va de lo alto a lo bajo
+    // nivel: nunca sube (mínimo corrido desde la naciente)
+    let cur = P[0].h - 0.3;
+    for (const p of P) { cur = Math.min(cur - MIN_DROP, p.h - 0.3); p.s = cur; }
+    // suavizado (una media móvil de algo que no sube tampoco sube)
+    for (let pass = 0; pass < 2; pass++) {
+      const out = P.map((p, i) => { let a = 0, c = 0; for (let k = -3; k <= 3; k++) { const q = P[Math.max(0, Math.min(P.length - 1, i + k))]; a += q.s; c++; } return a / c; });
+      P.forEach((p, i) => { p.s = out[i]; });
+    }
+    let dist = 0;
+    P.forEach((p, i) => { if (i) dist += Math.hypot(p.x - P[i - 1].x, p.z - P[i - 1].z); p.u = dist; });
+    return { P, hw, depth };
+  };
+  const rivers = (features.river || []).map((pts) => make(pts, 3.5, 0.6));
+  const streams = (features.streams || []).map((pts) => make(pts, 1.4, 0.3));
+  // empalme: un arroyo que desemboca en el río no puede terminar por debajo del nivel del río
+  for (const st of streams) {
+    const end = st.P[st.P.length - 1];
+    let lvl = null, bd = 25;
+    for (const rv of rivers) for (const p of rv.P) { const d = Math.hypot(p.x - end.x, p.z - end.z); if (d < bd) { bd = d; lvl = p.s; } }
+    if (lvl !== null) for (const p of st.P) p.s = Math.max(p.s, lvl + 0.05);
+  }
+  const all = [...rivers, ...streams];
+  // índice espacial de segmentos (celdas de 32 m, con margen de 60 m)
+  const cell = 32, grid = new Map(), segs = [];
+  for (const r of all) {
+    for (let i = 0; i < r.P.length - 1; i++) {
+      const a = r.P[i], b = r.P[i + 1];
+      const sg = { ax: a.x, az: a.z, ah: a.s, bx: b.x, bz: b.z, bh: b.s, hw: r.hw, depth: r.depth };
+      segs.push(sg);
+      const M = 60 + r.hw;
+      for (let cx = Math.floor((Math.min(a.x, b.x) - M) / cell); cx <= Math.floor((Math.max(a.x, b.x) + M) / cell); cx++)
+        for (let cz = Math.floor((Math.min(a.z, b.z) - M) / cell); cz <= Math.floor((Math.max(a.z, b.z) + M) / cell); cz++) {
+          const k = cx * 100000 + cz;
+          let bk = grid.get(k);
+          if (!bk) grid.set(k, (bk = []));
+          bk.push(sg);
+        }
+    }
+  }
+  return { all, segs, grid, cell };
 }
 
 class MountainTerrain {
@@ -104,6 +164,8 @@ class MountainTerrain {
     this.info = { road: 0, shoulder: 0, surf: 0, patch: null };
     this.sat = data._satPixels || null; // imagen satelital a 5 m (si está cargada)
     this.surface = decodeSurface(data.surface); // tipos de terreno a 10 m
+    this.curRes = 32;
+    this.rivers = buildRiverProfiles(data.features || {}, this); // ríos y arroyos que siempre bajan
   }
 
   demAt(x, z) {
@@ -114,6 +176,37 @@ class MountainTerrain {
     const H = d.H, nx = d.nx;
     const a = H[j * nx + i], b = H[j * nx + i + 1], c = H[(j + 1) * nx + i], e = H[(j + 1) * nx + i + 1];
     return (a * (1 - fx) + b * fx) * (1 - fz) + (c * (1 - fx) + e * fx) * fz;
+  }
+
+  /** ¿Hay algún río o arroyo a menos de 60 m? (devuelve la celda con sus tramos) */
+  riverAt(x, z) {
+    const R = this.rivers;
+    if (!R.segs.length) return null;
+    return R.grid.get(Math.floor(x / R.cell) * 100000 + Math.floor(z / R.cell)) || null;
+  }
+
+  /**
+   * Talla los cauces: el terreno nunca queda por encima del agua cerca de un río. Se tiene en cuenta
+   * cada tramo cercano y se queda con el más bajo (en las confluencias manda el río, no el arroyo).
+   * Cerca del camino (grilla de 2 m) hay lecho y orillas; con grilla gruesa, un fondo plano más ancho.
+   */
+  carve(h, segs, res, x, z) {
+    let out = h;
+    for (const sg of segs) {
+      const sx = sg.bx - sg.ax, sz = sg.bz - sg.az, L2 = sx * sx + sz * sz || 1;
+      const t = clamp(((x - sg.ax) * sx + (z - sg.az) * sz) / L2, 0, 1);
+      const d = Math.hypot(sg.ax + sx * t - x, sg.az + sz * t - z);
+      if (d > 60 + sg.hw) continue;
+      const lvl = sg.ah + (sg.bh - sg.ah) * t, hw = sg.hw;
+      // fondo plano al menos tan ancho como la diagonal de una celda gruesa
+      const flat = res <= 2 ? hw : 46;
+      let target;
+      if (res <= 2 && d < hw) target = lvl - sg.depth * (1 - (d / hw) ** 2) - 0.05; // lecho
+      else if (d <= flat) target = lvl - 0.4;
+      else target = lvl - 0.4 + (d - flat) * 0.45; // orillas
+      if (target < out) out = target;
+    }
+    return out;
   }
 
   classAt(x, z) {
@@ -231,7 +324,10 @@ class MountainTerrain {
     }
     if (onRoad) return onRoad.h;
     // el relieve fino se suaviza cerca del camino y de los ensanches
-    return num / den + det * smoothstep(1, 7, Math.min(bestE, patchE));
+    let h = num / den + det * smoothstep(1, 7, Math.min(bestE, patchE));
+    const rv = this.riverAt(x, z);
+    if (rv) h = this.carve(h, rv, this.curRes, x, z);
+    return h;
   }
 
   build(list, quality) {
@@ -254,6 +350,7 @@ class MountainTerrain {
     const asphalt = C(0x4d4d52), dirt = C(0x9e7c58), gravel = C(0xa3957d), water = C(0x6f98b0), rockC = C(0x8a7362);
     for (const ch of this.chunks.values()) {
       const { res, n, x0, z0 } = ch;
+      this.curRes = res;
       const cands = this.candidates(x0, z0, x0 + CH, z0 + CH);
       const h = (ch.h = new Float32Array(n * n));
       const marks = new Float32Array(n * n * 3);
@@ -317,9 +414,11 @@ class MountainTerrain {
       const x = this.gx0 + i * CS, z = this.gz0 + j * CS;
       const k = j * cn + i;
       ch[k] = this.demAt(x, z);
+      const rv = this.riverAt(x, z);
+      if (rv) ch[k] = this.carve(ch[k], rv, CS, x, z);
       // si lo comparte con un chunk, usar la altura del chunk (empalme exacto)
       const own = this.chunkAt(x - 0.01, z - 0.01) || this.chunkAt(x + 0.01, z + 0.01) || this.chunkAt(x - 0.01, z + 0.01) || this.chunkAt(x + 0.01, z - 0.01);
-      if (own) ch[k] = this.chunkHeight(own, x, z);
+      if (own) ch[k] = rv ? Math.min(ch[k], this.chunkHeight(own, x, z)) : this.chunkHeight(own, x, z);
     }
     for (let j = 0; j < cm; j++) for (let i = 0; i < cn; i++) {
       const k = j * cn + i, x = this.gx0 + i * CS, z = this.gz0 + j * CS;
@@ -648,17 +747,41 @@ function buildScatter(track, terrain, colliders, list, decor) {
   }
 }
 
-/** Río, arroyos y caminos secundarios "apoyados" sobre el terreno. */
-function buildRibbons(terrain, features, list) {
+/** Textura de reflejos del agua (casi blanca: el color lo pone la malla). Se desplaza = corriente. */
+function flowTexture() {
+  const c = document.createElement('canvas');
+  c.width = 64; c.height = 256;
+  const g = c.getContext('2d');
+  g.fillStyle = 'rgb(214,222,228)';
+  g.fillRect(0, 0, 64, 256);
+  const r = mulberry32(3);
+  for (let k = 0; k < 70; k++) {
+    const x = r() * 64, y = r() * 256, w = 2 + r() * 6, h = 10 + r() * 40;
+    g.fillStyle = `rgba(255,255,255,${0.25 + r() * 0.45})`;
+    g.beginPath();
+    g.ellipse(x, y, w, h, 0, 0, Math.PI * 2);
+    g.fill();
+  }
+  const t = new THREE.CanvasTexture(c);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+
+/**
+ * Ríos y arroyos con su perfil (el agua siempre baja, plana de orilla a orilla) y una corriente
+ * muy suave; caminos secundarios apoyados sobre el terreno.
+ */
+function buildRibbons(terrain, track, features, list) {
+  // caminos secundarios
   const blocks = new Blocks();
-  const water = C(0x6a94ad), waterDeep = C(0x4f7d99), road = C(0xa9906c);
-  const ribbon = (pts, w, color, yOff, stepLen) => {
-    // re-muestrear la polilínea cada stepLen m
+  const road = C(0xa9906c);
+  const drape = (pts, w, color, yOff, stepLen) => {
     const P = [];
     for (let k = 0; k < pts.length - 1; k++) {
       const [ax, az] = pts[k], [bx, bz] = pts[k + 1];
       const L = Math.hypot(bx - ax, bz - az), m = Math.max(1, Math.ceil(L / stepLen));
-      for (let s = 0; s < m; s++) P.push([ax + ((bx - ax) * s) / m, az + ((bz - az) * s) / m]);
+      for (let s2 = 0; s2 < m; s2++) P.push([ax + ((bx - ax) * s2) / m, az + ((bz - az) * s2) / m]);
     }
     P.push(pts[pts.length - 1]);
     for (let k = 0; k < P.length - 1; k++) {
@@ -667,21 +790,43 @@ function buildRibbons(terrain, features, list) {
       const nx = -(bz - az) / L, nz = (bx - ax) / L;
       const a = blocks.acc(ax, az);
       const base = a.pos.length / 3;
-      for (const [x, z] of [[ax, az], [bx, bz]]) {
-        for (const s of [-1, 1]) {
-          const px = x + nx * w * s, pz = z + nz * w * s;
-          a.pos.push(px, terrain.heightAt(px, pz) + yOff, pz);
-          a.col.push(color.r, color.g, color.b);
-        }
+      for (const [x, z] of [[ax, az], [bx, bz]]) for (const sd of [-1, 1]) {
+        const px = x + nx * w * sd, pz = z + nz * w * sd;
+        a.pos.push(px, terrain.heightAt(px, pz) + yOff, pz);
+        a.col.push(color.r, color.g, color.b);
       }
       a.idx.push(base, base + 2, base + 1, base + 1, base + 2, base + 3);
     }
   };
-  for (const r of features.roads || []) ribbon(r.pts, Math.max(1.5, r.w / 2), road, 0.12, 6);
-  for (const s of features.streams || []) ribbon(s, 1.4, water, 0.18, 6);
-  for (const r of features.river || []) ribbon(r, 3.5, waterDeep, 0.2, 6);
-  const mat = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 });
-  blocks.build(mat, list, 'terrain');
+  for (const r of features.roads || []) drape(r.pts, Math.max(1.5, r.w / 2), road, 0.12, 6);
+  blocks.build(new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 }), list, 'terrain');
+
+  // agua: a la altura del perfil del río (nunca sube), sin dibujarla donde cruza el camino
+  const wb = new Blocks();
+  const riverC = C(0x4f7d99), streamC = C(0x6a94ad);
+  for (const rv of terrain.rivers.all) {
+    const P = rv.P, color = rv.hw > 2 ? riverC : streamC, w = rv.hw;
+    for (let k = 0; k < P.length - 1; k++) {
+      const a0 = P[k], b0 = P[k + 1];
+      const qa = track.nearest(a0.x, a0.z, 12), qb = track.nearest(b0.x, b0.z, 12);
+      if ((qa && qa.dist < qa.half + 1.5) || (qb && qb.dist < qb.half + 1.5)) continue; // ahí está el vado
+      const Lm = terrain.limits;
+      if (a0.x < Lm.minX || a0.x > Lm.maxX || a0.z < Lm.minZ || a0.z > Lm.maxZ) continue; // fuera del mapa
+      const L = Math.hypot(b0.x - a0.x, b0.z - a0.z) || 1;
+      const nx = -(b0.z - a0.z) / L, nz = (b0.x - a0.x) / L;
+      const a = wb.acc(a0.x, a0.z);
+      const base = a.pos.length / 3;
+      for (const p of [a0, b0]) for (const sd of [-1, 1]) {
+        a.pos.push(p.x + nx * w * sd, p.s, p.z + nz * w * sd);
+        a.col.push(color.r, color.g, color.b);
+        a.uv.push(sd < 0 ? 0 : 1, p.u / 10);
+      }
+      a.idx.push(base, base + 2, base + 1, base + 1, base + 2, base + 3);
+    }
+  }
+  const flow = flowTexture();
+  wb.build(new THREE.MeshLambertMaterial({ vertexColors: true, map: flow, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }), list, 'terrain');
+  return flow;
 }
 
 function houseGeo(rnd, church) {
@@ -776,7 +921,7 @@ function buildGate(track, i, text, colliders, group, terrain) {
     g.add(pole);
     const [rx, rz] = rightNormal(track, i);
     // el eje x local del arco apunta a la izquierda del sentido de marcha (x = cross(up, fwd))
-    colliders.add(track.x[i] - rx * s * (span / 2), track.z[i] - rz * s * (span / 2), 0.4, 9);
+    colliders?.add(track.x[i] - rx * s * (span / 2), track.z[i] - rz * s * (span / 2), 0.4, 9);
   }
   const banner = new THREE.Mesh(new THREE.BoxGeometry(span, 2.2, 0.3), new THREE.MeshLambertMaterial({ map: finishTexture(text) }));
   banner.position.y = 6;
@@ -859,7 +1004,7 @@ export function buildCuesta(data) {
   const { wallSide } = buildWalls(track, terrain, data.edges || [], colliders, lod);
   buildRoadMarks(track, terrain, wallSide(1), wallSide(-1), lod);
   buildScatter(track, terrain, colliders, lod, decor);
-  buildRibbons(terrain, data.features || {}, lod);
+  const flow = buildRibbons(terrain, track, data.features || {}, lod);
   buildSettlements(track, terrain, data, patches, colliders, group);
   buildFords(track, patches, group);
   for (const o of lod) group.add(o.obj);
@@ -870,14 +1015,6 @@ export function buildCuesta(data) {
 
   const startIndex = Math.round((data.startLine || 0.003) * (n - 1));
   const finishIndex = Math.round((data.finishLine || 0.996) * (n - 1));
-  buildGate(track, startIndex, 'LARGADA', colliders, group, terrain);
-  buildGate(track, finishIndex, 'LLEGADA', colliders, group, terrain);
-
-  // Controles intermedios repartidos a lo largo del tramo + la llegada.
-  const NCP = 12;
-  const checkpoints = [];
-  for (let k = 1; k < NCP; k++) checkpoints.push(Math.round(startIndex + ((finishIndex - startIndex) * k) / NCP));
-  checkpoints.push(finishIndex);
 
   const ranges = { terrain: 1, near: 0.55, decor: 0.38 };
   return {
@@ -885,8 +1022,8 @@ export function buildCuesta(data) {
     name: 'Cuesta del Obispo',
     credit: data.credit,
     track, terrain, colliders, group,
-    open: true, laps: 1, startIndex, checkpoints, repairZones,
-    gateIndices: [startIndex, finishIndex],
+    open: true, laps: 1, repairZones,
+    fullStart: startIndex, fullFinish: finishIndex,
     theme: {
       horizon: 0xdde3e8, zenith: 0x3f78c2, hemiSky: 0xd8e6ff, hemiGround: 0x6f6650,
       sun: 0xfff3e0, fogScale: 1.35,
@@ -905,6 +1042,7 @@ export function buildCuesta(data) {
     },
     /** Muestra sólo lo que está dentro de la distancia de dibujo. */
     update(cam, fogFar) {
+      flow.offset.y = -((performance.now() / 1000) * 0.5 / 10) % 1; // corriente suave: 0,5 m/s aguas abajo
       for (const o of lod) {
         const r = fogFar * ranges[o.range] + BLOCK * 0.75;
         const dx = o.cx - cam.x, dz = o.cz - cam.z;
@@ -912,10 +1050,45 @@ export function buildCuesta(data) {
       }
     },
     dispose() {
+      this.disposed = true;
       group.traverse((o) => {
         if (o.geometry) o.geometry.dispose();
         if (o.material) (Array.isArray(o.material) ? o.material : [o.material]).forEach((m) => { m.map?.dispose(); m.dispose(); });
       });
     },
+  };
+}
+
+/**
+ * Un tramo de la Cuesta (o la completa) sobre la pista ya armada: sólo cambian la largada, la llegada
+ * y los controles, así que cambiar de tramo es instantáneo. kmA/kmB se miden desde la largada real.
+ */
+export function cuestaSegment(base, id, name, kmA, kmB) {
+  const tr = base.track;
+  const s0 = base.fullStart, s1 = base.fullFinish;
+  const ia = Math.max(s0, Math.min(s1 - 50, s0 + Math.round((kmA * 1000) / tr.step)));
+  const ib = Math.max(ia + 50, Math.min(s1, s0 + Math.round((kmB * 1000) / tr.step)));
+  const group = new THREE.Group();
+  group.add(base.group);
+  const gates = new THREE.Group();
+  buildGate(tr, ia, 'LARGADA', null, gates);
+  buildGate(tr, ib, 'LLEGADA', null, gates);
+  group.add(gates);
+  const NCP = Math.max(4, Math.round(((ib - ia) * tr.step) / 2000)); // un parcial cada ~2 km
+  const checkpoints = [];
+  for (let k = 1; k < NCP; k++) checkpoints.push(Math.round(ia + ((ib - ia) * k) / NCP));
+  checkpoints.push(ib);
+  const disposeOwn = () => gates.traverse((o) => {
+    if (o.geometry) o.geometry.dispose();
+    if (o.material) { o.material.map?.dispose(); o.material.dispose(); }
+  });
+  return {
+    ...base,
+    id, name,
+    group,
+    startIndex: ia, checkpoints, segment: [ia, ib],
+    shares: 'cuesta',
+    disposeOwn,
+    dispose() { disposeOwn(); base.dispose(); },
   };
 }

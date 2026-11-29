@@ -129,8 +129,15 @@ async function doLoadWorld(def) {
     toast('No se pudo cargar la pista: ' + e.message);
     throw e;
   }
-  if (token !== loadToken) { world.dispose(); return W; }
-  if (W) { scene.remove(W.group); W.dispose(); }
+  if (token !== loadToken) { // se pidió otra pista mientras cargaba: descartar sin romper lo compartido
+    if (world.shares && W && world.shares === W.shares) world.disposeOwn(); else if (world !== W) world.dispose();
+    return W;
+  }
+  if (W) {
+    scene.remove(W.group);
+    // tramos de la misma pista: no destruir lo compartido (terreno, escenario)
+    if (world.shares && world.shares === W.shares) W.disposeOwn(); else W.dispose();
+  }
   W = world;
   scene.add(W.group);
   sim.terrain = W.terrain;
@@ -632,6 +639,13 @@ function buildMinimap() {
   }
   if (tr.open) { const [u, v] = toMap(tr.x[tr.n - 1], tr.z[tr.n - 1]); g.lineTo(u, v); }
   g.stroke();
+  if (W.segment) { // tramo elegido: resaltado sobre la pista completa
+    const [a, b] = W.segment;
+    g.lineWidth = 4; g.strokeStyle = '#ffb36b';
+    g.beginPath();
+    for (let i = a; i <= b; i += Math.max(1, Math.floor((b - a) / 600))) { const [u, v] = toMap(tr.x[i], tr.z[i]); i === a ? g.moveTo(u, v) : g.lineTo(u, v); }
+    g.stroke();
+  }
   const mark = (i, color) => {
     const [u, v] = toMap(tr.x[i], tr.z[i]);
     g.fillStyle = color;
