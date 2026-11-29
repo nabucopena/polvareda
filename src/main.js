@@ -370,8 +370,27 @@ $('btnAgain').onclick = () => {
   else if (session?.isHost) session.startRace();
 };
 $('btnCopy').onclick = async () => {
-  try { await navigator.clipboard.writeText($('roomLink').value); toast('Link copiado'); }
-  catch { $('roomLink').select(); }
+  const text = $('roomLink').value;
+  // El portapapeles moderno sólo existe en páginas seguras (https o localhost). Abriendo el juego
+  // por la IP de la red local (http://192.168…) no está: ahí se usa el método clásico, que anda siempre.
+  try {
+    if (!navigator.clipboard || !window.isSecureContext) throw new Error('sin portapapeles moderno');
+    await navigator.clipboard.writeText(text);
+    toast('Link copiado');
+    return;
+  } catch { /* método clásico */ }
+  const ta = document.createElement('textarea');
+  ta.value = text;
+  ta.setAttribute('readonly', '');
+  ta.style.cssText = 'position:fixed;top:0;left:0;opacity:0';
+  document.body.append(ta);
+  ta.select();
+  ta.setSelectionRange(0, text.length);
+  let ok = false;
+  try { ok = document.execCommand('copy'); } catch { ok = false; }
+  ta.remove();
+  if (ok) toast('Link copiado');
+  else { $('roomLink').select(); toast('Seleccioné el link: copialo con Cmd+C'); }
 };
 
 function li(color, name, right, note, me) {
