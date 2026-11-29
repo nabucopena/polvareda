@@ -8,7 +8,8 @@ import { EngineAudio } from './audio.js';
 import { Race, fmt } from './race.js';
 import { collideCars } from './collide.js';
 import { Quality } from './quality.js';
-import { Session, RemoteCar, COLORS, LOCAL_TEST } from './mp.js';
+import { Session, RemoteCar, COLORS, LOCAL_TEST, transport } from './mp.js';
+import { RELAY_URL } from './netconfig.js';
 import { TRACKS, trackById } from './worlds/index.js';
 
 const DT = 1 / 120; // paso fijo de física
@@ -51,8 +52,12 @@ const hex = (css) => parseInt(css.slice(1), 16);
 const accentFor = (css) => (css === '#f2f2f2' ? 0x2a2a2e : 0xf2efe8);
 const numberFor = (css) => [7, 21, 3, 88, 12, 44, 9, 1][Math.max(0, COLORS.indexOf(css))];
 
+let myCarColor = null;
 function setMyCar(color) {
-  if (view) { scene.remove(view.object); view.dispose(); }
+  if (view && color === myCarColor) return;
+  myCarColor = color;
+  const old = view;
+  if (old) { scene.remove(old.object); old.dispose(); }
   view = new CarView(hex(color), accentFor(color), numberFor(color));
   view.setBlobShadow(!quality.settings.shadows);
   scene.add(view.object);
@@ -176,6 +181,12 @@ function prepareRace(slot, count, state = 'countdown') {
   W.resetBreakables();
 }
 
+/** Lugar en la grilla mientras se espera en la sala (cada uno en el suyo, no todos encimados). */
+function freeSlot() {
+  if (!session) return 0;
+  return Math.max(0, [...session.players.keys()].indexOf(session.selfId));
+}
+
 async function startSolo() {
   await loadWorld(prefs.track);
   mode = 'solo';
@@ -203,13 +214,16 @@ function goMenu(err = '', startup = false) {
 
 function wireSession(s) {
   s.onLobby = () => {
+    // El color definitivo lo asigna el anfitrión (si dos eligen el mismo, a uno le toca otro).
+    const me = s.players.get(s.selfId);
+    if (me && me.color !== myCarColor) { const first = view?.first; setMyCar(me.color); view.first = first ?? true; }
     renderLobby();
     if (W && W.id === s.track) for (const id of s.players.keys()) if (id !== s.selfId) ensureRemote(id);
   };
   s.onTrack = async (id) => {
     for (const rid of [...remotes.keys()]) removeRemote(rid);
     await loadWorld(id);
-    prepareRace(0, 1, 'free');
+    prepareRace(freeSlot(), 8, 'free');
     renderLobby();
   };
   s.onStart = async (order, trackId) => {
@@ -233,6 +247,7 @@ function wireSession(s) {
 
 async function createRoom() {
   setBusy(true, 'Creando sala…');
+  await transportReady;
   const s = new Session({ isHost: true, name: prefs.name, color: prefs.color, track: prefs.track });
   wireSession(s);
   try {
@@ -246,7 +261,7 @@ async function createRoom() {
   mode = 'mp';
   await loadWorld(prefs.track);
   setMyCar(prefs.color);
-  prepareRace(0, 1, 'free');
+  prepareRace(freeSlot(), 8, 'free');
   setBusy(false);
   renderLobby();
   show('lobby');
@@ -254,6 +269,7 @@ async function createRoom() {
 
 async function joinRoom(code) {
   setBusy(true, 'Conectando con la sala ' + code + '…');
+  await transportReady;
   const s = new Session({ isHost: false, name: prefs.name, color: prefs.color });
   wireSession(s);
   try {
@@ -268,7 +284,7 @@ async function joinRoom(code) {
   await loadWorld(s.track);
   const me = s.players.get(s.selfId);
   setMyCar(me ? me.color : prefs.color);
-  prepareRace(0, 1, 'free');
+  prepareRace(freeSlot(), 8, 'free');
   setBusy(false);
   renderLobby();
   show('lobby');
@@ -333,7 +349,7 @@ $('lobbyTrack').onchange = () => {
 async function s_loadHostTrack() {
   for (const rid of [...remotes.keys()]) removeRemote(rid);
   await loadWorld(prefs.track);
-  prepareRace(0, 1, 'free');
+  prepareRace(freeSlot(), 8, 'free');
   renderLobby();
 }
 
@@ -376,7 +392,7 @@ function li(color, name, right, note, me) {
 function renderLobby() {
   if (!session) return;
   $('roomCode').textContent = session.code;
-  $('roomLink').value = location.origin + location.pathname + '?sala=' + session.code + (LOCAL_TEST ? '&local=1' : '');
+  $('roomLink').value = roomBase() + '?sala=' + session.code + (LOCAL_TEST ? '&local=1' : '');
   $('lobbyTrack').value = session.track;
   $('lobbyTrack').disabled = !session.isHost;
   showTrackDesc();
@@ -720,6 +736,7 @@ function frame(now) {
   for (const r of remotes.values()) {
     if (!r.car.last) { r.view.object.visible = false; continue; }
     r.view.object.visible = true;
+    if (r.view.label) r.view.label.visible = camera.position.distanceToSquared(r.car.pos) > 81; // pegado a la cámara tapa todo
     carDust(r.car, r.view, dt);
     r.view.update(r.car, W.terrain, dt);
   }
@@ -744,8 +761,35 @@ addEventListener('resize', () => {
 });
 addEventListener('beforeunload', () => session?.close());
 
+// ---------- Conexión: ¿hay servidor de retransmisión? ----------
+let lanUrls = [];
+async function detectTransport() {
+  if (LOCAL_TEST) return;
+  try {
+    const ctl = new AbortController();
+    setTimeout(() => ctl.abort(), 2500);
+    const r = await fetch('./relay.json', { cache: 'no-store', signal: ctl.signal });
+    if (r.ok) {
+      const j = await r.json();
+      if (j.relay) { transport.kind = 'relay'; transport.url = location.href; lanUrls = j.lan || []; }
+    }
+  } catch { /* no hay servidor propio */ }
+  if (transport.kind !== 'relay' && RELAY_URL) { transport.kind = 'relay'; transport.url = RELAY_URL; }
+  $('netInfo').textContent = transport.kind === 'relay'
+    ? (transport.url === location.href ? 'Conexión: por el servidor de esta red' : 'Conexión: por servidor online')
+    : 'Conexión: directa entre navegadores';
+}
+
+/** Dirección para invitar: en red local, la IP de la compu anfitriona (no "localhost"). */
+function roomBase() {
+  const local = /^(localhost|127\.|\[::1\])/.test(location.hostname);
+  if (local && lanUrls.length) return lanUrls[0] + location.pathname;
+  return location.origin + location.pathname;
+}
+
 // Arranque: cargar la pista elegida y mostrar el menú.
 setMyCar(prefs.color);
+const transportReady = detectTransport();
 loadWorld(prefs.track).then(() => goMenu('', true));
 requestAnimationFrame(frame);
 

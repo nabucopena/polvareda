@@ -48,20 +48,25 @@ npm run build      # genera dist/ (archivos estáticos para subir a cualquier ho
 Todo el mundo se genera a partir de una semilla (`SEED` en `main.js`), así que todos los jugadores
 obtienen exactamente la misma pista sin descargar nada.
 
+## Jugar en red local (lo más confiable)
+
+Igual que en el proyecto 2D: una compu hace de servidor y las demás de la misma red (Wi-Fi o cable) se conectan.
+
+1. En la compu anfitriona, en esta carpeta, la primera vez: `npm install`. Después, cada vez: `npm run lan`.
+2. El servidor muestra una dirección tipo `http://192.168.x.x:8080`. En la anfitriona también sirve `http://localhost:8080`.
+3. "Crear sala con amigos" y pasar el link (ya trae la dirección de red, no "localhost").
+- Si macOS pregunta si `node` puede aceptar conexiones entrantes, respondé que sí.
+- Si el puerto 8080 está ocupado, usa el siguiente libre y lo muestra.
+
 ## Multijugador (cómo funciona)
 
-- **Sin servidor propio:** los navegadores se conectan directo entre sí (WebRTC, con la librería PeerJS).
-  El servidor público y gratuito de PeerJS se usa sólo para que se "encuentren" al entrar a la sala.
-- El que crea la sala es el **anfitrión**: reenvía los datos a los demás y es quien larga la carrera.
-  Si cierra la pestaña, la sala se termina.
-- Cada jugador simula su propio auto (sin lag al manejar) y manda su estado 20 veces por segundo.
-  Los autos de los demás se predicen con su velocidad y se corrigen suavemente.
-- Choques entre autos: cada uno resuelve el choque de su auto; como el otro hace lo mismo, el resultado es simétrico.
-- **Limitación conocida:** sin un servidor TURN (pago), algunas redes muy restrictivas (empresas, ciertos
-  celulares compartiendo datos) no permiten la conexión directa. En redes hogareñas normales funciona.
-- **Probar en una sola compu:** abrí `http://localhost:5173/?local=1`, creá la sala y abrí el link en otra
-  pestaña o ventana (usa un canal interno del navegador, no la red). Para ver los dos autos moverse a la vez,
-  usá dos *ventanas* visibles: Chrome frena las pestañas en segundo plano.
+- **Con servidor (`server.js`, red local u online):** cada navegador se conecta sólo al servidor por WebSocket y
+  el servidor reenvía los mensajes de cada sala. Funciona en cualquier red. El juego lo detecta solo
+  (al abrirse desde ese servidor). Para publicarlo online gratis está `render.yaml` (Render, plan gratuito);
+  para que la versión de GitHub Pages use un servidor online, poner su dirección en `RELAY_URL` (`src/netconfig.js`).
+- **Sin servidor (GitHub Pages):** conexión directa entre navegadores (WebRTC/PeerJS). Puede fallar en
+  redes que bloquean conexiones directas.
+
 
 ## Publicarlo gratis
 

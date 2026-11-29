@@ -223,3 +223,99 @@ export class LocalClient {
     this.ch?.close();
   }
 }
+
+// ---------------------------------------------------------------------------
+// Transporte por servidor de retransmisión (WebSocket): server.js en red local u online.
+// Cada navegador sólo se conecta al servidor (como cualquier página web): no hay que
+// atravesar routers, así que funciona en cualquier red. Misma interfaz que Host/Client.
+
+const wsUrl = (base) => {
+  const u = new URL(base, location.href);
+  u.protocol = u.protocol === 'https:' ? 'wss:' : 'ws:';
+  u.pathname = u.pathname.replace(/\/[^/]*$/, '/') + 'ws';
+  u.search = '';
+  return u.toString();
+};
+
+export class WsHost {
+  constructor(base) {
+    this.url = wsUrl(base);
+    this.conns = new Map();
+    this.onJoin = this.onData = this.onLeave = this.onError = this.onLost = null;
+  }
+
+  open() {
+    return new Promise((resolve, reject) => {
+      const ws = (this.ws = new WebSocket(this.url));
+      let opened = false;
+      const timer = setTimeout(() => { if (!opened) { ws.close(); reject(new Error('El servidor no responde.')); } }, 10000);
+      ws.onopen = () => ws.send(JSON.stringify({ t: 'host' }));
+      ws.onmessage = (ev) => {
+        let m;
+        try { m = JSON.parse(ev.data); } catch { return; }
+        if (m.t === 'hosted') { opened = true; clearTimeout(timer); this.code = m.code; resolve(m.code); }
+        else if (m.t === 'join') { this.conns.set(m.id, true); this.onJoin?.(m.id); }
+        else if (m.t === 'data' && this.conns.has(m.from)) this.onData?.(m.from, m.data);
+        else if (m.t === 'leave' && this.conns.delete(m.id)) this.onLeave?.(m.id);
+      };
+      ws.onclose = () => {
+        if (!opened) { clearTimeout(timer); reject(new Error('No se pudo conectar con el servidor.')); }
+        else if (!this.closing) this.onLost?.('se perdió la conexión con el servidor');
+      };
+    });
+  }
+
+  send(id, msg) {
+    if (this.conns.has(id) && this.ws?.readyState === 1) this.ws.send(JSON.stringify({ t: 'send', to: id, data: msg }));
+  }
+
+  broadcast(msg, except = null) {
+    if (this.ws?.readyState === 1) this.ws.send(JSON.stringify({ t: 'send', to: null, except, data: msg }));
+  }
+
+  kick(id) {
+    if (this.ws?.readyState === 1) this.ws.send(JSON.stringify({ t: 'kick', id }));
+  }
+
+  close() {
+    this.closing = true;
+    this.ws?.close();
+  }
+}
+
+export class WsClient {
+  constructor(base) {
+    this.url = wsUrl(base);
+    this.onData = this.onClose = null;
+  }
+
+  join(code) {
+    return new Promise((resolve, reject) => {
+      const ws = (this.ws = new WebSocket(this.url));
+      let joined = false;
+      const timer = setTimeout(() => { if (!joined) { ws.close(); reject(new Error('El servidor no responde.')); } }, 10000);
+      ws.onopen = () => ws.send(JSON.stringify({ t: 'join', code: code.toUpperCase() }));
+      ws.onmessage = (ev) => {
+        let m;
+        try { m = JSON.parse(ev.data); } catch { return; }
+        if (m.t === 'joined') { joined = true; clearTimeout(timer); resolve(); }
+        else if (m.t === 'error') { clearTimeout(timer); reject(new Error(m.code === 'full' ? 'La sala está llena (máximo 8).' : 'La sala no existe o ya se cerró.')); }
+        else if (m.t === 'data') this.onData?.(m.data);
+        else if (m.t === 'closed') { this.hostGone = true; }
+      };
+      ws.onclose = () => {
+        if (!joined) { clearTimeout(timer); reject(new Error('No se pudo conectar con el servidor.')); return; }
+        if (!this.closing) this.onClose?.(this.hostGone ? 'el anfitrión cerró la sala' : 'se perdió la conexión con el servidor');
+      };
+    });
+  }
+
+  send(msg) {
+    if (this.ws?.readyState === 1) this.ws.send(JSON.stringify({ t: 'send', data: msg }));
+  }
+
+  close() {
+    this.closing = true;
+    this.ws?.close();
+  }
+}

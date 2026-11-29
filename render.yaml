@@ -1,0 +1,9 @@
+# Configuración para publicar en Render (https://render.com, plan gratuito): sirve el juego y las salas.
+# En el plan gratuito el servidor se duerme tras 15 min sin uso y tarda ~1 min en despertar.
+services:
+  - type: web
+    name: polvareda
+    runtime: node
+    plan: free
+    buildCommand: npm install --include=dev && npm run build
+    startCommand: npm start

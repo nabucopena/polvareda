@@ -1,8 +1,17 @@
 import { Vector3 } from 'three';
-import { Host, Client, LocalHost, LocalClient } from './net.js';
+import { Host, Client, LocalHost, LocalClient, WsHost, WsClient } from './net.js';
 
 // ?local=1 -> transporte de prueba entre pestañas (sin red).
 export const LOCAL_TEST = new URLSearchParams(location.search).has('local');
+
+/**
+ * Cómo se conectan los jugadores. Lo decide main.js al arrancar:
+ *  { kind: 'relay', url }  servidor propio (server.js) en red local u online -> lo más confiable
+ *  { kind: 'p2p' }         conexión directa entre navegadores (PeerJS), p. ej. en GitHub Pages
+ */
+export const transport = { kind: 'p2p', url: null };
+const makeHost = () => (LOCAL_TEST ? new LocalHost() : transport.kind === 'relay' ? new WsHost(transport.url) : new Host());
+const makeClient = () => (LOCAL_TEST ? new LocalClient() : transport.kind === 'relay' ? new WsClient(transport.url) : new Client());
 
 export const COLORS = ['#e8622c', '#2c7be8', '#2fb35a', '#e8c12c', '#b04ae0', '#e83a5a', '#1fc2c2', '#f2f2f2'];
 export const MAX_PLAYERS = 8;
@@ -105,7 +114,8 @@ export class Session {
 
   // ---------- Anfitrión ----------
   async host() {
-    const h = (this.net = LOCAL_TEST ? new LocalHost() : new Host());
+    const h = (this.net = makeHost());
+    h.onLost = (why) => this.onClosed?.(`Se cerró la sala: ${why}.`);
     const code = await h.open();
     this.code = code;
     this.players.set('host', { id: 'host', name: this.myName, color: this.myColor, progress: 0, finishTime: null });
@@ -171,7 +181,7 @@ export class Session {
 
   // ---------- Invitado ----------
   async join(code) {
-    const c = (this.net = LOCAL_TEST ? new LocalClient() : new Client());
+    const c = (this.net = makeClient());
     this.code = code.toUpperCase();
     c.onClose = (why) => this.reconnect(why);
     let welcomed;
