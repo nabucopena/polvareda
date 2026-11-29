@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Polvareda — rally del desierto</title>
+  <style>
+    html, body { margin: 0; height: 100%; overflow: hidden; background: #000; font-family: system-ui, -apple-system, "Segoe UI", sans-serif; }
+    canvas#game { display: block; }
+    .hud { position: fixed; color: #fff; text-shadow: 0 2px 4px rgba(0,0,0,.6); pointer-events: none; user-select: none; }
+    #race { top: 16px; left: 20px; font-size: 18px; line-height: 1.5; font-variant-numeric: tabular-nums; }
+    #race .big { font-size: 34px; font-weight: 800; letter-spacing: .5px; }
+    #race .dim { opacity: .75; font-size: 15px; }
+    #speed { right: 28px; bottom: 22px; text-align: right; font-variant-numeric: tabular-nums; }
+    #speed .val { font-size: 64px; font-weight: 900; line-height: 1; }
+    #speed .unit { font-size: 16px; opacity: .8; }
+    #minimap { top: 14px; right: 14px; background: rgba(40,25,10,.35); border-radius: 12px; }
+    #center { inset: 0; display: flex; align-items: center; justify-content: flex-start; padding-top: 16vh; flex-direction: column; text-align: center; }
+    #msg { font-size: 96px; font-weight: 900; }
+    #sub { font-size: 22px; margin-top: 8px; opacity: .9; }
+    #warn { top: 22%; left: 0; right: 0; text-align: center; font-size: 30px; font-weight: 800; color: #ffcf4a; display: none; }
+    #help { left: 20px; bottom: 18px; font-size: 13px; line-height: 1.6; opacity: .85; background: rgba(0,0,0,.25); padding: 8px 12px; border-radius: 8px; }
+    #help b { color: #ffd59a; }
+  </style>
+</head>
+<body>
+  <canvas id="game"></canvas>
+  <div id="race" class="hud"></div>
+  <canvas id="minimap" class="hud" width="190" height="190"></canvas>
+  <div id="speed" class="hud"><div class="val" id="speedVal">0</div><div class="unit">km/h</div></div>
+  <div id="warn" class="hud">⚠ SENTIDO CONTRARIO</div>
+  <div id="center" class="hud"><div id="msg"></div><div id="sub"></div></div>
+  <div id="help" class="hud">
+    <div><b>W / ↑</b> acelerar &nbsp; <b>S / ↓</b> frenar / reversa</div>
+    <div><b>A D / ← →</b> doblar &nbsp; <b>Espacio</b> freno de mano</div>
+    <div><b>R</b> volver a la pista &nbsp; <b>C</b> cámara &nbsp; <b>M</b> sonido &nbsp; <b>Enter</b> reiniciar</div>
+    <div style="opacity:.7">Joystick: gatillos aceleran/frenan, A freno de mano, Y reubicar, Start reiniciar</div>
+  </div>
+  <script type="module" src="/src/main.js"></script>
+</body>
+</html>

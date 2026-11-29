@@ -1,0 +1,135 @@
+import { Vector3 } from 'three';
+import { clamp, lerp } from './noise.js';
+
+// Física arcade del vehículo. No toca nada gráfico: recibe entradas, avanza a paso fijo
+// y su estado (pos, vel, yaw...) es serializable -> base para el multijugador.
+
+const G = 22; // gravedad "arcade" (un poco más que la real para que pese)
+const ENGINE = 17; // aceleración del motor (m/s²)
+const BRAKE = 34;
+const REVERSE = 8;
+const MAX_REVERSE = 12;
+const AERO = 0.006; // arrastre -> velocidad máxima ~50 m/s en camino
+const WHEELBASE = 3.0;
+
+const _fwd = new Vector3();
+const _right = new Vector3();
+const _n2 = new Vector3();
+
+export class CarSim {
+  constructor(terrain) {
+    this.terrain = terrain;
+    this.pos = new Vector3();
+    this.vel = new Vector3();
+    this.normal = new Vector3(0, 1, 0);
+    this.yaw = 0;
+    this.yawRate = 0;
+    this.steer = 0;
+    this.contact = false;
+    this.airTime = 0;
+    this.landImpact = 0;
+    this.road = 1;
+    this.forwardSpeed = 0;
+    this.wheelRot = 0;
+  }
+
+  reset(x, z, yaw) {
+    this.pos.set(x, this.terrain.heightAt(x, z) + 0.3, z);
+    this.vel.set(0, 0, 0);
+    this.yaw = yaw;
+    this.yawRate = 0;
+    this.steer = 0;
+  }
+
+  get speed() {
+    return Math.hypot(this.vel.x, this.vel.z);
+  }
+
+  step(dt, inp) {
+    const T = this.terrain;
+    const pos = this.pos, vel = this.vel;
+    const gap = pos.y - T.heightAt(pos.x, pos.z);
+    this.contact = gap < 0.3; // margen = recorrido de la suspensión
+    const n = T.normalAt(pos.x, pos.z, this.normal);
+
+    // El volante no es instantáneo.
+    this.steer += (inp.steer - this.steer) * Math.min(1, dt * 7);
+
+    if (this.contact) {
+      this.airTime = 0;
+      const road = (this.road = T.roadAt(pos.x, pos.z));
+      const sand = 1 - road;
+
+      // Ejes del auto proyectados sobre el plano del suelo.
+      const fwd = _fwd.set(Math.sin(this.yaw), 0, Math.cos(this.yaw));
+      fwd.addScaledVector(n, -fwd.dot(n)).normalize();
+      const right = _right.crossVectors(fwd, n);
+
+      let vF = vel.dot(fwd), vR = vel.dot(right);
+      const vF0 = vF, vR0 = vR;
+
+      let a = 0;
+      if (inp.throttle > 0) {
+        if (vF < -0.5) a += BRAKE * inp.throttle;
+        else a += ENGINE * inp.throttle * (1 - 0.3 * clamp(vF / 45, 0, 1)) * (1 - 0.2 * sand);
+      }
+      if (inp.brake > 0) {
+        if (vF > 0.5) a -= BRAKE * inp.brake;
+        else if (vF > -MAX_REVERSE) a -= REVERSE * inp.brake;
+      }
+      a -= AERO * vF * Math.abs(vF);
+      a -= (0.5 + 3.5 * sand) * Math.sign(vF) * Math.min(1, Math.abs(vF)); // la arena frena
+      if (inp.handbrake) a -= Math.sign(vF) * 5 * Math.min(1, Math.abs(vF));
+      vF += a * dt;
+      if (!inp.throttle && !inp.brake && Math.abs(vF) < 0.3) vF *= 0.9;
+
+      // Agarre lateral: con freno de mano o en arena el auto derrapa más.
+      const grip = (inp.handbrake ? 1.5 : 7) * (0.7 + 0.3 * road);
+      vR *= Math.exp(-grip * dt);
+
+      vel.addScaledVector(fwd, vF - vF0).addScaledVector(right, vR - vR0);
+      this.forwardSpeed = vF;
+
+      // Dirección: modelo de bicicleta con límite de aceleración lateral.
+      const speed = Math.abs(vF);
+      const maxAngle = lerp(0.6, 0.13, clamp(speed / 40, 0, 1));
+      let target = -(vF / WHEELBASE) * Math.tan(this.steer * maxAngle);
+      const lim = (inp.handbrake ? 34 : 17) / Math.max(speed, 1);
+      target = clamp(target, -lim, lim) * (inp.handbrake ? 1.35 : 1);
+      this.yawRate += (target - this.yawRate) * Math.min(1, dt * 10);
+    } else {
+      // En el aire: un poco de control para "acomodar" el auto.
+      this.airTime += dt;
+      this.yawRate += (-this.steer * 1.1 - this.yawRate) * Math.min(1, dt * 2);
+    }
+    this.yaw += this.yawRate * dt;
+    this.wheelRot += (this.forwardSpeed / 0.55) * dt;
+
+    vel.y -= G * dt;
+    pos.addScaledVector(vel, dt);
+
+    // Límites del mundo.
+    const L = 485;
+    if (Math.abs(pos.x) > L) { pos.x = Math.sign(pos.x) * L; vel.x = 0; }
+    if (Math.abs(pos.z) > L) { pos.z = Math.sign(pos.z) * L; vel.z = 0; }
+
+    // Contacto con el suelo: no atravesarlo y quitar la velocidad que "entra" en él.
+    const g2 = T.heightAt(pos.x, pos.z);
+    if (pos.y < g2) {
+      pos.y = g2;
+      const n2 = T.normalAt(pos.x, pos.z, _n2);
+      const vn = vel.dot(n2);
+      if (vn < 0) {
+        const hard = -vn > 8;
+        vel.addScaledVector(n2, -vn * (hard ? 1.18 : 1)); // pequeño rebote en caídas fuertes
+        if (hard) vel.multiplyScalar(0.97);
+        this.landImpact = Math.max(this.landImpact, -vn);
+      }
+    }
+  }
+
+  /** Estado compacto para enviar por red. */
+  serialize() {
+    return { p: this.pos.toArray(), v: this.vel.toArray(), y: this.yaw, s: this.steer };
+  }
+}
