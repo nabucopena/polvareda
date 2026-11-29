@@ -184,15 +184,19 @@ async function startSolo() {
   show(null);
 }
 
-function goMenu(err = '') {
+/** Volver al menú. startup=true al abrir la página: respeta el link de sala (?sala=CÓDIGO). */
+function goMenu(err = '', startup = false) {
   session?.close();
   session = null;
   for (const id of [...remotes.keys()]) removeRemote(id);
   mode = 'menu';
   if (!view) setMyCar(prefs.color);
   if (W) prepareRace(0, 1, 'menu');
-  if (new URLSearchParams(location.search).has('sala')) history.replaceState(null, '', location.pathname + (LOCAL_TEST ? '?local=1' : ''));
-  $('btnJoin').hidden = true;
+  if (!startup) {
+    // Saliendo de una sala: limpiar el link para que recargar no vuelva a entrar.
+    if (new URLSearchParams(location.search).has('sala')) history.replaceState(null, '', location.pathname + (LOCAL_TEST ? '?local=1' : ''));
+    $('btnJoin').hidden = true;
+  }
   $('menuErr').textContent = err;
   show('menu');
 }
@@ -742,7 +746,7 @@ addEventListener('beforeunload', () => session?.close());
 
 // Arranque: cargar la pista elegida y mostrar el menú.
 setMyCar(prefs.color);
-loadWorld(prefs.track).then(() => goMenu());
+loadWorld(prefs.track).then(() => goMenu('', true));
 requestAnimationFrame(frame);
 
 // Acceso de depuración (sólo en desarrollo, no se incluye en el build final).
