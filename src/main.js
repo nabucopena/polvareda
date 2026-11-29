@@ -764,13 +764,16 @@ function carDust(car, v, dt) {
     for (let k = 0; k < nBurst; k++) dust.emit(rear[k % 2], (Math.random() - 0.5) * 8, 1, (Math.random() - 0.5) * 8, 2.2, 1.8);
   }
   const sp = car.speed;
-  if (!car.contact || sp < 3) return;
+  if (!car.contact || sp < 1) return;
   const sf = W.terrain.surfaceAt ? W.terrain.surfaceAt(car.pos.x, car.pos.z) : null;
+  if (sp < 3 && !(sf && (sf.kind === 'agua' || sf.kind === 'vado'))) return;
   if (sf && (sf.kind === 'agua' || sf.kind === 'vado')) {
     // agua: salpicaduras hacia los costados y arriba, más cuanto más rápido
     v.rearWheelPositions(rear);
-    const n = Math.floor(sp * dt * 9 * quality.settings.dust) + (Math.random() < 0.5 ? 1 : 0);
-    for (let k = 0; k < n; k++) splash.emit(rear[k % 2], (Math.random() - 0.5) * sp * 0.5, 2 + sp * 0.18, (Math.random() - 0.5) * sp * 0.5, 0.7, 0.9);
+    // también se ve a poca velocidad; más rápido, más agua y más alto
+    const rate = (6 + sp * 2.2) * dt * 4 * quality.settings.dust;
+    const n = Math.floor(rate) + (Math.random() < rate % 1 ? 1 : 0);
+    for (let k = 0; k < n; k++) splash.emit(rear[k % 2], (Math.random() - 0.5) * (2 + sp * 0.5), 2.5 + sp * 0.25 + Math.random() * 1.5, (Math.random() - 0.5) * (2 + sp * 0.5), 0.8 + Math.random() * 0.6, 1.0);
     return;
   }
   const road = sf ? sf.grip : W.terrain.roadAt(car.pos.x, car.pos.z);
@@ -981,4 +984,4 @@ loadWorld(prefs.track).then(() => goMenu('', true));
 requestAnimationFrame(frame);
 
 // Acceso de depuración (sólo en desarrollo, no se incluye en el build final).
-if (import.meta.env.DEV) window.__game = { sim, race, remotes, get W() { return W; }, get session() { return session; }, get view() { return view; } };
+if (import.meta.env.DEV) window.__game = { THREE, renderer, scene, camera, sky, sim, race, remotes, get W() { return W; }, get session() { return session; }, get view() { return view; } };
