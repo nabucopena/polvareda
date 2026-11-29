@@ -42,7 +42,7 @@ export class Track {
 
     // Perfil de altura: terreno base suavizado (media móvil circular, 3 pasadas).
     let prof = new Float32Array(n);
-    for (let i = 0; i < n; i++) prof[i] = baseHeight(this.x[i], this.z[i]);
+    for (let i = 0; i < n; i++) prof[i] = baseHeight(this.x[i], this.z[i], true);
     const W = 14;
     for (let pass = 0; pass < 3; pass++) {
       const out = new Float32Array(n);

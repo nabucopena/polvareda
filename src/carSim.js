@@ -4,8 +4,8 @@ import { clamp, lerp } from './noise.js';
 // Física arcade del vehículo. No toca nada gráfico: recibe entradas, avanza a paso fijo
 // y su estado (pos, vel, yaw...) es serializable -> base para el multijugador.
 
-const G = 22; // gravedad "arcade" (un poco más que la real para que pese)
-const ENGINE = 17; // aceleración del motor (m/s²)
+const G = 27; // gravedad "arcade": más que la real para que el auto pese y caiga firme
+const ENGINE = 16; // aceleración del motor (m/s²)
 const BRAKE = 34;
 const REVERSE = 8;
 const MAX_REVERSE = 12;
@@ -31,6 +31,8 @@ export class CarSim {
     this.road = 1;
     this.forwardSpeed = 0;
     this.wheelRot = 0;
+    this.longAccel = 0; // aceleración longitudinal (para inclinar la carrocería)
+    this.colliders = null;
   }
 
   reset(x, z, yaw) {
@@ -53,7 +55,7 @@ export class CarSim {
     const n = T.normalAt(pos.x, pos.z, this.normal);
 
     // El volante no es instantáneo.
-    this.steer += (inp.steer - this.steer) * Math.min(1, dt * 7);
+    this.steer += (inp.steer - this.steer) * Math.min(1, dt * 5);
 
     if (this.contact) {
       this.airTime = 0;
@@ -77,10 +79,13 @@ export class CarSim {
         if (vF > 0.5) a -= BRAKE * inp.brake;
         else if (vF > -MAX_REVERSE) a -= REVERSE * inp.brake;
       }
+      // En pendientes casi verticales las ruedas no traccionan: se resbala hacia abajo.
+      if (n.y < 0.6) a *= Math.max(0, (n.y - 0.45) / 0.15);
       a -= AERO * vF * Math.abs(vF);
       a -= (0.5 + 3.5 * sand) * Math.sign(vF) * Math.min(1, Math.abs(vF)); // la arena frena
       if (inp.handbrake) a -= Math.sign(vF) * 5 * Math.min(1, Math.abs(vF));
       vF += a * dt;
+      this.longAccel += (a - this.longAccel) * Math.min(1, dt * 6);
       if (!inp.throttle && !inp.brake && Math.abs(vF) < 0.3) vF *= 0.9;
 
       // Agarre lateral: con freno de mano o en arena el auto derrapa más.
@@ -96,10 +101,11 @@ export class CarSim {
       let target = -(vF / WHEELBASE) * Math.tan(this.steer * maxAngle);
       const lim = (inp.handbrake ? 34 : 17) / Math.max(speed, 1);
       target = clamp(target, -lim, lim) * (inp.handbrake ? 1.35 : 1);
-      this.yawRate += (target - this.yawRate) * Math.min(1, dt * 10);
+      this.yawRate += (target - this.yawRate) * Math.min(1, dt * 6); // inercia al girar
     } else {
       // En el aire: un poco de control para "acomodar" el auto.
       this.airTime += dt;
+      this.longAccel *= 1 - Math.min(1, dt * 4);
       this.yawRate += (-this.steer * 1.1 - this.yawRate) * Math.min(1, dt * 2);
     }
     this.yaw += this.yawRate * dt;
@@ -120,12 +126,13 @@ export class CarSim {
       const n2 = T.normalAt(pos.x, pos.z, _n2);
       const vn = vel.dot(n2);
       if (vn < 0) {
-        const hard = -vn > 8;
-        vel.addScaledVector(n2, -vn * (hard ? 1.18 : 1)); // pequeño rebote en caídas fuertes
-        if (hard) vel.multiplyScalar(0.97);
+        const hard = -vn > 9;
+        vel.addScaledVector(n2, -vn * (hard ? 1.1 : 1)); // pequeño rebote en caídas fuertes
+        if (hard) vel.multiplyScalar(0.96);
         this.landImpact = Math.max(this.landImpact, -vn);
       }
     }
+    this.colliders?.resolve(this);
   }
 
   /** Estado compacto para enviar por red. */

@@ -11,6 +11,7 @@ export class Input {
     this.padPrev = {};
     this.onFirstInput = null;
     addEventListener('keydown', (e) => {
+      if (e.target instanceof HTMLInputElement) return; // escribiendo el nombre, no manejando
       if (GAME_KEYS.has(e.code)) e.preventDefault();
       if (!e.repeat) this.pressed.add(e.code);
       this.down.add(e.code);

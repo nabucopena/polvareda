@@ -1,14 +1,15 @@
-# Polvareda — rally del desierto (prototipo)
+# Polvareda — rally del desierto
 
 Juego de carreras off-road 3D para navegador, inspirado en las carreras del desierto de Baja California.
-Versión 0.1: una pista, una camioneta, 3 vueltas contra reloj.
+Una pista de ~2 km que atraviesa cuatro zonas (dunas, cañón rojo, monte y salar), 3 vueltas,
+modo práctica y **multijugador con amigos por link** (hasta 8, con choques entre autos).
 
 ## Cómo correrlo
 
 ```bash
 npm install
 npm run dev        # abre http://localhost:5173
-npm run build      # genera dist/ (archivos estáticos para subir a cualquier hosting)
+npm run build      # genera dist/ (archivos estáticos para subir a cualquier hosting gratuito)
 ```
 
 ## Controles
@@ -20,7 +21,9 @@ npm run build      # genera dist/ (archivos estáticos para subir a cualquier ho
 | Doblar | A D / ← → | Stick izquierdo |
 | Freno de mano | Espacio | A |
 | Volver a la pista | R | Y |
-| Cambiar cámara | C | X |
+| Cambiar cámara (cerca / lejos / capó) | C | X |
+| Calidad gráfica (auto/alta/media/baja) | Q | — |
+| Menú / panel de la sala | Esc | — |
 | Sonido on/off | M | — |
 | Reiniciar | Enter | Start |
 
@@ -28,12 +31,16 @@ npm run build      # genera dist/ (archivos estáticos para subir a cualquier ho
 
 | Archivo | Qué hace |
 |---|---|
-| `src/main.js` | Arma la escena, bucle principal (física a 120 Hz fija), cámara y HUD |
+| `src/main.js` | Menú, sala, bucle principal (física a 120 Hz fija), cámara, HUD |
+| `src/mp.js` / `src/net.js` | Sesión multijugador (jugadores, autos remotos) y conexión WebRTC / prueba local |
+| `src/collide.js` | Choques contra el escenario y entre autos |
+| `src/biomes.js` | Zonas del mapa y su relieve |
+| `src/quality.js` | Niveles de calidad y ajuste automático según FPS |
 | `src/carSim.js` | Física arcade del vehículo. **Sin gráficos**: reutilizable en un servidor |
 | `src/carView.js` | Modelo 3D low-poly, suspensión y rebote visual |
 | `src/track.js` | Circuito (spline), perfil con saltos y whoops, búsqueda del punto más cercano |
 | `src/terrain.js` | Mapa de alturas del desierto; la física usa la misma superficie que se dibuja |
-| `src/props.js` | Cactus, rocas, estacas, arcos de control y llegada |
+| `src/props.js` | Cactus, rocas, pilares, arbustos, árboles, estacas (se voltean), arcos |
 | `src/effects.js` | Cielo y partículas de polvo |
 | `src/race.js` | Cuenta regresiva, controles en orden, vueltas, mejor vuelta (localStorage) |
 | `src/input.js` / `src/audio.js` | Teclado + Gamepad API; motor sintetizado con Web Audio |
@@ -41,17 +48,27 @@ npm run build      # genera dist/ (archivos estáticos para subir a cualquier ho
 Todo el mundo se genera a partir de una semilla (`SEED` en `main.js`), así que todos los jugadores
 obtienen exactamente la misma pista sin descargar nada.
 
-## Hoja de ruta hacia el multijugador
+## Multijugador (cómo funciona)
 
-1. **Servidor** Node.js con WebSockets (`ws`, o Colyseus si queremos salas y matchmaking listos).
-2. Cada cliente simula su propio auto y envía `carSim.serialize()` ~20 veces por segundo.
-   El servidor reenvía a los demás; los autos remotos se dibujan con `CarView` interpolando
-   entre los dos últimos estados (unos 100 ms de retraso; no se nota).
-3. El servidor valida vueltas/controles para la clasificación (evitar trampas obvias).
-4. Más adelante: colisiones entre autos, sala de espera, nombres/colores, fantasma de la mejor vuelta.
+- **Sin servidor propio:** los navegadores se conectan directo entre sí (WebRTC, con la librería PeerJS).
+  El servidor público y gratuito de PeerJS se usa sólo para que se "encuentren" al entrar a la sala.
+- El que crea la sala es el **anfitrión**: reenvía los datos a los demás y es quien larga la carrera.
+  Si cierra la pestaña, la sala se termina.
+- Cada jugador simula su propio auto (sin lag al manejar) y manda su estado 20 veces por segundo.
+  Los autos de los demás se predicen con su velocidad y se corrigen suavemente.
+- Choques entre autos: cada uno resuelve el choque de su auto; como el otro hace lo mismo, el resultado es simétrico.
+- **Limitación conocida:** sin un servidor TURN (pago), algunas redes muy restrictivas (empresas, ciertos
+  celulares compartiendo datos) no permiten la conexión directa. En redes hogareñas normales funciona.
+- **Probar en una sola compu:** abrí `http://localhost:5173/?local=1`, creá la sala y abrí el link en otra
+  pestaña o ventana (usa un canal interno del navegador, no la red). Para ver los dos autos moverse a la vez,
+  usá dos *ventanas* visibles: Chrome frena las pestañas en segundo plano.
 
-## Ideas siguientes (un jugador)
+## Publicarlo gratis
 
-- Pista más larga tipo "etapa" punto a punto, con más variedad (lecho de río seco, pueblo, cañón).
-- Daño / pinchazos, nitro, más vehículos (buggy, moto, trophy truck).
-- Mejor sonido (samples), música, gráficos (sombras de nubes, huellas persistentes).
+`npm run build` y subir la carpeta `dist/` a GitHub Pages, Netlify o Cloudflare Pages.
+Los amigos sólo necesitan el link de la sala.
+
+## Ideas siguientes
+
+- Etapa larga punto a punto, más vehículos (buggy, moto, trophy truck), daño y pinchazos.
+- Fantasma de la mejor vuelta. Sonidos de choque y derrape, música.

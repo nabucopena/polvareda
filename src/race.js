@@ -20,7 +20,8 @@ export class Race {
     this.lapStart = 0;
     this.lapTimes = [];
     this.wrongWay = false;
-    this.lastIndex = 3;
+    this.lastT = 3; // índice fraccional sobre la pista (para posiciones)
+    this.finishTime = null;
     this.flash = null; // { text, t }
   }
 
@@ -29,6 +30,9 @@ export class Race {
       this.flash.t -= dt;
       if (this.flash.t <= 0) this.flash = null;
     }
+    const tr = this.track;
+    const q = tr.nearest(sim.pos.x, sim.pos.z, 40);
+    if (q) this.lastT = q.t;
     if (this.state === 'countdown') {
       this.countdown -= dt;
       if (this.countdown <= 0) {
@@ -39,11 +43,7 @@ export class Race {
     }
     if (this.state !== 'racing') return;
     this.time += dt;
-
-    const tr = this.track;
-    const q = tr.nearest(sim.pos.x, sim.pos.z, 40);
     if (!q) return;
-    this.lastIndex = q.i;
 
     const sp = sim.speed;
     this.wrongWay = sp > 6 && (sim.vel.x * tr.tx[q.i] + sim.vel.z * tr.tz[q.i]) / sp < -0.5;
@@ -67,6 +67,7 @@ export class Race {
         if (this.lap > this.laps) {
           this.state = 'finished';
           this.lap = this.laps;
+          this.finishTime = this.time;
         } else if (this.lap === this.laps) {
           this.flash = { text: 'ÚLTIMA VUELTA', t: 2 };
         }
@@ -74,6 +75,15 @@ export class Race {
         this.flash = { text: `CONTROL ${this.next}/3`, t: 1.2 };
       }
     }
+  }
+
+  /** Avance total (para ordenar posiciones). Los que terminaron van primero, por tiempo. */
+  progress() {
+    if (this.state === 'finished') return 1e7 - this.finishTime;
+    const n = this.track.n;
+    let lp = this.lastT;
+    if (this.next === 0 && lp > n * 0.75) lp -= n; // detrás de la línea, antes de largar
+    return (this.lap - 1) * n + lp;
   }
 
   get lapTime() {
