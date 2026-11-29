@@ -517,7 +517,8 @@ function updateAtmosphere() {
 }
 
 // ---------- Cámara ----------
-const cam = { mode: 0, yaw: 0, y: 0, init: false, shake: 0, orbit: 0 };
+// cámara: 0 cerca · 1 lejos · 2 cabina (por defecto); se recuerda la última elegida
+const cam = { mode: Number(localStorage.getItem('polvareda.cam') ?? 2), yaw: 0, y: 0, init: false, shake: 0, orbit: 0 };
 const angDiff = (a, b) => Math.atan2(Math.sin(a - b), Math.cos(a - b));
 const _v = new THREE.Vector3();
 
@@ -846,7 +847,7 @@ function handleKeys() {
   if (input.wasPressed('KeyQ')) quality.cycle();
   if (input.wasPressed('KeyM')) { audio.toggleMute(); toast(audio.muted ? 'Sonido apagado' : 'Sonido encendido'); }
   if (mode === 'menu') return;
-  if (input.wasPressed('KeyC')) cam.mode = (cam.mode + 1) % 3;
+  if (input.wasPressed('KeyC')) { cam.mode = (cam.mode + 1) % 3; localStorage.setItem('polvareda.cam', String(cam.mode)); }
   if (input.wasPressed('KeyV')) {
     mirror.mode = (mirror.mode + 1) % 3;
     localStorage.setItem('polvareda.mirror', String(mirror.mode));
