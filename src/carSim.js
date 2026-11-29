@@ -33,6 +33,8 @@ export class CarSim {
     this.wheelRot = 0;
     this.longAccel = 0; // aceleración longitudinal (para inclinar la carrocería)
     this.colliders = null;
+    this.track = null; // para la autocorrección en rectas
+    this.assist = true;
   }
 
   reset(x, z, yaw) {
@@ -54,8 +56,12 @@ export class CarSim {
     this.contact = gap < 0.3; // margen = recorrido de la suspensión
     const n = T.normalAt(pos.x, pos.z, this.normal);
 
-    // El volante no es instantáneo.
-    this.steer += (inp.steer - this.steer) * Math.min(1, dt * 6.5);
+    // Volante: rápido a baja velocidad (horquillas), más suave a alta (rectas, menos zigzag).
+    // Al soltar o contravolantear vuelve rápido al centro, así un toque corto no deja el auto girando.
+    const spd = Math.abs(this.forwardSpeed);
+    const returning = Math.abs(inp.steer) < Math.abs(this.steer) || inp.steer * this.steer < 0;
+    const rate = returning ? 13 : lerp(11, 5, clamp(spd / 35, 0, 1));
+    this.steer += (inp.steer - this.steer) * Math.min(1, dt * rate);
 
     if (this.contact) {
       this.airTime = 0;
@@ -99,8 +105,18 @@ export class CarSim {
       const speed = Math.abs(vF);
       const maxAngle = lerp(0.6, 0.13, clamp(speed / 40, 0, 1));
       let target = -(vF / WHEELBASE) * Math.tan(this.steer * maxAngle);
-      const lim = (inp.handbrake ? 34 : 17) / Math.max(speed, 1);
+      const lim = (inp.handbrake ? 34 : 19.5) / Math.max(speed, 1);
       target = clamp(target, -lim, lim) * (inp.handbrake ? 1.35 : 1);
+      // Autocorrección muy ligera: sin tocar el volante, endereza hacia la dirección de la ruta.
+      if (this.assist && this.track && Math.abs(inp.steer) < 0.05 && vF > 8) {
+        const q = this.track.nearest(pos.x, pos.z, 14);
+        if (q && q.dist < q.half + 1.5) {
+          const want = Math.atan2(this.track.tx[q.i], this.track.tz[q.i]);
+          let err = Math.atan2(Math.sin(want - this.yaw), Math.cos(want - this.yaw));
+          if (Math.abs(err) > Math.PI / 2) err = Math.atan2(Math.sin(want + Math.PI - this.yaw), Math.cos(want + Math.PI - this.yaw));
+          if (Math.abs(err) < 0.35) target += clamp(err * 1.5, -0.15, 0.15);
+        }
+      }
       this.yawRate += (target - this.yawRate) * Math.min(1, dt * 8.5); // inercia al girar
     } else {
       // En el aire: un poco de control para "acomodar" el auto.

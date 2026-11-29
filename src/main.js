@@ -44,6 +44,7 @@ scene.add(dust.points);
 
 // ---------- Autos ----------
 const sim = new CarSim(null);
+sim.assist = localStorage.getItem('polvareda.assist') !== '0';
 let view = null;
 const remotes = new Map(); // id -> { car: RemoteCar, view: CarView }
 const hex = (css) => parseInt(css.slice(1), 16);
@@ -125,6 +126,7 @@ async function doLoadWorld(def) {
   scene.add(W.group);
   sim.terrain = W.terrain;
   sim.colliders = W.colliders;
+  sim.track = W.track;
   W.colliders.onHit = (v) => { cam.shake = Math.max(cam.shake, Math.min(0.5, v * 0.04)); };
   for (const r of remotes.values()) r.car.terrain = W.terrain;
   race.setWorld(W);
@@ -651,6 +653,11 @@ function handleKeys() {
   if (input.wasPressed('KeyM')) { audio.toggleMute(); toast(audio.muted ? 'Sonido apagado' : 'Sonido encendido'); }
   if (mode === 'menu') return;
   if (input.wasPressed('KeyC')) cam.mode = (cam.mode + 1) % 3;
+  if (input.wasPressed('KeyT')) {
+    sim.assist = !sim.assist;
+    localStorage.setItem('polvareda.assist', sim.assist ? '1' : '0');
+    toast(sim.assist ? 'Autocorrección en rectas: activada' : 'Autocorrección en rectas: desactivada');
+  }
   if (input.wasPressed('KeyR') && (race.state === 'racing' || race.state === 'free')) {
     const tr = W.track;
     const q = tr.nearestAny(sim.pos.x, sim.pos.z);
