@@ -38,6 +38,16 @@ const TYPES = {
 };
 const server = http.createServer((req, res) => {
   const url = decodeURIComponent((req.url || '/').split('?')[0]);
+  if (url === '/rooms.json') {
+    // salas abiertas (las que el anfitrión dejó visibles), para entrar sin link
+    const list = [];
+    for (const [code, r] of rooms) {
+      if (!r.info || !r.info.visible) continue;
+      list.push({ code, name: r.info.name, track: r.info.track, players: r.guests.size + 1, phase: r.info.phase });
+    }
+    res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', 'Access-Control-Allow-Origin': '*' });
+    return res.end(JSON.stringify(list));
+  }
   if (url === '/relay.json') {
     res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
     return res.end(JSON.stringify({ relay: true, lan: lanUrls() }));
@@ -90,6 +100,14 @@ wss.on('connection', (ws) => {
         if (m.to) send(room.guests.get(m.to), { t: 'data', data: m.data });
         else for (const [id, g] of room.guests) if (id !== m.except) send(g, { t: 'data', data: m.data });
       } else send(room.host, { t: 'data', from: ws.id, data: m.data });
+    } else if (m.t === 'info' && room && ws.role === 'host') {
+      const clean = (v, n) => String(v ?? '').replace(/[\u0000-\u001f<>]/g, '').trim().slice(0, n);
+      room.info = {
+        name: clean(m.name, 14) || 'Piloto',
+        track: clean(m.track, 24),
+        phase: m.phase === 'racing' ? 'racing' : 'lobby',
+        visible: m.visible !== false,
+      };
     } else if (m.t === 'kick' && room && ws.role === 'host') {
       room.guests.get(m.id)?.close();
     }

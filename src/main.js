@@ -224,6 +224,7 @@ function goMenu(err = '', startup = false) {
   }
   $('menuErr').textContent = err;
   show('menu');
+  refreshRooms();
 }
 
 function wireSession(s) {
@@ -396,6 +397,11 @@ $('btnAgain').onclick = () => {
   if (mode === 'solo') { prepareRace(0, 1); show(null); }
   else if (session?.isHost) session.startRace();
 };
+$('lobbyVisible').onchange = () => {
+  if (!session?.isHost) return;
+  session.visible = $('lobbyVisible').checked;
+  session.broadcastLobby(); // también actualiza la lista del servidor
+};
 $('btnCopy').onclick = async () => {
   const text = $('roomLink').value;
   // El portapapeles moderno sólo existe en páginas seguras (https o localhost). Abriendo el juego
@@ -442,6 +448,8 @@ function renderLobby() {
   $('lobbyTrack').value = session.track;
   $('lobbyTrack').disabled = !session.isHost;
   $('lobbyDamage').disabled = !session.isHost;
+  $('lobbyVisibleRow').hidden = !session.isHost || transport.kind !== 'relay' || LOCAL_TEST;
+  if (session.isHost) $('lobbyVisible').checked = session.visible;
   if (session.isHost) $('lobbyDamage').checked = session.damage;
   showTrackDesc();
   const list = $('lobbyList');
@@ -964,8 +972,10 @@ let lanUrls = [];
 async function detectTransport() {
   if (LOCAL_TEST) return;
   try {
+    // margen amplio: mientras se arma la pista el navegador está ocupado y la respuesta puede
+    // procesarse tarde (con 2,5 s a veces "vencía" y terminaba usando el servidor online)
     const ctl = new AbortController();
-    setTimeout(() => ctl.abort(), 2500);
+    setTimeout(() => ctl.abort(), 8000);
     const r = await fetch('./relay.json', { cache: 'no-store', signal: ctl.signal });
     if (r.ok) {
       const j = await r.json();
@@ -985,9 +995,47 @@ function roomBase() {
   return location.origin + location.pathname;
 }
 
+// ---------- Salas abiertas (lista del servidor) ----------
+let roomsTimer = null;
+async function refreshRooms() {
+  if (transport.kind !== 'relay' || mode !== 'menu' || $('menu').hidden) return;
+  let list = null;
+  try {
+    const r = await fetch(new URL('rooms.json', transport.url), { cache: 'no-store' });
+    if (r.ok) list = await r.json();
+  } catch { /* servidor dormido o sin conexión */ }
+  const box = $('roomsBox'), ul = $('roomsList');
+  box.hidden = false;
+  ul.replaceChildren();
+  if (!Array.isArray(list)) { const li = document.createElement('li'); li.className = 'empty'; li.textContent = 'No se pudo consultar el servidor (si estaba dormido, tarda ~1 min en despertar).'; ul.append(li); return; }
+  if (!list.length) { const li = document.createElement('li'); li.className = 'empty'; li.textContent = 'No hay salas abiertas. Creá una y pasá el link.'; ul.append(li); return; }
+  for (const room of list.slice(0, 20)) {
+    if (typeof room.code !== 'string' || !/^[A-Z0-9]{4,8}$/.test(room.code)) continue;
+    const li = document.createElement('li');
+    const n = document.createElement('span');
+    n.className = 'grow';
+    n.textContent = `${String(room.name || 'Piloto').slice(0, 14)} · ${trackById(room.track).name}`;
+    const note = document.createElement('span');
+    note.className = 'note';
+    note.textContent = `${Math.min(8, Number(room.players) || 1)}/8${room.phase === 'racing' ? ' · corriendo' : ''}`;
+    const b = document.createElement('button');
+    b.textContent = 'Unirse';
+    b.disabled = Number(room.players) >= 8;
+    b.onclick = () => joinRoom(room.code);
+    li.append(n, note, b);
+    ul.append(li);
+  }
+}
+function startRoomsPolling() {
+  clearInterval(roomsTimer);
+  refreshRooms();
+  roomsTimer = setInterval(refreshRooms, 4000);
+}
+
 // Arranque: cargar la pista elegida y mostrar el menú.
 setMyCar(prefs.color);
 const transportReady = detectTransport();
+transportReady.then(startRoomsPolling);
 loadWorld(prefs.track).then(() => goMenu('', true));
 requestAnimationFrame(frame);
 

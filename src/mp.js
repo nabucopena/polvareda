@@ -124,6 +124,7 @@ export class Session {
   constructor({ isHost, name, color, track = 'desierto', damage = true }) {
     this.track = track;
     this.damage = damage; // opción "daño por golpes" (la decide el anfitrión)
+    this.visible = true; // la sala aparece en la lista de salas abiertas del servidor
     this.isHost = isHost;
     this.myName = cleanName(name);
     this.myColor = COLORS.includes(color) ? color : COLORS[0];
@@ -155,6 +156,7 @@ export class Session {
       this.onPlayerLeft?.(id);
       this.broadcastLobby();
     };
+    this.broadcastLobby(); // avisa al servidor que la sala existe (lista de salas abiertas)
     return code;
   }
 
@@ -188,6 +190,7 @@ export class Session {
   broadcastLobby() {
     const players = [...this.players.values()].map(({ id, name, color, waiting }) => ({ id, name, color, waiting: !!waiting }));
     this.net.broadcast({ t: 'lobby', players, phase: this.phase, track: this.track });
+    this.net.sendInfo?.({ name: this.myName, track: this.track, phase: this.phase, visible: this.visible });
     this.onLobby?.();
   }
 

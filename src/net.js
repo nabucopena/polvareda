@@ -277,6 +277,11 @@ export class WsHost {
     if (this.ws?.readyState === 1) this.ws.send(JSON.stringify({ t: 'kick', id }));
   }
 
+  /** Datos de la sala para la lista de salas abiertas del servidor. */
+  sendInfo(info) {
+    if (this.ws?.readyState === 1) this.ws.send(JSON.stringify({ t: 'info', ...info }));
+  }
+
   close() {
     this.closing = true;
     this.ws?.close();
