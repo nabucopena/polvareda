@@ -528,10 +528,10 @@ function updateCamera(dt) {
   cam.y += (sim.pos.y - cam.y) * (1 - Math.exp(-5 * dt));
 
   if (cam.mode === 2) {
-    // Cámara de cabina: arriba del techo, por delante de la barra de luces, mirando casi horizontal.
-    // Sigue la orientación del chasis (no el cabeceo de la carrocería): no se hunde al frenar.
-    camera.position.copy(_v.set(0, 2.85, 1.15).applyMatrix4(view.root.matrixWorld));
-    camera.lookAt(_v.set(0, 2.35, 22).applyMatrix4(view.root.matrixWorld));
+    // Cámara de cabina: justo delante del parabrisas, a la altura de los ojos del piloto,
+    // con el capó a la vista abajo. Sigue el chasis (no el cabeceo de la carrocería).
+    camera.position.copy(_v.set(0, 2.08, 1.32).applyMatrix4(view.root.matrixWorld));
+    camera.lookAt(_v.set(0, 1.2, 22).applyMatrix4(view.root.matrixWorld));
   } else {
     // La cámara va más alta que el techo (2,5 m) y apunta lejos: el auto queda en el tercio
     // inferior y la pista de adelante se ve por encima de él.
