@@ -699,6 +699,24 @@ function buildFords(track, patches, group) {
   group.add(mesh);
 }
 
+function buildRepairSigns(zones, terrain, group) {
+  const parts = [];
+  for (const zn of zones) {
+    const p = [];
+    part(p, B(0.12, 2.4, 0.12), 0x555555, 0, 1.2, 0);
+    part(p, B(1.1, 0.8, 0.08), 0x1f5fb8, 0, 2.5, 0);
+    part(p, B(0.5, 0.12, 0.09), 0xffffff, 0, 2.5, 0); // llave (estilizada)
+    part(p, B(0.12, 0.4, 0.09), 0xffffff, 0.22, 2.5, 0);
+    const g = mergeGeometries(p);
+    g.applyMatrix4(new THREE.Matrix4().setPosition(zn.x, terrain.heightAt(zn.x, zn.z), zn.z));
+    parts.push(g);
+  }
+  if (!parts.length) return;
+  const mesh = new THREE.Mesh(mergeGeometries(parts), new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true }));
+  mesh.castShadow = true;
+  group.add(mesh);
+}
+
 // ------------------------------------------------------------------ mundo
 
 export function buildCuesta(data) {
@@ -734,6 +752,10 @@ export function buildCuesta(data) {
   buildFords(track, patches, group);
   for (const o of lod) group.add(o.obj);
 
+  // Miradores: parando ahí se repara el auto. Cartel azul para reconocerlos.
+  const repairZones = patches.filter((p) => p.type !== 'water').map((p) => ({ x: p.x, z: p.z, r: Math.max(p.a, p.b) + 1, name: 'MIRADOR' }));
+  buildRepairSigns(repairZones, terrain, group);
+
   const startIndex = Math.round((data.startLine || 0.003) * (n - 1));
   const finishIndex = Math.round((data.finishLine || 0.996) * (n - 1));
   buildGate(track, startIndex, 'LARGADA', colliders, group, terrain);
@@ -751,7 +773,7 @@ export function buildCuesta(data) {
     name: 'Cuesta del Obispo',
     credit: data.credit,
     track, terrain, colliders, group,
-    open: true, laps: 1, startIndex, checkpoints,
+    open: true, laps: 1, startIndex, checkpoints, repairZones,
     gateIndices: [startIndex, finishIndex],
     theme: {
       horizon: 0xdde3e8, zenith: 0x3f78c2, hemiSky: 0xd8e6ff, hemiGround: 0x6f6650,

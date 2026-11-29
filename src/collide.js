@@ -72,6 +72,7 @@ export class Colliders {
           // Golpe descentrado: hace girar el auto.
           const side = sx * nz - sz * nx;
           sim.yawRate += side * -vn * 0.12 * s;
+          sim.applyImpact?.(nx, nz, -vn);
           hit = Math.max(hit, -vn);
         }
       }
@@ -117,5 +118,6 @@ export function collideCars(me, other) {
   me.vel.x += nx * j;
   me.vel.z += nz * j;
   me.yawRate += (ax * nz - az * nx) * j * 0.08 * side;
+  me.applyImpact?.(nx, nz, -vn, 0.6); // entre autos daña menos (para que no convenga chocar a propósito)
   return -vn;
 }

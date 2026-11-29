@@ -15,7 +15,7 @@ const makeClient = () => (LOCAL_TEST ? new LocalClient() : transport.kind === 'r
 
 export const COLORS = ['#e8622c', '#2c7be8', '#2fb35a', '#e8c12c', '#b04ae0', '#e83a5a', '#1fc2c2', '#f2f2f2'];
 export const MAX_PLAYERS = 8;
-const SEND_HZ = 20;
+const SEND_HZ = 25;
 
 const cleanName = (s) => String(s || '').replace(/[\u0000-\u001f<>]/g, '').trim().slice(0, 14) || 'Piloto';
 const r2 = (v) => Math.round(v * 100) / 100;
@@ -41,6 +41,7 @@ export class RemoteCar {
     this.landImpact = 0;
     this.longAccel = 0;
     this.road = 1;
+    this.damage = { front: 0, rear: 0, left: 0, right: 0, susp: 0 };
     this.last = null;
     this._p = new Vector3();
   }
@@ -70,6 +71,15 @@ export class RemoteCar {
       this.yaw = s.yaw;
     }
     this.last = s;
+    if (Array.isArray(m.dm) && m.dm.length === 5) {
+      const [f, r, l, rt, su] = m.dm.map((v) => (Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : 0));
+      Object.assign(this.damage, { front: f, rear: r, left: l, right: rt, susp: su });
+    }
+  }
+
+  get damageTotal() {
+    const d = this.damage;
+    return Math.min(1, 0.55 * Math.max(d.front, d.rear, d.left, d.right, d.susp) + 0.09 * (d.front + d.rear + d.left + d.right + d.susp));
   }
 
   update(dt, now) {
@@ -99,8 +109,9 @@ export class RemoteCar {
  * Mensajes:  hello · welcome · lobby · start · s (estado) · fin · left · full
  */
 export class Session {
-  constructor({ isHost, name, color, track = 'desierto' }) {
+  constructor({ isHost, name, color, track = 'desierto', damage = true }) {
     this.track = track;
+    this.damage = damage; // opción "daño por golpes" (la decide el anfitrión)
     this.isHost = isHost;
     this.myName = cleanName(name);
     this.myColor = COLORS.includes(color) ? color : COLORS[0];
@@ -108,6 +119,11 @@ export class Session {
     this.players = new Map(); // id -> { id, name, color, state, progress, finishTime }
     this.phase = 'lobby'; // lobby | racing
     this.sendTimer = 0;
+    // Reloj común: cada invitado estima la diferencia entre su reloj y el del anfitrión.
+    this.offset = 0; // ms a sumar al reloj local para obtener el del anfitrión
+    this.clockSamples = [];
+    this.hostOrder = null; // orden oficial que manda el anfitrión (los invitados lo muestran tal cual)
+    this.orderTimer = 0;
     // Callbacks hacia el juego:
     this.onLobby = this.onStart = this.onPlayerState = this.onPlayerLeft = this.onFinish = this.onClosed = this.onTrack = null;
   }
@@ -144,8 +160,9 @@ export class Session {
     }
     const p = this.players.get(id);
     if (!p) return;
+    if (m.t === 'ping' && Number.isFinite(m.c)) { h.send(id, { t: 'pong', c: m.c, h: performance.now() }); return; }
     if (m.t === 's' && ok3(m.p) && ok3(m.v)) {
-      const out = { t: 's', id, p: m.p, v: m.v, y: num(m.y), st: num(m.st), pr: num(m.pr) };
+      const out = { t: 's', id, p: m.p, v: m.v, y: num(m.y), st: num(m.st), pr: num(m.pr), dm: Array.isArray(m.dm) ? m.dm.slice(0, 5).map(num) : undefined };
       p.progress = out.pr;
       this.onPlayerState?.(id, out);
       h.broadcast(out, id);
@@ -167,9 +184,13 @@ export class Session {
     this.phase = 'racing';
     const order = [...this.players.keys()];
     for (const p of this.players.values()) { p.finishTime = null; p.progress = 0; p.waiting = false; }
-    this.net.broadcast({ t: 'start', order, track: this.track });
+    // Largada a una hora fija del reloj del anfitrión: todos largan en el mismo instante,
+    // aunque el aviso les llegue con distinto retraso o estén terminando de cargar la pista.
+    const at = performance.now() + 4500;
+    this.hostOrder = null;
+    this.net.broadcast({ t: 'start', order, track: this.track, at, damage: this.damage });
     this.broadcastLobby();
-    this.onStart?.(order, this.track);
+    this.onStart?.(order, this.track, at, this.damage);
   }
 
   /** Sólo el anfitrión: cambiar de pista (los invitados la cargan solos). */
@@ -195,6 +216,7 @@ export class Session {
     await c.join(code);
     c.send({ t: 'hello', name: this.myName, color: this.myColor });
     await ready;
+    this.startClockSync();
   }
 
   /** El invitado perdió la conexión: reintenta una vez antes de volver al menú. */
@@ -213,7 +235,32 @@ export class Session {
     }
   }
 
+  /** Mide el reloj del anfitrión varias veces y se queda con la medición de menor demora. */
+  startClockSync() {
+    const ping = () => this.net.send({ t: 'ping', c: performance.now() });
+    for (let k = 0; k < 6; k++) setTimeout(ping, k * 150);
+    clearInterval(this.pingTimer);
+    this.pingTimer = setInterval(ping, 2000);
+  }
+
   clientReceive(m) {
+    if (m.t === 'pong' && Number.isFinite(m.c) && Number.isFinite(m.h)) {
+      const now = performance.now(), rtt = now - m.c;
+      if (rtt >= 0 && rtt < 3000) {
+        this.clockSamples.push({ rtt, off: m.h + rtt / 2 - now });
+        if (this.clockSamples.length > 12) this.clockSamples.shift();
+        this.offset = this.clockSamples.reduce((a, b) => (b.rtt < a.rtt ? b : a)).off;
+        this.rtt = Math.min(...this.clockSamples.map((x) => x.rtt));
+      }
+      return;
+    }
+    if (m.t === 'order' && Array.isArray(m.ids)) {
+      this.hostOrder = m.ids.filter((x) => typeof x === 'string');
+      if (m.fin && typeof m.fin === 'object') {
+        for (const [id, t] of Object.entries(m.fin)) { const p = this.players.get(id); if (p && Number.isFinite(t)) p.finishTime = t; }
+      }
+      return;
+    }
     if (m.t === 'lobby') {
       const keep = new Map();
       for (const pl of m.players) {
@@ -229,7 +276,9 @@ export class Session {
       this.phase = 'racing';
       for (const p of this.players.values()) { p.finishTime = null; p.progress = 0; p.waiting = false; }
       if (typeof m.track === 'string') this.track = m.track;
-      this.onStart?.(m.order, this.track);
+      this.hostOrder = null;
+      const at = Number.isFinite(m.at) ? m.at - this.offset : performance.now() + 4000; // a mi reloj
+      this.onStart?.(m.order, this.track, at, m.damage !== false);
     } else if (m.t === 's' && m.id !== this.selfId && ok3(m.p) && ok3(m.v)) {
       const p = this.players.get(m.id);
       if (p) { p.progress = m.pr; this.onPlayerState?.(m.id, m); }
@@ -248,6 +297,14 @@ export class Session {
   tick(dt, sim, progress) {
     const me = this.players.get(this.selfId);
     if (me) me.progress = progress;
+    // El anfitrión es el árbitro: cada 1/4 s manda el orden oficial y los tiempos de llegada.
+    if (this.isHost && this.phase === 'racing' && (this.orderTimer -= dt) <= 0) {
+      this.orderTimer = 0.25;
+      const st = this.computeStandings();
+      const fin = {};
+      for (const p of st) if (p.finishTime != null) fin[p.id] = p.finishTime;
+      this.net.broadcast({ t: 'order', ids: st.map((p) => p.id), fin });
+    }
     this.sendTimer += dt;
     if (this.sendTimer < 1 / SEND_HZ) return;
     this.sendTimer = 0;
@@ -256,6 +313,7 @@ export class Session {
       p: [r2(sim.pos.x), r2(sim.pos.y), r2(sim.pos.z)],
       v: [r2(sim.vel.x), r2(sim.vel.y), r2(sim.vel.z)],
       y: r2(sim.yaw), st: r2(sim.steer), pr: r2(progress),
+      dm: [sim.damage.front, sim.damage.rear, sim.damage.left, sim.damage.right, sim.damage.susp].map(r2),
     };
     if (this.isHost) this.net.broadcast({ ...msg, id: 'host' });
     else this.net.send(msg);
@@ -268,8 +326,17 @@ export class Session {
     else this.net.send({ t: 'fin', time });
   }
 
-  /** Jugadores ordenados por posición en carrera. */
+  /** Jugadores ordenados por posición. Los invitados muestran el orden oficial del anfitrión. */
   standings() {
+    if (!this.isHost && this.hostOrder) {
+      const out = this.hostOrder.map((id) => this.players.get(id)).filter((p) => p && !p.waiting);
+      for (const p of this.players.values()) if (!p.waiting && !out.includes(p)) out.push(p);
+      return out;
+    }
+    return this.computeStandings();
+  }
+
+  computeStandings() {
     return [...this.players.values()].filter((p) => !p.waiting).sort((a, b) => {
       if (a.finishTime != null || b.finishTime != null) {
         if (a.finishTime == null) return 1;
@@ -282,6 +349,7 @@ export class Session {
 
   close() {
     this.closed = true;
+    clearInterval(this.pingTimer);
     this.net?.close();
   }
 }

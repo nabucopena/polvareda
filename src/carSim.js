@@ -35,6 +35,52 @@ export class CarSim {
     this.colliders = null;
     this.track = null; // para la autocorrección en rectas
     this.assist = true;
+    // Daño por zona (0 = sano, 1 = destruido). Nunca deja el auto parado: sólo lo empeora.
+    this.damage = { front: 0, rear: 0, left: 0, right: 0, susp: 0 };
+    this.damageOn = true;
+    this.simTime = 0;
+    this.lastHit = { front: [-9, 0], rear: [-9, 0], left: [-9, 0], right: [-9, 0] }; // [tiempo, velocidad]
+  }
+
+  get damageTotal() {
+    const d = this.damage;
+    const max = Math.max(d.front, d.rear, d.left, d.right, d.susp);
+    const avg = (d.front + d.rear + d.left + d.right + d.susp) / 5;
+    return Math.min(1, 0.55 * max + 0.45 * avg);
+  }
+
+  resetDamage() {
+    for (const k in this.damage) this.damage[k] = 0;
+    for (const k in this.lastHit) this.lastHit[k] = [-9, 0];
+  }
+
+  /**
+   * Golpe con normal (nx, nz) que apunta del obstáculo hacia el auto, a `speed` m/s de impacto.
+   * Daña la zona que pegó; los roces suaves (< 4 m/s) no hacen nada.
+   */
+  applyImpact(nx, nz, speed, factor = 1) {
+    if (!this.damageOn || speed <= 5) return 0; // toques de menos de ~18 km/h no dañan
+    const sy = Math.sin(this.yaw), cy = Math.cos(this.yaw);
+    const f = nx * sy + nz * cy; // + desde atrás, - desde adelante
+    const r = nx * -cy + nz * sy; // + hacia la derecha del auto
+    const d = this.damage;
+    const zone = Math.abs(f) >= Math.abs(r) ? (f < 0 ? 'front' : 'rear') : (r < 0 ? 'right' : 'left');
+    // Rebotes y roces seguidos contra lo mismo no suman (salvo que el golpe nuevo sea más fuerte).
+    const [t0, v0] = this.lastHit[zone];
+    if (this.simTime - t0 < 0.6 && speed < v0 * 1.25) return 0;
+    this.lastHit[zone] = [this.simTime, speed];
+    // Crece más que proporcional: 30 km/h ≈ 3 %, 60 ≈ 19 %, 90 ≈ 43 %, 120 km/h ≈ 90 % de la zona.
+    const amount = 0.6 * Math.pow((speed - 5) / 25, 1.5) * factor;
+    d[zone] = Math.min(1, d[zone] + amount);
+    if (amount > 0.08) d.susp = Math.min(1, d.susp + amount * 0.25);
+    return amount;
+  }
+
+  /** Reparación (parado en boxes o en un mirador): baja `rate` por segundo en cada zona. */
+  repair(dt, rate = 0.14) {
+    let any = false;
+    for (const k in this.damage) if (this.damage[k] > 0) { this.damage[k] = Math.max(0, this.damage[k] - rate * dt); any = true; }
+    return any;
   }
 
   reset(x, z, yaw) {
@@ -51,6 +97,7 @@ export class CarSim {
 
   step(dt, inp) {
     const T = this.terrain;
+    this.simTime += dt;
     const pos = this.pos, vel = this.vel;
     const gap = pos.y - T.heightAt(pos.x, pos.z);
     this.contact = gap < 0.3; // margen = recorrido de la suspensión
@@ -79,7 +126,7 @@ export class CarSim {
       let a = 0;
       if (inp.throttle > 0) {
         if (vF < -0.5) a += BRAKE * inp.throttle;
-        else a += ENGINE * inp.throttle * (1 - 0.3 * clamp(vF / 45, 0, 1)) * (1 - 0.2 * sand);
+        else a += ENGINE * inp.throttle * (1 - 0.3 * clamp(vF / 45, 0, 1)) * (1 - 0.2 * sand) * (1 - 0.45 * this.damageTotal);
       }
       if (inp.brake > 0) {
         if (vF > 0.5) a -= BRAKE * inp.brake;
@@ -87,7 +134,7 @@ export class CarSim {
       }
       // En pendientes casi verticales las ruedas no traccionan: se resbala hacia abajo.
       if (n.y < 0.6) a *= Math.max(0, (n.y - 0.45) / 0.15);
-      a -= AERO * vF * Math.abs(vF);
+      a -= AERO * (1 + 0.8 * this.damageTotal) * vF * Math.abs(vF);
       a -= (0.5 + 3.5 * sand) * Math.sign(vF) * Math.min(1, Math.abs(vF)); // la arena frena
       if (inp.handbrake) a -= Math.sign(vF) * 5 * Math.min(1, Math.abs(vF));
       vF += a * dt;
@@ -95,7 +142,7 @@ export class CarSim {
       if (!inp.throttle && !inp.brake && Math.abs(vF) < 0.3) vF *= 0.9;
 
       // Agarre lateral: con freno de mano o en arena el auto derrapa más.
-      const grip = (inp.handbrake ? 1.5 : 7) * (0.7 + 0.3 * road);
+      const grip = (inp.handbrake ? 1.5 : 7) * (0.7 + 0.3 * road) * (1 - 0.3 * this.damage.susp);
       vR *= Math.exp(-grip * dt);
 
       vel.addScaledVector(fwd, vF - vF0).addScaledVector(right, vR - vR0);
@@ -107,6 +154,8 @@ export class CarSim {
       let target = -(vF / WHEELBASE) * Math.tan(this.steer * maxAngle);
       const lim = (inp.handbrake ? 34 : 19.5) / Math.max(speed, 1);
       target = clamp(target, -lim, lim) * (inp.handbrake ? 1.35 : 1);
+      // Con un costado golpeado (tren delantero torcido) el auto tira hacia ese lado.
+      target += (this.damage.left - this.damage.right) * 0.2 * Math.min(1, speed / 15) * Math.sign(vF);
       // Autocorrección muy ligera: sin tocar el volante, endereza hacia la dirección de la ruta.
       if (this.assist && this.track && Math.abs(inp.steer) < 0.05 && vF > 8) {
         const q = this.track.nearest(pos.x, pos.z, 14);
@@ -146,6 +195,7 @@ export class CarSim {
         vel.addScaledVector(n2, -vn * (hard ? 1.1 : 1)); // pequeño rebote en caídas fuertes
         if (hard) vel.multiplyScalar(0.96);
         this.landImpact = Math.max(this.landImpact, -vn);
+        if (this.damageOn && -vn > 10) this.damage.susp = Math.min(1, this.damage.susp + (-vn - 10) * 0.012);
       }
     }
     this.colliders?.resolve(this);

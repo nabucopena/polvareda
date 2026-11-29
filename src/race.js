@@ -4,6 +4,10 @@ export class Race {
   constructor() {
     this.track = null;
     this.state = 'menu';
+    // Reloj en ms. Los tiempos salen de "ahora - instante de largada", no de sumar dt:
+    // así, con la largada sincronizada, todos los jugadores miden exactamente igual.
+    this.clock = () => performance.now();
+    this.goAt = 0;
   }
 
   /** Configura la carrera para un mundo (pista, vueltas, controles, abierta o cerrada). */
@@ -18,9 +22,11 @@ export class Race {
     this.lastT = w.startIndex;
   }
 
-  reset() {
+  /** goAt: instante de largada en el reloj local (ms). Sin valor: dentro de 4 s. */
+  reset(goAt = null) {
     this.state = 'countdown';
-    this.countdown = 3.99;
+    this.goAt = goAt ?? this.clock() + 4000;
+    this.countdown = (this.goAt - this.clock()) / 1000;
     this.time = 0;
     this.lap = 1;
     this.next = 0;
@@ -41,7 +47,7 @@ export class Race {
     const q = tr.nearest(sim.pos.x, sim.pos.z, 40);
     if (q) this.lastT = q.t;
     if (this.state === 'countdown') {
-      this.countdown -= dt;
+      this.countdown = (this.goAt - this.clock()) / 1000;
       if (this.countdown <= 0) {
         this.state = 'racing';
         this.flash = { text: '¡YA!', t: 0.8 };
@@ -49,11 +55,12 @@ export class Race {
       return;
     }
     if (this.state !== 'racing') return;
-    this.time += dt;
+    this.time = (this.clock() - this.goAt) / 1000;
     if (!q) return;
 
     const sp = sim.speed;
-    this.wrongWay = sp > 6 && (sim.vel.x * tr.tx[q.i] + sim.vel.z * tr.tz[q.i]) / sp < -0.5;
+    // Sentido contrario: el auto APUNTA al revés y avanza (ir en reversa no cuenta).
+    this.wrongWay = sp > 6 && sim.forwardSpeed > 0 && Math.sin(sim.yaw) * tr.tx[q.i] + Math.cos(sim.yaw) * tr.tz[q.i] < -0.5;
 
     const cp = this.checkpoints[this.next];
     let di = Math.abs(q.i - cp);

@@ -42,6 +42,8 @@ scene.add(sun, sun.target);
 
 const dust = new Dust();
 scene.add(dust.points);
+const smoke = new Dust(500, 0x3b3a39); // humo del motor dañado
+scene.add(smoke.points);
 
 // ---------- Autos ----------
 const sim = new CarSim(null);
@@ -169,8 +171,10 @@ function show(panel) {
   if (!panel || document.activeElement?.tagName === 'BUTTON') document.activeElement?.blur?.();
 }
 
-function prepareRace(slot, count, state = 'countdown') {
-  race.reset();
+function prepareRace(slot, count, state = 'countdown', goAt = null) {
+  race.reset(goAt);
+  sim.resetDamage();
+  repairMsg = 0;
   race.state = state;
   const g = gridSpot(slot, count);
   sim.reset(g.x, g.z, g.yaw);
@@ -190,6 +194,7 @@ function freeSlot() {
 async function startSolo() {
   await loadWorld(prefs.track);
   mode = 'solo';
+  sim.damageOn = prefs.damage;
   setMyCar(prefs.color);
   prepareRace(0, 1);
   show(null);
@@ -226,10 +231,11 @@ function wireSession(s) {
     prepareRace(freeSlot(), 8, 'free');
     renderLobby();
   };
-  s.onStart = async (order, trackId) => {
+  s.onStart = async (order, trackId, goAt, damageOn) => {
     if (!W || W.id !== trackId) await loadWorld(trackId);
+    sim.damageOn = damageOn !== false;
     const slot = Math.max(0, order.indexOf(s.selfId));
-    prepareRace(slot, order.length);
+    prepareRace(slot, order.length, 'countdown', goAt);
     order.forEach((id, k) => {
       if (id === s.selfId) return;
       const r = ensureRemote(id);
@@ -248,7 +254,8 @@ function wireSession(s) {
 async function createRoom() {
   setBusy(true, 'Creando sala…');
   await transportReady;
-  const s = new Session({ isHost: true, name: prefs.name, color: prefs.color, track: prefs.track });
+  const s = new Session({ isHost: true, name: prefs.name, color: prefs.color, track: prefs.track, damage: prefs.damage });
+  sim.damageOn = prefs.damage;
   wireSession(s);
   try {
     await s.host();
@@ -300,7 +307,18 @@ const prefs = {
   name: localStorage.getItem('polvareda.name') || 'Piloto' + Math.floor(Math.random() * 90 + 10),
   color: localStorage.getItem('polvareda.color') || COLORS[0],
   track: trackById(localStorage.getItem('polvareda.track')).id,
+  damage: localStorage.getItem('polvareda.damage') !== '0',
 };
+for (const id of ['optDamage', 'lobbyDamage']) {
+  $(id).checked = prefs.damage;
+  $(id).onchange = () => {
+    prefs.damage = $(id).checked;
+    localStorage.setItem('polvareda.damage', prefs.damage ? '1' : '0');
+    for (const o of ['optDamage', 'lobbyDamage']) $(o).checked = prefs.damage;
+    if (session?.isHost) session.damage = prefs.damage; // vale desde la próxima largada
+    if (mode !== 'mp') sim.damageOn = prefs.damage;
+  };
+}
 $('name').value = prefs.name;
 $('name').addEventListener('input', () => {
   prefs.name = $('name').value;
@@ -414,6 +432,8 @@ function renderLobby() {
   $('roomLink').value = roomBase() + '?sala=' + session.code + (LOCAL_TEST ? '&local=1' : '');
   $('lobbyTrack').value = session.track;
   $('lobbyTrack').disabled = !session.isHost;
+  $('lobbyDamage').disabled = !session.isHost;
+  if (session.isHost) $('lobbyDamage').checked = session.damage;
   showTrackDesc();
   const list = $('lobbyList');
   list.replaceChildren();
@@ -468,8 +488,11 @@ function applyQuality(s) {
   camera.updateProjectionMatrix();
   sky.scale.setScalar((camera.far * 0.85) / 1200);
   dust.mat.uniforms.uScale.value = (innerHeight / 2) * renderer.getPixelRatio();
+  smoke.mat.uniforms.uScale.value = dust.mat.uniforms.uScale.value;
   view?.setBlobShadow(!s.shadows);
   for (const r of remotes.values()) r.view.setBlobShadow(!s.shadows);
+  const mw = s.pixelRatio >= 2 ? 640 : s.pixelRatio >= 1 ? 448 : 320;
+  mirror.target.setSize(mw, mw / 4);
   $('qName').textContent = quality.name;
 }
 quality.onChange = (s) => { applyQuality(s); toast('Calidad gráfica: ' + quality.name); };
@@ -505,9 +528,10 @@ function updateCamera(dt) {
   cam.y += (sim.pos.y - cam.y) * (1 - Math.exp(-5 * dt));
 
   if (cam.mode === 2) {
-    // Cámara de capó.
-    camera.position.copy(_v.set(0, 2.25, 0.4).applyMatrix4(view.root.matrixWorld));
-    camera.lookAt(_v.set(0, 1.9, 14).applyMatrix4(view.root.matrixWorld));
+    // Cámara de cabina: arriba del techo, por delante de la barra de luces, mirando casi horizontal.
+    // Sigue la orientación del chasis (no el cabeceo de la carrocería): no se hunde al frenar.
+    camera.position.copy(_v.set(0, 2.85, 1.15).applyMatrix4(view.root.matrixWorld));
+    camera.lookAt(_v.set(0, 2.35, 22).applyMatrix4(view.root.matrixWorld));
   } else {
     // La cámara va más alta que el techo (2,5 m) y apunta lejos: el auto queda en el tercio
     // inferior y la pista de adelante se ve por encima de él.
@@ -525,9 +549,59 @@ function updateCamera(dt) {
     camera.position.y += (Math.random() - 0.5) * cam.shake;
     cam.shake *= Math.exp(-8 * dt);
   }
-  const fov = 62 + clamp(speed, 0, 50) * 0.25;
+  const fov = (cam.mode === 2 ? 76 : 62) + clamp(speed, 0, 50) * (cam.mode === 2 ? 0.15 : 0.25);
   if (Math.abs(camera.fov - fov) > 0.05) { camera.fov = fov; camera.updateProjectionMatrix(); }
   sky.position.copy(camera.position);
+}
+
+// ---------- Espejo retrovisor ----------
+// Una segunda cámara mira hacia atrás y se dibuja en una textura chica; esa textura se muestra
+// arriba al centro con la imagen invertida (como un espejo de verdad).
+const mirror = {
+  mode: Number(localStorage.getItem('polvareda.mirror') ?? 0), // 0 sólo en cabina · 1 siempre · 2 nunca
+  target: new THREE.WebGLRenderTarget(512, 128),
+  cam: new THREE.PerspectiveCamera(42, 4, 0.5, 600),
+  scene: new THREE.Scene(),
+  ortho: new THREE.OrthographicCamera(0, 1, 1, 0, -1, 1),
+};
+{
+  const geo = new THREE.PlaneGeometry(1, 1);
+  const uv = geo.attributes.uv;
+  for (let i = 0; i < uv.count; i++) uv.setX(i, 1 - uv.getX(i)); // invertir izquierda/derecha
+  mirror.frame = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ color: 0x1a1a1c }));
+  mirror.glass = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ map: mirror.target.texture }));
+  mirror.glass.position.z = 0.1;
+  mirror.scene.add(mirror.frame, mirror.glass);
+}
+function layoutMirror() {
+  const w = innerWidth, h = innerHeight;
+  Object.assign(mirror.ortho, { left: 0, right: w, top: h, bottom: 0 });
+  mirror.ortho.updateProjectionMatrix();
+  const mw = Math.min(440, w * 0.34), mh = mw / 4;
+  mirror.glass.scale.set(mw, mh, 1);
+  mirror.glass.position.set(w / 2, h - 14 - mh / 2, 0.1);
+  mirror.frame.scale.set(mw + 8, mh + 8, 1);
+  mirror.frame.position.set(w / 2, h - 14 - mh / 2, 0);
+}
+layoutMirror();
+const mirrorVisible = () => mode !== 'menu' && (mirror.mode === 1 || (mirror.mode === 0 && cam.mode === 2));
+
+function renderMirror() {
+  if (!mirrorVisible()) return;
+  const m = view.root.matrixWorld;
+  mirror.cam.position.copy(_v.set(0, 2.5, -3.1).applyMatrix4(m));
+  mirror.cam.lookAt(_v.set(0, 1.9, -30).applyMatrix4(m));
+  mirror.cam.far = camera.far; // tiene que llegar hasta la esfera del cielo
+  mirror.cam.updateProjectionMatrix();
+  renderer.shadowMap.autoUpdate = false; // reusar las sombras del cuadro principal
+  renderer.setRenderTarget(mirror.target);
+  renderer.render(scene, mirror.cam);
+  renderer.setRenderTarget(null);
+  renderer.shadowMap.autoUpdate = true;
+  renderer.autoClear = false;
+  renderer.clearDepth();
+  renderer.render(mirror.scene, mirror.ortho);
+  renderer.autoClear = true;
 }
 
 // ---------- HUD ----------
@@ -632,6 +706,10 @@ function updateHud(dt) {
     const c = Math.ceil(race.countdown);
     msg = c > 3 ? '' : String(c);
     sub = 'Preparado…';
+  } else if (repairMsg > 0) {
+    repairMsg -= dt;
+    msg = sim.damageTotal > 0.005 ? 'REPARANDO…' : 'REPARADO';
+    sub = sim.damageTotal > 0.005 ? `Daño ${Math.round(sim.damageTotal * 100)}%` : '';
   } else if (race.flash) msg = race.flash.text;
   $msg.textContent = msg;
   $msg.style.fontSize = msg.length > 3 ? '64px' : '96px';
@@ -681,6 +759,56 @@ function carDust(car, v, dt) {
   }
 }
 
+const _hood = new THREE.Vector3();
+function carSmoke(car, v, dt) {
+  const t = car.damageTotal || 0;
+  if (t < 0.35) return;
+  const rate = (t - 0.35) * 45 * dt * quality.settings.dust;
+  const count = Math.floor(rate) + (Math.random() < rate % 1 ? 1 : 0);
+  if (!count) return;
+  _hood.set(0, 1.7, 1.9).applyMatrix4(v.root.matrixWorld);
+  for (let k = 0; k < count; k++) smoke.emit(_hood, car.vel.x * 0.3, 1.8, car.vel.z * 0.3, 0.9, 2.2);
+}
+
+// ---------- Reparación ----------
+let repairMsg = 0;
+function updateRepair(dt) {
+  if (!sim.damageOn || !W.repairZones || (race.state !== 'racing' && race.state !== 'free')) return;
+  if (sim.speed > 1.5 || sim.damageTotal <= 0) return;
+  for (const zn of W.repairZones) {
+    if ((sim.pos.x - zn.x) ** 2 + (sim.pos.z - zn.z) ** 2 > zn.r * zn.r) continue;
+    if (sim.repair(dt)) repairMsg = 0.4;
+    return;
+  }
+}
+
+// ---------- Indicador de daño ----------
+const dmgCtx = $('dmg').getContext('2d');
+function zoneColor(v) {
+  // verde -> amarillo -> rojo
+  const r = v < 0.5 ? Math.round(80 + 350 * v) : 255;
+  const g = v < 0.5 ? 210 : Math.round(210 - 360 * (v - 0.5));
+  return `rgb(${Math.min(255, r)},${Math.max(40, g)},60)`;
+}
+function drawDamage() {
+  const show = mode !== 'menu' && sim.damageOn;
+  $('dmg').style.display = show ? '' : 'none';
+  if (!show) return;
+  const d = sim.damage, g = dmgCtx;
+  g.clearRect(0, 0, 64, 112);
+  g.fillStyle = 'rgba(0,0,0,.35)';
+  g.fillRect(0, 0, 64, 112);
+  g.fillStyle = zoneColor(d.front); g.fillRect(16, 6, 32, 18);
+  g.fillStyle = zoneColor(d.rear); g.fillRect(16, 70, 32, 18);
+  g.fillStyle = zoneColor(d.left); g.fillRect(6, 26, 9, 42);
+  g.fillStyle = zoneColor(d.right); g.fillRect(49, 26, 9, 42);
+  g.fillStyle = zoneColor(d.susp); g.fillRect(18, 28, 28, 38);
+  g.fillStyle = '#fff';
+  g.font = 'bold 12px system-ui, sans-serif';
+  g.textAlign = 'center';
+  g.fillText('DAÑO ' + Math.round(sim.damageTotal * 100) + '%', 32, 104);
+}
+
 // ---------- Bucle principal ----------
 const idle = { throttle: 0, brake: 0, steer: 0, handbrake: false };
 const finishedInput = { throttle: 0, brake: 0.6, steer: 0, handbrake: false };
@@ -692,6 +820,11 @@ function handleKeys() {
   if (input.wasPressed('KeyM')) { audio.toggleMute(); toast(audio.muted ? 'Sonido apagado' : 'Sonido encendido'); }
   if (mode === 'menu') return;
   if (input.wasPressed('KeyC')) cam.mode = (cam.mode + 1) % 3;
+  if (input.wasPressed('KeyV')) {
+    mirror.mode = (mirror.mode + 1) % 3;
+    localStorage.setItem('polvareda.mirror', String(mirror.mode));
+    toast(['Espejo: sólo en vista de cabina', 'Espejo: siempre', 'Espejo: apagado'][mirror.mode]);
+  }
   if (input.wasPressed('KeyT')) {
     sim.assist = !sim.assist;
     localStorage.setItem('polvareda.assist', sim.assist ? '1' : '0');
@@ -750,16 +883,20 @@ function frame(now) {
   if (finishShown && session && !$('results').hidden && (resultsTimer -= dt) <= 0) { resultsTimer = 0.5; renderResults(); }
   if (session && mode === 'mp') session.tick(dt, sim, race.progress());
 
+  updateRepair(dt);
   carDust(sim, view, dt);
+  carSmoke(sim, view, dt);
   view.update(sim, W.terrain, dt);
   for (const r of remotes.values()) {
     if (!r.car.last) { r.view.object.visible = false; continue; }
     r.view.object.visible = true;
     if (r.view.label) r.view.label.visible = camera.position.distanceToSquared(r.car.pos) > 81; // pegado a la cámara tapa todo
     carDust(r.car, r.view, dt);
+    carSmoke(r.car, r.view, dt);
     r.view.update(r.car, W.terrain, dt);
   }
   dust.update(dt);
+  smoke.update(dt);
 
   sun.position.copy(sim.pos).add(SUN_OFFSET);
   sun.target.position.copy(sim.pos);
@@ -769,7 +906,9 @@ function frame(now) {
   W.update(camera.position, scene.fog.far);
   audio.update(sim.speed, inp.throttle, sim.contact);
   updateHud(dt);
+  drawDamage();
   renderer.render(scene, camera);
+  renderMirror();
 }
 
 addEventListener('resize', () => {
@@ -777,6 +916,8 @@ addEventListener('resize', () => {
   camera.aspect = innerWidth / innerHeight;
   camera.updateProjectionMatrix();
   dust.mat.uniforms.uScale.value = (innerHeight / 2) * renderer.getPixelRatio();
+  smoke.mat.uniforms.uScale.value = dust.mat.uniforms.uScale.value;
+  layoutMirror();
 });
 addEventListener('beforeunload', () => session?.close());
 

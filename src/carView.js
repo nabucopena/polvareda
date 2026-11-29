@@ -203,6 +203,10 @@ export class CarView {
     const bodyMesh = new THREE.Mesh(bodyGeometry(color, accent), mat);
     bodyMesh.castShadow = true;
     this.body.add(bodyMesh);
+    // Para las abolladuras: posiciones originales de la carrocería.
+    this.bodyGeo = bodyMesh.geometry;
+    this.basePos = Float32Array.from(this.bodyGeo.attributes.position.array);
+    this.dentApplied = { front: 0, rear: 0, left: 0, right: 0 };
 
     lightMat ??= new THREE.MeshBasicMaterial({ vertexColors: true });
     sharedLights ??= lightsGeometry();
@@ -275,8 +279,28 @@ export class CarView {
     this.blob.visible = on;
   }
 
+  /** Deforma la carrocería según el daño de cada zona (sólo recalcula si cambió). */
+  applyDamage(d) {
+    const A = this.dentApplied;
+    if (Math.abs(d.front - A.front) < 0.02 && Math.abs(d.rear - A.rear) < 0.02 && Math.abs(d.left - A.left) < 0.02 && Math.abs(d.right - A.right) < 0.02) return;
+    Object.assign(A, { front: d.front, rear: d.rear, left: d.left, right: d.right });
+    const P = this.bodyGeo.attributes.position.array, B = this.basePos;
+    for (let i = 0; i < P.length; i += 3) {
+      let x = B[i], y = B[i + 1], z = B[i + 2];
+      // "ruido" según la posición: vértices repetidos se mueven igual (no se abren grietas)
+      const h = Math.abs(Math.sin(x * 12.9898 + y * 78.233 + z * 37.719) * 43758.5453) % 1;
+      if (d.front > 0 && z > 1.0) { const t = (z - 1.0) / 1.8; z -= d.front * 0.5 * t * (0.7 + 0.6 * h); y -= d.front * 0.18 * t * h; }
+      if (d.rear > 0 && z < -1.0) { const t = (-1.0 - z) / 1.6; z += d.rear * 0.45 * t * (0.7 + 0.6 * h); y -= d.rear * 0.12 * t * h; }
+      if (d.left > 0 && x > 0.45) { const t = (x - 0.45) / 0.7; x -= d.left * 0.35 * t * (0.6 + 0.8 * h); }
+      if (d.right > 0 && x < -0.45) { const t = (-0.45 - x) / 0.7; x += d.right * 0.35 * t * (0.6 + 0.8 * h); }
+      P[i] = x; P[i + 1] = y; P[i + 2] = z;
+    }
+    this.bodyGeo.attributes.position.needsUpdate = true;
+  }
+
   update(sim, terrain, dt) {
     const root = this.root;
+    if (sim.damage) this.applyDamage(sim.damage);
 
     // --- Suspensión: filtra los saltos bruscos de altura (pozos, whoops) y los devuelve con un resorte.
     if (this.prevY === null || this.first || Math.abs(sim.pos.y - this.prevY) > 3) {
@@ -323,6 +347,8 @@ export class CarView {
       w.offset += (target - w.offset) * Math.min(1, dt * 22);
       w.pivot.position.y = w.attach.y + w.offset;
       if (w.front) w.pivot.rotation.y = -sim.steer * 0.45;
+      // suspensión dañada: ruedas torcidas (comba)
+      w.pivot.rotation.z = sim.damage ? Math.sign(w.attach.x) * sim.damage.susp * (w.front ? 0.2 : 0.1) : 0;
       w.spinner.rotation.x = sim.wheelRot;
       const bot = this._a.set(w.attach.x * 0.8, w.pivot.position.y, w.attach.z);
       const dir = this._w.subVectors(w.top, bot);

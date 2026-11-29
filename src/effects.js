@@ -22,7 +22,7 @@ export function makeSky(horizon, zenith) {
 
 /** Nubes de polvo con partículas (pool fijo, sin crear objetos por cuadro). */
 export class Dust {
-  constructor(max = 900) {
+  constructor(max = 900, color = 0xd9bd92) {
     this.max = max;
     this.pos = new Float32Array(max * 3);
     this.vel = new Float32Array(max * 3);
@@ -38,9 +38,11 @@ export class Dust {
     this.mat = new THREE.ShaderMaterial({
       transparent: true,
       depthWrite: false,
-      uniforms: { color: { value: new THREE.Color(0xd9bd92) }, uScale: { value: (innerHeight / 2) * Math.min(devicePixelRatio, 2) } },
+      uniforms: { color: { value: new THREE.Color(color) }, uScale: { value: (innerHeight / 2) * Math.min(devicePixelRatio, 2) } },
       vertexShader: `attribute float aAlpha; attribute float aSize; varying float vA; uniform float uScale;
-        void main(){ vA = aAlpha; vec4 mv = modelViewMatrix * vec4(position, 1.0);
+        void main(){ vec4 mv = modelViewMatrix * vec4(position, 1.0);
+          // el polvo pegado a la cámara se desvanece: si no, en la vista de cabina tapa todo
+          vA = aAlpha * smoothstep(1.5, 6.0, -mv.z);
           gl_PointSize = aSize * uScale / max(-mv.z, 0.1); gl_Position = projectionMatrix * mv; }`,
       fragmentShader: `uniform vec3 color; varying float vA;
         void main(){ vec2 c = gl_PointCoord - 0.5; float d = dot(c, c) * 4.0;
