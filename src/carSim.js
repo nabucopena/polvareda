@@ -119,6 +119,7 @@ export class CarSim {
     const s = Math.sign(this.roll) || 1;
     this.rollRate = s * Math.max(Math.abs(this.rollRate), 3.0);
     this.lastQuarter = 0;
+    this.overTimer = 0;
     if (this.damageOn) this.damage.susp = Math.min(1, this.damage.susp + 0.08);
   }
 
@@ -169,7 +170,9 @@ export class CarSim {
         }
         this.landImpact = Math.max(this.landImpact, 8);
       }
-      if (Math.abs(this.rollRate) < 1.2 && Math.hypot(vel.x, vel.z) < 6) {
+      this.overTimer += dt;
+      // termina cuando casi deja de girar (o a los 3 s como máximo, por ejemplo en una ladera)
+      if ((Math.abs(this.rollRate) < 1.2 && Math.hypot(vel.x, vel.z) < 6) || this.overTimer > 3) {
         const target = Math.round(this.roll / (Math.PI / 2)) * (Math.PI / 2);
         const m = ((target % TAU) + TAU) % TAU;
         if (m < 0.01 || m > TAU - 0.01) { // cayó sobre las ruedas: ¡se enderezó solo!
@@ -178,7 +181,7 @@ export class CarSim {
       }
     } else if (this.overState === 'over') {
       this.roll += (this.overTarget - this.roll) * Math.min(1, dt * 8);
-      vel.x *= Math.exp(-6 * dt); vel.z *= Math.exp(-6 * dt);
+      vel.x = 0; vel.z = 0; // volcado no se desliza
       this.overTimer -= dt;
       if (this.overTimer <= 0) {
         this.overState = 'push';
@@ -186,7 +189,7 @@ export class CarSim {
         this.pushFrom = Math.atan2(Math.sin(this.roll), Math.cos(this.roll)); // por el camino más corto
       }
     } else if (this.overState === 'push') {
-      vel.x *= Math.exp(-6 * dt); vel.z *= Math.exp(-6 * dt);
+      vel.x = 0; vel.z = 0;
       this.overTimer -= dt;
       const t = 1 - Math.max(0, this.overTimer) / PUSH_TIME;
       const k = t < 0.3 ? 0 : (t - 0.3) / 0.7; // primero se baja y se acomoda, después empuja

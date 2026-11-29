@@ -972,4 +972,4 @@ loadWorld(prefs.track).then(() => goMenu('', true));
 requestAnimationFrame(frame);
 
 // Acceso de depuración (sólo en desarrollo, no se incluye en el build final).
-if (import.meta.env.DEV) window.__game = { sim, race, remotes, get W() { return W; }, get session() { return session; } };
+if (import.meta.env.DEV) window.__game = { sim, race, remotes, get W() { return W; }, get session() { return session; }, get view() { return view; } };

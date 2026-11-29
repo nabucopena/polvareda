@@ -299,6 +299,7 @@ export class CarView {
     this._w = V(0, 0, 0);
     this._a = V(0, 0, 0);
     this._qr = new THREE.Quaternion();
+    this.baseQ = new THREE.Quaternion();
     this._zAxis = V(0, 0, 1);
     this.driver = null;
     this.first = true;
@@ -370,8 +371,11 @@ export class CarView {
     f.addScaledVector(up, -f.dot(up)).normalize();
     this._m.makeBasis(this._x.crossVectors(up, f), up, f);
     this._q.setFromRotationMatrix(this._m);
-    if (this.first) { root.quaternion.copy(this._q); this.first = false; }
-    else root.quaternion.slerp(this._q, 1 - Math.exp(-12 * dt));
+    // La orientación "base" (apoyada en el suelo) se suaviza aparte; el vuelco se aplica encima
+    // en cada cuadro sin acumularse.
+    if (this.first) { this.baseQ.copy(this._q); this.first = false; }
+    else this.baseQ.slerp(this._q, 1 - Math.exp(-12 * dt));
+    root.quaternion.copy(this.baseQ);
     // --- Vuelco: rotar alrededor del eje longitudinal y levantar para que la parte más baja toque el suelo.
     const roll = sim.roll || 0;
     if (roll !== 0) {
