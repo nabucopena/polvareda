@@ -588,8 +588,8 @@ function buildScatter(track, terrain, colliders, list, decor) {
   const tri = (h, a, peak, b) => (h <= a || h >= b ? 0 : h < peak ? (h - a) / (peak - a) : (b - h) / (b - peak));
   const kinds = [
     { geo: cactusGeo(), dens: 0.0012, w: [0.6, 0.1, 0.8, 0.7, 0, 0], alt: (h) => tri(h, -1000, -500, -120), scale: () => 0.7 + rnd() * 0.9, collide: (sc) => [0.45 * sc, 5 * sc] },
-    { geo: ichuGeo(), dens: 0.008, w: [1, 0.2, 0.3, 0.3, 0.1, 0], alt: (h) => smoothstep(-750, -450, h), scale: () => 0.6 + rnd() * 0.8 },
-    { geo: bushGeo(), dens: 0.006, w: [0.25, 1, 0.15, 0.2, 0.1, 0], alt: () => 1, scale: () => 0.5 + rnd() * 0.9 },
+    { geo: ichuGeo(), dens: 0.008, w: [1, 0.2, 0.3, 0.3, 0.1, 0], alt: (h) => smoothstep(-750, -450, h), scale: () => 0.6 + rnd() * 0.8, plant: 0.4 },
+    { geo: bushGeo(), dens: 0.006, w: [0.25, 1, 0.15, 0.2, 0.1, 0], alt: () => 1, scale: () => 0.5 + rnd() * 0.9, plant: 0.7 },
     { geo: treeGeo(), dens: 0.0045, w: [0.05, 1, 0, 0, 0.05, 0], alt: (h) => smoothstep(-300, -550, h), scale: () => 0.8 + rnd() * 0.7, collide: (sc) => [0.45 * sc, 6 * sc] },
     { geo: rockGeo(), dens: 0.005, w: [0.12, 0.1, 1, 0.5, 0.4, 0], alt: () => 1, scale: () => 0.4 + rnd() ** 3 * 3.5, collide: (sc) => (sc > 1 ? [sc * 0.85, sc * 0.7] : null), tumble: true },
   ];
@@ -638,6 +638,7 @@ function buildScatter(track, terrain, colliders, list, decor) {
         if (kd.tumble) mesh.setColorAt(idx, rockTint);
         const col = kd.collide && kd.collide(sc);
         if (col) colliders.add(x, z, col[0], col[1], { mesh, idx });
+        if (kd.plant) colliders.add(x, z, kd.plant * sc, 1.2, { mesh, idx, breakable: { kind: 'plant', mesh, idx, matrix: dummy.matrix.clone() } });
       });
       mesh.castShadow = true;
       mesh.computeBoundingSphere();
@@ -817,6 +818,16 @@ function buildRepairSigns(zones, terrain, group) {
   group.add(mesh);
 }
 
+const _m4 = new THREE.Matrix4(), _sc = new THREE.Matrix4().makeScale(1.3, 0.12, 1.3);
+/** Planta pisada: queda aplastada contra el suelo. */
+function flattenPlant(c) {
+  const b = c.breakable;
+  if (b.kind !== 'plant') return;
+  _m4.copy(b.matrix).multiply(_sc);
+  b.mesh.setMatrixAt(b.idx, _m4);
+  b.mesh.instanceMatrix.needsUpdate = true;
+}
+
 // ------------------------------------------------------------------ mundo
 
 export function buildCuesta(data) {
@@ -839,6 +850,7 @@ export function buildCuesta(data) {
 
   const terrain = new MountainTerrain(track, data, patches, noise);
   const colliders = new Colliders(terrain);
+  colliders.onBreak = flattenPlant;
   const group = new THREE.Group();
   const lod = []; // { obj, cx, cz, range }
   const decor = [];
@@ -883,7 +895,14 @@ export function buildCuesta(data) {
     setDensity(d) {
       for (const { mesh, total } of decor) mesh.count = Math.floor(total * d);
     },
-    resetBreakables() {},
+    resetBreakables() {
+      for (const c of colliders.breakables) {
+        if (!c.down) continue;
+        c.down = false;
+        c.breakable.mesh.setMatrixAt(c.breakable.idx, c.breakable.matrix);
+        c.breakable.mesh.instanceMatrix.needsUpdate = true;
+      }
+    },
     /** Muestra sólo lo que está dentro de la distancia de dibujo. */
     update(cam, fogFar) {
       for (const o of lod) {

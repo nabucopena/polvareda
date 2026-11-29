@@ -56,8 +56,8 @@ export class Colliders {
         const nx = dx / d, nz = dz / d;
         if (c.breakable) {
           c.down = true;
-          sim.vel.x *= 0.96;
-          sim.vel.z *= 0.96;
+          if (c.breakable.kind === 'plant') sim.plantHit?.(); // planta chica: se aplasta, daña las ruedas
+          else { sim.vel.x *= 0.96; sim.vel.z *= 0.96; } // estaca
           this.onBreak?.(c, sim);
           continue;
         }
@@ -73,6 +73,7 @@ export class Colliders {
           const side = sx * nz - sz * nx;
           sim.yawRate += side * -vn * 0.12 * s;
           sim.applyImpact?.(nx, nz, -vn);
+          sim.rollImpulse?.(nx, nz, -vn);
           hit = Math.max(hit, -vn);
         }
       }
@@ -119,5 +120,6 @@ export function collideCars(me, other) {
   me.vel.z += nz * j;
   me.yawRate += (ax * nz - az * nx) * j * 0.08 * side;
   me.applyImpact?.(nx, nz, -vn, 0.6); // entre autos daña menos (para que no convenga chocar a propósito)
+  me.rollImpulse?.(nx, nz, -vn * 0.7);
   return -vn;
 }

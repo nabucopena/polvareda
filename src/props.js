@@ -88,6 +88,7 @@ export function finishTexture(text = 'POLVAREDA') {
 export function buildProps(scene, terrain, track, checkpoints, colliders) {
   const rand = mulberry32(99);
   const dummy = new THREE.Object3D();
+  const tmpM = new THREE.Matrix4(), flatM = new THREE.Matrix4().makeScale(1.3, 0.12, 1.3);
   const mat = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true });
   const w = new Float32Array(4);
   const decor = []; // { mesh, total } -> se reduce en calidad baja
@@ -150,7 +151,11 @@ export function buildProps(scene, terrain, track, checkpoints, colliders) {
     collide: (x, z, s) => colliders.add(x, z, 1.9 * s, 12 * s),
   });
 
-  scatter(bushGeo(), 900, [0.12, 0.15, 1, 0.04], 9, () => 0.6 + rand() * 0.9, { sink: 0.15 });
+  scatter(bushGeo(), 900, [0.12, 0.15, 1, 0.04], 9, () => 0.6 + rand() * 0.9, {
+    sink: 0.15,
+    // arbusto chico: se aplasta al pisarlo y daña las ruedas, casi sin frenar
+    collide: (x, z, s, mesh, idx) => { mesh.getMatrixAt(idx, tmpM); colliders.add(x, z, 0.7 * s, 1.2, { mesh, idx, breakable: { kind: 'plant', mesh, idx, matrix: tmpM.clone() } }); },
+  });
 
   scatter(treeGeo(), 260, [0, 0.04, 1, 0], 16, () => 0.8 + rand() * 0.6, {
     shadow: true,
@@ -182,6 +187,12 @@ export function buildProps(scene, terrain, track, checkpoints, colliders) {
 
   colliders.onBreak = (c, sim) => {
     const b = c.breakable;
+    if (b.kind === 'plant') { // aplastar
+      tmpM.copy(b.matrix).multiply(flatM);
+      b.mesh.setMatrixAt(b.idx, tmpM);
+      b.mesh.instanceMatrix.needsUpdate = true;
+      return;
+    }
     dummy.position.set(c.x, terrain.heightAt(c.x, c.z) + 0.1, c.z);
     dummy.rotation.set(Math.PI / 2 - 0.1, Math.atan2(sim.vel.x, sim.vel.z), 0, 'YXZ');
     dummy.scale.set(1, 1, 1);

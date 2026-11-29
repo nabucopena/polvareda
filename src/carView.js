@@ -190,8 +190,40 @@ function makeLabel(text, color) {
 const _up0 = V(0, 1, 0);
 let sharedLights = null, shockGeo = null, shockMat = null, lightMat = null;
 
+/** Piloto low-poly (mameluco del color del auto y casco blanco). */
+function makeDriver(suit) {
+  const g = new THREE.Group();
+  const mat = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true });
+  const body = new THREE.Group();
+  const p = [];
+  part(p, B(0.5, 0.65, 0.3), suit, 0, 1.25, 0); // torso
+  part(p, new THREE.SphereGeometry(0.17, 8, 6), 0xf4f1ea, 0, 1.72, 0); // casco
+  part(p, B(0.2, 0.08, 0.05), 0x22303a, 0, 1.72, 0.15); // visera
+  for (const sx of [-0.32, 0.32]) part(p, B(0.12, 0.12, 0.6), suit, sx, 1.42, 0.3); // brazos estirados
+  const torso = new THREE.Mesh(mergeGeometries(p), mat);
+  torso.castShadow = true;
+  body.add(torso);
+  body.position.y = 0;
+  g.add(body);
+  const legs = [];
+  for (const sx of [-0.13, 0.13]) {
+    const lg = [];
+    part(lg, B(0.17, 0.92, 0.2), 0x2a2a2e, 0, -0.46, 0);
+    const leg = new THREE.Mesh(mergeGeometries(lg), mat);
+    const hip = new THREE.Group();
+    hip.position.set(sx, 0.92, 0);
+    hip.add(leg);
+    leg.castShadow = true;
+    g.add(hip);
+    legs.push(hip);
+  }
+  g.userData = { legs, body };
+  return g;
+}
+
 export class CarView {
   constructor(color = 0xe8622c, accent = 0xf2efe8, number = 7) {
+    this.suitColor = color;
     this.object = new THREE.Group(); // contenedor: auto + sombra + nombre
     this.root = new THREE.Group();
     this.body = new THREE.Group();
@@ -266,6 +298,9 @@ export class CarView {
     this._x = V(0, 0, 0);
     this._w = V(0, 0, 0);
     this._a = V(0, 0, 0);
+    this._qr = new THREE.Quaternion();
+    this._zAxis = V(0, 0, 1);
+    this.driver = null;
     this.first = true;
   }
 
@@ -337,13 +372,24 @@ export class CarView {
     this._q.setFromRotationMatrix(this._m);
     if (this.first) { root.quaternion.copy(this._q); this.first = false; }
     else root.quaternion.slerp(this._q, 1 - Math.exp(-12 * dt));
+    // --- Vuelco: rotar alrededor del eje longitudinal y levantar para que la parte más baja toque el suelo.
+    const roll = sim.roll || 0;
+    if (roll !== 0) {
+      this._qr.setFromAxisAngle(this._zAxis, roll);
+      root.quaternion.multiply(this._qr);
+      const sn = Math.sin(roll), cs = Math.cos(roll);
+      let low = Infinity;
+      for (const x of [-1.3, 1.3]) for (const y of [0, 2.6]) low = Math.min(low, x * sn + y * cs);
+      root.position.y += Math.max(0, -low);
+    }
     root.updateMatrixWorld(true);
+    this.updateDriver(sim, terrain, dt);
 
     // --- Ruedas: buscan el suelo; los amortiguadores se estiran entre rueda y chasis.
     for (const w of this.wheels) {
       const p = this._w.copy(w.attach).applyMatrix4(root.matrixWorld);
       const ground = terrain.heightAt(p.x, p.z) + WHEEL_R;
-      const target = clamp((ground - p.y) / Math.max(up.y, 0.5), -0.6, 0.3);
+      const target = Math.abs(roll) > 0.3 ? -0.6 : clamp((ground - p.y) / Math.max(up.y, 0.5), -0.6, 0.3); // volcado: ruedas colgando
       w.offset += (target - w.offset) * Math.min(1, dt * 22);
       w.pivot.position.y = w.attach.y + w.offset;
       if (w.front) w.pivot.rotation.y = -sim.steer * 0.45;
@@ -375,6 +421,31 @@ export class CarView {
       this.blob.material.opacity = s;
     }
     if (this.label) this.label.position.set(sim.pos.x, sim.pos.y + 4.2, sim.pos.z);
+  }
+
+  /**
+   * El piloto se baja y empuja cuando el auto quedó volcado (overState 'push').
+   * Se para del lado del techo, mirando al auto, con los brazos estirados.
+   */
+  updateDriver(sim, terrain, dt) {
+    const pushing = sim.overState === 'push';
+    if (!pushing) { if (this.driver) this.driver.visible = false; return; }
+    if (!this.driver) { this.driver = makeDriver(this.suitColor); this.object.add(this.driver); }
+    const d = this.driver;
+    d.visible = true;
+    // dirección del techo del auto, aplanada: el piloto se pone de ese lado
+    const roof = this._w.set(0, 1, 0).applyQuaternion(this.root.quaternion);
+    roof.y = 0;
+    if (roof.lengthSq() < 0.05) roof.set(-Math.cos(sim.yaw), 0, Math.sin(sim.yaw)); // patas arriba: al costado
+    roof.normalize();
+    const t = 1 - Math.max(0, sim.overTimer) / 3; // avance del empuje (0 -> 1)
+    const dist = t < 0.3 ? 4.2 - t * 3 : 3.3; // primero se acerca caminando
+    const x = sim.pos.x + roof.x * dist, z = sim.pos.z + roof.z * dist;
+    d.position.set(x, terrain.heightAt(x, z), z);
+    d.rotation.y = Math.atan2(-roof.x, -roof.z); // mirando al auto
+    const step = Math.sin(performance.now() / 120);
+    d.userData.legs.forEach((l, k) => { l.rotation.x = (k ? 1 : -1) * step * (t < 0.3 ? 0.6 : 0.25); });
+    d.userData.body.rotation.x = t < 0.3 ? 0 : 0.45; // inclinado empujando
   }
 
   /** Posición mundial de las ruedas traseras (para el polvo). */

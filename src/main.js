@@ -708,6 +708,11 @@ function updateHud(dt) {
     const c = Math.ceil(race.countdown);
     msg = c > 3 ? '' : String(c);
     sub = 'Preparado…';
+  } else if (sim.overState === 'tumble' || sim.overState === 'over') {
+    msg = '¡VOLCASTE!';
+    sub = sim.overState === 'over' ? 'El piloto se baja a enderezarlo… (R para apurarlo)' : '';
+  } else if (sim.overState === 'push') {
+    msg = 'ENDEREZANDO…';
   } else if (repairMsg > 0) {
     repairMsg -= dt;
     msg = sim.damageTotal > 0.005 ? 'REPARANDO…' : 'REPARADO';
@@ -840,7 +845,9 @@ function handleKeys() {
     localStorage.setItem('polvareda.assist', sim.assist ? '1' : '0');
     toast(sim.assist ? 'Autocorrección en rectas: activada' : 'Autocorrección en rectas: desactivada');
   }
-  if (input.wasPressed('KeyR') && (race.state === 'racing' || race.state === 'free')) {
+  if (input.wasPressed('KeyR') && sim.overState !== 'ok') {
+    sim.startPush(); // volcado: el piloto se baja a empujar ya (dando vueltas todavía no se puede)
+  } else if (input.wasPressed('KeyR') && (race.state === 'racing' || race.state === 'free')) {
     const tr = W.track;
     const q = tr.nearestAny(sim.pos.x, sim.pos.z);
     sim.reset(tr.x[q.i], tr.z[q.i], Math.atan2(tr.tx[q.i], tr.tz[q.i]));

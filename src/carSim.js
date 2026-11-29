@@ -11,6 +11,12 @@ const REVERSE = 8;
 const MAX_REVERSE = 12;
 const AERO = 0.006; // arrastre -> velocidad máxima ~50 m/s en camino
 const WHEELBASE = 3.0;
+// Vuelco: el auto pivota sobre las ruedas de un costado.
+const CG_H = 1.15; // altura del centro de gravedad (m)
+const HALF_W = 1.2; // medio ancho de trocha (m) -> pasa el punto de no retorno a ~46°
+const ROLL_I = 2.6; // inercia efectiva de rolido (m²)
+const PUSH_TIME = 3.0; // lo que tarda el piloto en enderezarlo (s)
+const TRIP_G = 2.4; // tope de fuerza lateral en suelo blando (en g): "tropezar" derrapando de costado
 
 const _fwd = new Vector3();
 const _right = new Vector3();
@@ -39,6 +45,14 @@ export class CarSim {
     this.damage = { front: 0, rear: 0, left: 0, right: 0, susp: 0 };
     this.damageOn = true;
     this.simTime = 0;
+    // Vuelco: roll > 0 = inclinado hacia la derecha. overState: ok | tumble | over | push
+    this.roll = 0;
+    this.rollRate = 0;
+    this.overState = 'ok';
+    this.overTimer = 0;
+    this.overTarget = 0;
+    this.pushFrom = 0;
+    this.lastQuarter = 0;
     this.lastHit = { front: [-9, 0], rear: [-9, 0], left: [-9, 0], right: [-9, 0] }; // [tiempo, velocidad]
   }
 
@@ -76,6 +90,115 @@ export class CarSim {
     return amount;
   }
 
+  /**
+   * Rolido sobre el suelo: cuerpo rígido que pivota sobre las ruedas de un costado.
+   * Empujan la fuerza lateral de las cubiertas y la pendiente de costado; la gravedad lo devuelve.
+   */
+  rollDynamics(dt, aTires, right, n) {
+    // Sólo cuenta la fuerza lateral de las cubiertas: en una ladera ya incluye la gravedad
+    // (las cubiertas son las que sostienen el auto para que no se deslice).
+    const gN = G * n.y;
+    const A = aTires; // + empuja a volcar hacia la derecha
+    const side = this.roll !== 0 ? Math.sign(this.roll) : Math.sign(A) || 1;
+    const p = side * this.roll;
+    const As = side * A;
+    const c = Math.cos(p), sn = Math.sin(p);
+    let acc = (As * (CG_H * c + HALF_W * sn) - gN * (HALF_W * c - CG_H * sn)) / ROLL_I;
+    let rate = side * this.rollRate + acc * dt;
+    let np = p + rate * dt;
+    rate *= Math.exp(-1.2 * dt); // amortiguación (suspensión, cubiertas)
+    if (np <= 0 && rate <= 0) { np = 0; rate = 0; } // apoyado en las cuatro ruedas
+    this.roll = side * np;
+    this.rollRate = side * rate;
+    if (np > 1.3) this.beginTumble(); // pasó el punto de no retorno: vuelca
+  }
+
+  beginTumble() {
+    if (this.overState !== 'ok') return;
+    this.overState = 'tumble';
+    const s = Math.sign(this.roll) || 1;
+    this.rollRate = s * Math.max(Math.abs(this.rollRate), 3.0);
+    this.lastQuarter = 0;
+    if (this.damageOn) this.damage.susp = Math.min(1, this.damage.susp + 0.08);
+  }
+
+  /**
+   * Pisar una planta chica: casi no frena, pero castiga el tren delantero y las ruedas
+   * (zona "susp"), más cuanto más rápido.
+   */
+  plantHit() {
+    const sp = Math.hypot(this.vel.x, this.vel.z);
+    if (sp < 4) return;
+    this.vel.x *= 0.985; this.vel.z *= 0.985;
+    if (!this.damageOn) return;
+    this.damage.susp = Math.min(1, this.damage.susp + 0.012 + sp * 0.0016);
+    this.damage.front = Math.min(1, this.damage.front + 0.004);
+  }
+
+  /** Volcado y quieto: el piloto empieza a empujar ya (en vez de esperar). */
+  startPush() {
+    if (this.overState !== 'over') return false;
+    this.overTimer = 0;
+    return true;
+  }
+
+  /** Golpe lateral: puede hacer rolar el auto (hacia el lado del golpe). */
+  rollImpulse(nx, nz, speed) {
+    if (this.overState !== 'ok' || speed < 4) return;
+    const r = nx * -Math.cos(this.yaw) + nz * Math.sin(this.yaw); // + la normal apunta a la derecha del auto
+    if (Math.abs(r) < 0.5) return; // golpe de frente o de atrás: no hace rolar
+    this.rollRate += -Math.sign(r) * speed * 0.06 * Math.abs(r);
+  }
+
+  /** Volcado: da vueltas, queda quieto y el piloto lo endereza. Sin control del auto. */
+  stepOverturned(dt) {
+    const vel = this.vel, TAU = Math.PI * 2;
+    if (this.overState === 'tumble') {
+      this.roll += this.rollRate * dt;
+      this.rollRate *= Math.exp(-1.1 * dt);
+      const decay = Math.exp(-2.2 * dt);
+      vel.x *= decay; vel.z *= decay;
+      // cada cuarto de vuelta golpea el suelo: daño
+      const quarter = Math.floor(Math.abs(this.roll) / (Math.PI / 2));
+      if (quarter > this.lastQuarter) {
+        this.lastQuarter = quarter;
+        if (this.damageOn) {
+          this.damage.susp = Math.min(1, this.damage.susp + 0.05);
+          const side = this.roll > 0 ? 'right' : 'left';
+          this.damage[side] = Math.min(1, this.damage[side] + 0.05);
+        }
+        this.landImpact = Math.max(this.landImpact, 8);
+      }
+      if (Math.abs(this.rollRate) < 1.2 && Math.hypot(vel.x, vel.z) < 6) {
+        const target = Math.round(this.roll / (Math.PI / 2)) * (Math.PI / 2);
+        const m = ((target % TAU) + TAU) % TAU;
+        if (m < 0.01 || m > TAU - 0.01) { // cayó sobre las ruedas: ¡se enderezó solo!
+          this.overState = 'ok'; this.roll = 0; this.rollRate = 0;
+        } else { this.overState = 'over'; this.overTarget = target; this.overTimer = 1.5; this.rollRate = 0; }
+      }
+    } else if (this.overState === 'over') {
+      this.roll += (this.overTarget - this.roll) * Math.min(1, dt * 8);
+      vel.x *= Math.exp(-6 * dt); vel.z *= Math.exp(-6 * dt);
+      this.overTimer -= dt;
+      if (this.overTimer <= 0) {
+        this.overState = 'push';
+        this.overTimer = PUSH_TIME;
+        this.pushFrom = Math.atan2(Math.sin(this.roll), Math.cos(this.roll)); // por el camino más corto
+      }
+    } else if (this.overState === 'push') {
+      vel.x *= Math.exp(-6 * dt); vel.z *= Math.exp(-6 * dt);
+      this.overTimer -= dt;
+      const t = 1 - Math.max(0, this.overTimer) / PUSH_TIME;
+      const k = t < 0.3 ? 0 : (t - 0.3) / 0.7; // primero se baja y se acomoda, después empuja
+      this.roll = this.pushFrom * (1 - k * k * (3 - 2 * k));
+      if (this.overTimer <= 0) { this.overState = 'ok'; this.roll = 0; this.rollRate = 0; this.landImpact = Math.max(this.landImpact, 4); }
+    }
+    this.yawRate = 0;
+    this.steer *= 0.9;
+    this.forwardSpeed = 0;
+    this.longAccel = 0;
+  }
+
   /** Reparación (parado en boxes o en un mirador): baja `rate` por segundo en cada zona. */
   repair(dt, rate = 0.14) {
     let any = false;
@@ -84,6 +207,7 @@ export class CarSim {
   }
 
   reset(x, z, yaw) {
+    this.roll = 0; this.rollRate = 0; this.overState = 'ok'; this.overTimer = 0;
     this.pos.set(x, this.terrain.heightAt(x, z) + 0.3, z);
     this.vel.set(0, 0, 0);
     this.yaw = yaw;
@@ -103,6 +227,8 @@ export class CarSim {
     this.contact = gap < 0.3; // margen = recorrido de la suspensión
     const n = T.normalAt(pos.x, pos.z, this.normal);
 
+    const overturned = this.overState !== 'ok';
+    if (overturned) this.stepOverturned(dt);
     // Volante: rápido a baja velocidad (horquillas), más suave a alta (rectas, menos zigzag).
     // Al soltar o contravolantear vuelve rápido al centro, así un toque corto no deja el auto girando.
     const spd = Math.abs(this.forwardSpeed);
@@ -110,7 +236,7 @@ export class CarSim {
     const rate = returning ? 13 : lerp(11, 5, clamp(spd / 35, 0, 1));
     this.steer += (inp.steer - this.steer) * Math.min(1, dt * rate);
 
-    if (this.contact) {
+    if (this.contact && !overturned) {
       this.airTime = 0;
       // Superficie: agarre y freno propios (asfalto, camino, pasto, monte, roca, ripio, agua...).
       const sf = T.surfaceAt ? T.surfaceAt(pos.x, pos.z) : null;
@@ -149,7 +275,14 @@ export class CarSim {
 
       // Agarre lateral: con freno de mano o en arena el auto derrapa más.
       const grip = (inp.handbrake ? 1.5 : 7) * (0.7 + 0.3 * road) * (1 - 0.3 * this.damage.susp);
+      const vRbefore = vR;
       vR *= Math.exp(-grip * dt);
+      // Fuerza lateral real de las cubiertas (con tope según el suelo). En suelo blando, derrapando
+      // de costado, el auto "tropieza": es como vuelcan los autos de rally.
+      // En suelo blando la cubierta se clava al deslizar de costado: el golpe es mucho más fuerte.
+      const capG = sf ? (sf.kind === 'asfalto' ? 0.9 : sf.kind === 'camino' || sf.kind === 'vado' ? 0.85 : TRIP_G) : road > 0.9 ? 0.9 : TRIP_G;
+      const aTires = clamp((vRbefore - vR) / dt, -capG * G, capG * G);
+      this.rollDynamics(dt, aTires, right, n);
 
       vel.addScaledVector(fwd, vF - vF0).addScaledVector(right, vR - vR0);
       this.forwardSpeed = vF;
@@ -173,9 +306,11 @@ export class CarSim {
         }
       }
       this.yawRate += (target - this.yawRate) * Math.min(1, dt * 8.5); // inercia al girar
-    } else {
-      // En el aire: un poco de control para "acomodar" el auto.
+    } else if (!overturned) {
+      // En el aire: un poco de control para "acomodar" el auto. El rolido sigue con su inercia.
       this.airTime += dt;
+      this.roll += this.rollRate * dt;
+      this.rollRate *= Math.exp(-0.5 * dt);
       this.longAccel *= 1 - Math.min(1, dt * 4);
       this.yawRate += (-this.steer * 1.1 - this.yawRate) * Math.min(1, dt * 2);
     }
@@ -201,6 +336,7 @@ export class CarSim {
         vel.addScaledVector(n2, -vn * (hard ? 1.1 : 1)); // pequeño rebote en caídas fuertes
         if (hard) vel.multiplyScalar(0.96);
         this.landImpact = Math.max(this.landImpact, -vn);
+        if (this.overState === 'ok' && Math.abs(this.roll) > 0.9) this.beginTumble();
         if (this.damageOn && -vn > 10) this.damage.susp = Math.min(1, this.damage.susp + (-vn - 10) * 0.012);
       }
     }

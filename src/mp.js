@@ -42,6 +42,9 @@ export class RemoteCar {
     this.longAccel = 0;
     this.road = 1;
     this.damage = { front: 0, rear: 0, left: 0, right: 0, susp: 0 };
+    this.roll = 0;
+    this.overState = 'ok';
+    this.overTimer = 0;
     this.last = null;
     this._p = new Vector3();
   }
@@ -71,6 +74,12 @@ export class RemoteCar {
       this.yaw = s.yaw;
     }
     this.last = s;
+    if (Array.isArray(m.ro) && m.ro.length === 3) {
+      const [r, st, tm] = m.ro;
+      this.rollTarget = Number.isFinite(r) ? r : 0;
+      this.overState = ['ok', 'tumble', 'over', 'push'][st] || 'ok';
+      this.overTimer = Number.isFinite(tm) ? tm : 0;
+    } else { this.rollTarget = 0; this.overState = 'ok'; }
     if (Array.isArray(m.dm) && m.dm.length === 5) {
       const [f, r, l, rt, su] = m.dm.map((v) => (Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : 0));
       Object.assign(this.damage, { front: f, rear: r, left: l, right: rt, susp: su });
@@ -96,6 +105,8 @@ export class RemoteCar {
     dy = Math.atan2(Math.sin(dy), Math.cos(dy));
     this.yaw += dy * Math.min(1, dt * 12);
     this.steer = L.steer;
+    this.roll += ((this.rollTarget || 0) - this.roll) * Math.min(1, dt * 12);
+    if (this.overState === 'push') this.overTimer = Math.max(0, this.overTimer - dt);
     this.contact = this.pos.y - g < 0.4;
     this.forwardSpeed = this.vel.x * Math.sin(this.yaw) + this.vel.z * Math.cos(this.yaw);
     this.wheelRot += (this.forwardSpeed / 0.55) * dt;
@@ -162,7 +173,7 @@ export class Session {
     if (!p) return;
     if (m.t === 'ping' && Number.isFinite(m.c)) { h.send(id, { t: 'pong', c: m.c, h: performance.now() }); return; }
     if (m.t === 's' && ok3(m.p) && ok3(m.v)) {
-      const out = { t: 's', id, p: m.p, v: m.v, y: num(m.y), st: num(m.st), pr: num(m.pr), dm: Array.isArray(m.dm) ? m.dm.slice(0, 5).map(num) : undefined };
+      const out = { t: 's', id, p: m.p, v: m.v, y: num(m.y), st: num(m.st), pr: num(m.pr), dm: Array.isArray(m.dm) ? m.dm.slice(0, 5).map(num) : undefined, ro: Array.isArray(m.ro) ? m.ro.slice(0, 3).map(num) : undefined };
       p.progress = out.pr;
       this.onPlayerState?.(id, out);
       h.broadcast(out, id);
@@ -314,6 +325,7 @@ export class Session {
       v: [r2(sim.vel.x), r2(sim.vel.y), r2(sim.vel.z)],
       y: r2(sim.yaw), st: r2(sim.steer), pr: r2(progress),
       dm: [sim.damage.front, sim.damage.rear, sim.damage.left, sim.damage.right, sim.damage.susp].map(r2),
+      ro: [r2(sim.roll), ['ok', 'tumble', 'over', 'push'].indexOf(sim.overState), r2(sim.overTimer)],
     };
     if (this.isHost) this.net.broadcast({ ...msg, id: 'host' });
     else this.net.send(msg);
