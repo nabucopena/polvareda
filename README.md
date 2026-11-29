@@ -68,6 +68,13 @@ Igual que en el proyecto 2D: una compu hace de servidor y las demás de la misma
   redes que bloquean conexiones directas.
 
 
+## Jugar online
+
+- **https://polvareda.onrender.com/** — el juego y el servidor de salas (Render, plan gratuito).
+- **https://nabucopena.github.io/polvareda/** — la misma versión; usa el servidor de Render para las salas.
+- En el plan gratuito el servidor se duerme tras 15 min sin uso: la primera persona espera ~1 min.
+  Demora medida desde Argentina hasta el servidor: ~210 ms ida y vuelta.
+
 ## Publicarlo gratis
 
 `npm run build` y subir la carpeta `dist/` a GitHub Pages, Netlify o Cloudflare Pages.

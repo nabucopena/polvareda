@@ -10,7 +10,7 @@ export const TURN_CREDENTIALS_URL = '';
 // Servidor de retransmisión online (server.js publicado, p. ej. en Render). Si el juego se abre desde
 // ese mismo servidor no hace falta: se detecta solo. Sirve para que la versión de GitHub Pages lo use.
 // Ejemplo: 'https://polvareda.onrender.com/'
-export const RELAY_URL = '';
+export const RELAY_URL = 'https://polvareda.onrender.com/';
 
 export const STUN_SERVERS = [
   { urls: 'stun:stun.l.google.com:19302' },
