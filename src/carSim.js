@@ -14,9 +14,9 @@ const WHEELBASE = 3.0;
 // Vuelco: el auto pivota sobre las ruedas de un costado.
 const CG_H = 1.15; // altura del centro de gravedad (m)
 const HALF_W = 1.2; // medio ancho de trocha (m) -> pasa el punto de no retorno a ~46°
-const ROLL_I = 2.6; // inercia efectiva de rolido (m²)
+const ROLL_I = 4.5; // inercia efectiva de rolido (m²): se inclina despacio, se ve venir
 const PUSH_TIME = 3.0; // lo que tarda el piloto en enderezarlo (s)
-const TRIP_G = 2.4; // tope de fuerza lateral en suelo blando (en g): "tropezar" derrapando de costado
+const TRIP_G = 2.7; // tope de fuerza lateral en suelo blando (en g): "tropezar" derrapando de costado
 
 const _fwd = new Vector3();
 const _right = new Vector3();
@@ -48,6 +48,7 @@ export class CarSim {
     // Vuelco: roll > 0 = inclinado hacia la derecha. overState: ok | tumble | over | push
     this.roll = 0;
     this.rollRate = 0;
+    this.aLatF = 0;
     this.overState = 'ok';
     this.overTimer = 0;
     this.overTarget = 0;
@@ -94,19 +95,23 @@ export class CarSim {
    * Rolido sobre el suelo: cuerpo rígido que pivota sobre las ruedas de un costado.
    * Empujan la fuerza lateral de las cubiertas y la pendiente de costado; la gravedad lo devuelve.
    */
-  rollDynamics(dt, aTires, right, n) {
+  rollDynamics(dt, aTires, right, n, steer = 0) {
     // Sólo cuenta la fuerza lateral de las cubiertas: en una ladera ya incluye la gravedad
     // (las cubiertas son las que sostienen el auto para que no se deslice).
     const gN = G * n.y;
     const A = aTires; // + empuja a volcar hacia la derecha
     const side = this.roll !== 0 ? Math.sign(this.roll) : Math.sign(A) || 1;
     const p = side * this.roll;
-    const As = side * A;
+    let As = side * A;
+    // Recuperar: en dos ruedas, girar hacia el lado al que se cae saca casi toda la fuerza
+    // que lo empuja a volcar (las cubiertas dejan de "clavarse").
+    const recover = p > 0.02 ? Math.max(0, steer * side) : 0;
+    if (As > 0) As *= 1 - 0.9 * recover;
     const c = Math.cos(p), sn = Math.sin(p);
     let acc = (As * (CG_H * c + HALF_W * sn) - gN * (HALF_W * c - CG_H * sn)) / ROLL_I;
     let rate = side * this.rollRate + acc * dt;
     let np = p + rate * dt;
-    rate *= Math.exp(-1.2 * dt); // amortiguación (suspensión, cubiertas)
+    rate *= Math.exp(-(1.2 + 2.5 * recover) * dt); // amortiguación (suspensión, cubiertas)
     if (np <= 0 && rate <= 0) { np = 0; rate = 0; } // apoyado en las cuatro ruedas
     this.roll = side * np;
     this.rollRate = side * rate;
@@ -148,7 +153,7 @@ export class CarSim {
     if (this.overState !== 'ok' || speed < 4) return;
     const r = nx * -Math.cos(this.yaw) + nz * Math.sin(this.yaw); // + la normal apunta a la derecha del auto
     if (Math.abs(r) < 0.5) return; // golpe de frente o de atrás: no hace rolar
-    this.rollRate += -Math.sign(r) * speed * 0.06 * Math.abs(r);
+    this.rollRate += -Math.sign(r) * speed * 0.035 * Math.abs(r);
   }
 
   /** Volcado: da vueltas, queda quieto y el piloto lo endereza. Sin control del auto. */
@@ -285,7 +290,9 @@ export class CarSim {
       // En suelo blando la cubierta se clava al deslizar de costado: el golpe es mucho más fuerte.
       const capG = sf ? (sf.kind === 'asfalto' ? 0.9 : sf.kind === 'camino' || sf.kind === 'vado' ? 0.85 : TRIP_G) : road > 0.9 ? 0.9 : TRIP_G;
       const aTires = clamp((vRbefore - vR) / dt, -capG * G, capG * G);
-      this.rollDynamics(dt, aTires, right, n);
+      // Suavizada: un pozo o una loma sueltos no vuelcan, hace falta una fuerza sostenida.
+      this.aLatF += (aTires - this.aLatF) * Math.min(1, dt / 0.1);
+      this.rollDynamics(dt, this.aLatF, right, n, inp.steer);
 
       vel.addScaledVector(fwd, vF - vF0).addScaledVector(right, vR - vR0);
       this.forwardSpeed = vF;
@@ -339,7 +346,7 @@ export class CarSim {
         vel.addScaledVector(n2, -vn * (hard ? 1.1 : 1)); // pequeño rebote en caídas fuertes
         if (hard) vel.multiplyScalar(0.96);
         this.landImpact = Math.max(this.landImpact, -vn);
-        if (this.overState === 'ok' && Math.abs(this.roll) > 0.9) this.beginTumble();
+        if (this.overState === 'ok' && Math.abs(this.roll) > 1.0) this.beginTumble();
         if (this.damageOn && -vn > 10) this.damage.susp = Math.min(1, this.damage.susp + (-vn - 10) * 0.012);
       }
     }
