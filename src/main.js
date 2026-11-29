@@ -10,7 +10,7 @@ import { collideCars } from './collide.js';
 import { Quality } from './quality.js';
 import { Session, RemoteCar, COLORS, LOCAL_TEST, transport } from './mp.js';
 import { RELAY_URL } from './netconfig.js';
-import { TRACKS, trackById } from './worlds/index.js';
+import { VISIBLE_TRACKS as TRACKS, trackById } from './worlds/index.js';
 
 const DT = 1 / 120; // paso fijo de física
 const $ = (id) => document.getElementById(id);

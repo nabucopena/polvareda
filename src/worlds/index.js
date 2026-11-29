@@ -48,6 +48,7 @@ export const TRACKS = [
     ['colorados-r', 'Los Colorados — hacia el este', '15,5 km de tierra por la RP42 entre cerros colorados · sube 185 m', true],
   ].map(([id, name, desc, reverse]) => ({
     id, name, desc,
+    hidden: true, // armada pero todavía no jugable: hay que revisarla
     load: async () => {
       const [{ cuestaSegment }, base] = await Promise.all([import('./cuesta.js'), realBase(id, async () => {
         const [{ reverseTrackData }, mod, pixels] = await Promise.all([import('./cuesta.js'), import('../tracks/colorados.json'), loadPixels(coloradosSatUrl)]);
@@ -89,4 +90,6 @@ function realBase(key, getData) {
   return p;
 }
 
-export const trackById = (id) => TRACKS.find((t) => t.id === id) || TRACKS[0];
+/** Pistas que se ofrecen en el selector (las ocultas siguen en el código pero no se pueden elegir). */
+export const VISIBLE_TRACKS = TRACKS.filter((t) => !t.hidden);
+export const trackById = (id) => VISIBLE_TRACKS.find((t) => t.id === id) || VISIBLE_TRACKS[0];

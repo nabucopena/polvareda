@@ -18,6 +18,7 @@ const TRACKS = {
     B: [-(25 + 15 / 60 + 15.7 / 3600), -(66 + 5 / 60 + 19.4 / 3600)], // llegada
     osmBbox: [-66.13, -25.30, -65.93, -25.16], // oeste, sur, este, norte (para la API de OSM)
     halfWidth: 4.0,
+    trimStart: 2500, // los primeros 2,5 km desde el este son una recta: se sacan
   },
 };
 const id = process.argv[2] || 'colorados';
@@ -68,7 +69,20 @@ while (true) {
 }
 const pathIds = []; for (let u = sb; u; u = prev.get(u)) pathIds.unshift(u);
 const routeWays = new Set(pathIds.slice(0, -1).map((k, i) => wayOf.get(k + '-' + pathIds[i + 1]).id));
-const points = pathIds.map((k) => toXY(...nodes.get(k)).map((v) => Math.round(v * 10) / 10));
+let points = pathIds.map((k) => toXY(...nodes.get(k)).map((v) => Math.round(v * 10) / 10));
+if (cfg.trimStart) { // recortar el comienzo (cortando el tramo donde cae el corte)
+  let acc = 0, k = 1;
+  for (; k < points.length; k++) {
+    const L = Math.hypot(points[k][0] - points[k - 1][0], points[k][1] - points[k - 1][1]);
+    if (acc + L >= cfg.trimStart) {
+      const t = (cfg.trimStart - acc) / L, a = points[k - 1], b = points[k];
+      points = [[Math.round((a[0] + (b[0] - a[0]) * t) * 10) / 10, Math.round((a[1] + (b[1] - a[1]) * t) * 10) / 10], ...points.slice(k)];
+      break;
+    }
+    acc += L;
+  }
+  console.log(`recorte: se sacan los primeros ${(cfg.trimStart / 1000).toFixed(1)} km`);
+}
 console.log(`ruta: ${(D.get(sb) / 1000).toFixed(2)} km por`, [...new Set([...routeWays].map((w) => { const t = ways.find((x) => x.id === w).tags; return `${t.ref || ''} ${t.name || ''}`.trim(); }))].join(', '));
 
 // ---------------------------------------------------------------- caja del mapa (ruta + 1,5 km)
