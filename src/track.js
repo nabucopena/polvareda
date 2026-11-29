@@ -195,7 +195,19 @@ export class Track {
    * def.elev = [[fracción, metros], ...]. def.widths = [[f0, f1, factor], ...] ensancha horquillas.
    */
   static fromPolyline(def) {
-    const P = def.points, np = P.length;
+    // Intercalar puntos en los tramos largos (máx. 15 m): la curva de Catmull-Rom se pasa de largo
+    // cuando la separación entre puntos cambia mucho (p. ej. una recta de 2 km seguida de puntos
+    // cada 50 m) y dibuja rulos donde el camino va y vuelve sobre sí mismo.
+    const P = [];
+    for (let k = 0; k < def.points.length; k++) {
+      const p = def.points[k];
+      if (k > 0) {
+        const q = def.points[k - 1], L = Math.hypot(p[0] - q[0], p[1] - q[1]), m = Math.ceil(L / 15);
+        for (let s = 1; s < m; s++) P.push([q[0] + ((p[0] - q[0]) * s) / m, q[1] + ((p[1] - q[1]) * s) / m]);
+      }
+      P.push(p);
+    }
+    const np = P.length;
     // 1) curva fina con Catmull-Rom
     const fine = [];
     const sub = 4;

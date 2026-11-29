@@ -1,5 +1,6 @@
 import { buildDesert } from './desert.js';
 import cuestaSatUrl from '../tracks/cuesta-sat.jpg';
+import coloradosSatUrl from '../tracks/colorados-sat.jpg';
 
 /** Decodifica una imagen a píxeles RGBA (para colorear el terreno con la foto satelital). */
 async function loadPixels(url) {
@@ -41,6 +42,23 @@ export const TRACKS = [
       return cuestaSegment(base, id, name, kmA, Math.min(b, total));
     },
   })),
+  // Camino de los Colorados (RP42): 15,5 km de tierra entre cerros colorados, en los dos sentidos
+  ...[
+    ['colorados', 'Los Colorados — hacia el oeste', '15,5 km de tierra por la RP42 entre cerros colorados · baja 185 m', false],
+    ['colorados-r', 'Los Colorados — hacia el este', '15,5 km de tierra por la RP42 entre cerros colorados · sube 185 m', true],
+  ].map(([id, name, desc, reverse]) => ({
+    id, name, desc,
+    load: async () => {
+      const [{ cuestaSegment }, base] = await Promise.all([import('./cuesta.js'), realBase(id, async () => {
+        const [{ reverseTrackData }, mod, pixels] = await Promise.all([import('./cuesta.js'), import('../tracks/colorados.json'), loadPixels(coloradosSatUrl)]);
+        let data = mod.default || mod;
+        data = reverse ? reverseTrackData(data) : { ...data };
+        data._satPixels = pixels && data.sat ? { ...data.sat, data: pixels } : null;
+        return data;
+      })]);
+      return cuestaSegment(base, id, name, 0, 99, id);
+    },
+  })),
 ];
 
 /** La Cuesta se arma una sola vez y la comparten todos sus tramos. */
@@ -56,6 +74,19 @@ function cuestaBase() {
     return buildCuesta(data);
   })();
   return cuestaPromise;
+}
+
+/** Pistas reales armadas con buildCuesta (una base por pista y sentido; se arma una vez). */
+const realBases = new Map();
+function realBase(key, getData) {
+  const cur = realBases.get(key);
+  if (cur) return cur.then((b) => (b.disposed ? (realBases.delete(key), realBase(key, getData)) : b));
+  const p = (async () => {
+    const [{ buildCuesta }, data] = await Promise.all([import('./cuesta.js'), getData()]);
+    return buildCuesta(data);
+  })();
+  realBases.set(key, p);
+  return p;
 }
 
 export const trackById = (id) => TRACKS.find((t) => t.id === id) || TRACKS[0];

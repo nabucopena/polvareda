@@ -91,6 +91,11 @@ Los amigos sólo necesitan el link de la sala.
 - **Cuesta del Obispo (Salta):** 23,7 km reales de la RP33, de la Piedra del Molino a la quebrada de Escoipe,
   una sola pasada. Importada del proyecto 2D con `node tools/import-cuesta.mjs ../videojuego_autos_2`.
 
+- **Camino de los Colorados (RP42):** 15,5 km de tierra entre cerros colorados, en los dos sentidos
+  (hacia el oeste baja 185 m; hacia el este sube). Armada con `node tools/build-track.mjs colorados`
+  a partir de dos puntos: ruta más corta por los caminos de OpenStreetMap, relieve Copernicus,
+  imagen Sentinel-2 y clasificación del terreno. Mismos créditos de datos que la Cuesta.
+
 ### Créditos de datos (Cuesta del Obispo)
 
 - Trazado del camino, río, arroyos, caminos, edificios y miradores: © colaboradores de

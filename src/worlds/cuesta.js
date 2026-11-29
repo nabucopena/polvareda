@@ -175,6 +175,14 @@ class MountainTerrain {
     this.chunks = new Map();
     this.info = { road: 0, shoulder: 0, surf: 0, patch: null };
     this.sat = data._satPixels || null; // imagen satelital a 5 m (si está cargada)
+    // brillo promedio de la imagen: el retoque se adapta (la Cuesta es oscura, Los Colorados muy clara)
+    this.satGain = 1;
+    if (this.sat) {
+      let sum = 0, n = 0;
+      const D = this.sat.data;
+      for (let k = 0; k < D.length; k += 4 * 97) { sum += 0.3 * D[k] + 0.59 * D[k + 1] + 0.11 * D[k + 2]; n++; }
+      this.satGain = clamp(118 / (sum / n), 0.7, 1.4);
+    }
     this.surface = decodeSurface(data.surface); // tipos de terreno a 10 m
     this.curRes = 32;
     this.rivers = buildRiverProfiles(data.features || {}, this); // ríos y arroyos que siempre bajan
@@ -302,10 +310,11 @@ class MountainTerrain {
         const k = j * w4 + i * 4 + c;
         return (D[k] * (1 - fx) + D[k + 4] * fx) * (1 - fz) + (D[k + w4] * (1 - fx) + D[k + w4 + 4] * fx) * fz;
       };
-      let r = at(0), g = at(1), b = at(2);
+      const k0 = this.satGain;
+      let r = at(0) * k0, g = at(1) * k0, b = at(2) * k0;
       const l = 0.3 * r + 0.59 * g + 0.11 * b;
-      r = l + (r - l) * 1.25; g = l + (g - l) * 1.25; b = l + (b - l) * 1.25; // saturación
-      const lift = (v) => clamp(((v - 100) * 1.15 + 128) / 255, 0, 1); // brillo y contraste
+      r = l + (r - l) * 1.06; g = l + (g - l) * 1.06; b = l + (b - l) * 1.06; // saturación (apenas)
+      const lift = (v) => clamp(((v - 118) * 1.12 + 128) / 255, 0, 1); // contraste
       return out.setRGB(lift(r), lift(g), lift(b), THREE.SRGBColorSpace);
     }
     const d = this.dem;
@@ -1176,7 +1185,7 @@ export function buildCuesta(data) {
   buildSettlements(track, terrain, data, patches, colliders, group);
   buildFords(track, patches, group, flow);
   buildPebbles(terrain, track, lod, decor);
-  buildCross(track, terrain, colliders, group);
+  if (data.name === 'Cuesta del Obispo') buildCross(track, terrain, colliders, group);
   for (const o of lod) group.add(o.obj);
 
   // Miradores: parando ahí se repara el auto. Cartel azul para reconocerlos.
@@ -1197,7 +1206,7 @@ export function buildCuesta(data) {
     theme: {
       horizon: 0xdde3e8, zenith: 0x3f78c2, hemiSky: 0xd8e6ff, hemiGround: 0x6f6650,
       sun: 0xfff3e0, fogScale: 1.35,
-      mist: { belowY: (data.clouds?.maxAlt ?? 2650) - 3350, color: 0xc9ced3 },
+      mist: data.clouds ? { belowY: data.clouds.maxAlt - 3350, color: 0xc9ced3 } : null,
     },
     setDensity(d) {
       for (const { mesh, total } of decor) mesh.count = Math.floor(total * d);
@@ -1233,7 +1242,7 @@ export function buildCuesta(data) {
  * Un tramo de la Cuesta (o la completa) sobre la pista ya armada: sólo cambian la largada, la llegada
  * y los controles, así que cambiar de tramo es instantáneo. kmA/kmB se miden desde la largada real.
  */
-export function cuestaSegment(base, id, name, kmA, kmB) {
+export function cuestaSegment(base, id, name, kmA, kmB, shares = 'cuesta') {
   const tr = base.track;
   const s0 = base.fullStart, s1 = base.fullFinish;
   const ia = Math.max(s0, Math.min(s1 - 50, s0 + Math.round((kmA * 1000) / tr.step)));
@@ -1254,8 +1263,33 @@ export function cuestaSegment(base, id, name, kmA, kmB) {
     id, name,
     group,
     startIndex: ia, checkpoints, segment: [ia, ib],
-    shares: 'cuesta',
+    shares,
     disposeOwn,
     dispose() { disposeOwn(); base.dispose(); },
+  };
+}
+
+/**
+ * La misma pista recorrida al revés: se invierten el trazado, el perfil, los anchos, las superficies
+ * y de qué lado quedan miradores, pircas y autos estacionados.
+ */
+export function reverseTrackData(d) {
+  const flip = (f) => 1 - f;
+  const side = (sd) => (sd === 'L' ? 'R' : sd === 'R' ? 'L' : sd);
+  return {
+    ...d,
+    points: d.points.slice().reverse(),
+    elev: d.elev.map(([f, h]) => [flip(f), h]).reverse(),
+    widths: (d.widths || []).map(([a, b, k]) => [flip(b), flip(a), k]),
+    sections: (d.sections || []).map(([a, b, t]) => [flip(b), flip(a), t]),
+    patches: (d.patches || []).map(([f, sv, len, w, t]) => [flip(f), -sv, len, w, t]),
+    edges: (d.edges || []).map(([a, b, sd, t, ds]) => [flip(b), flip(a), side(sd), t, ds]),
+    parked: (d.parked || []).map(([f, sv, a, c]) => [flip(f), -sv, a + Math.PI, c]),
+    startLine: 1 - d.finishLine, finishLine: 1 - d.startLine,
+    features: {
+      ...d.features,
+      fords: (d.features.fords || []).map(flip),
+      miradores: (d.features.miradores || []).map((m) => ({ ...m, f: flip(m.f), side: -m.side })),
+    },
   };
 }
