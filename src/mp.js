@@ -19,7 +19,8 @@ const SEND_HZ = 25;
 
 const cleanName = (s) => String(s || '').replace(/[\u0000-\u001f<>]/g, '').trim().slice(0, 14) || 'Piloto';
 const r2 = (v) => Math.round(v * 100) / 100;
-const ok3 = (a) => Array.isArray(a) && a.length === 3 && a.every((x) => Number.isFinite(x) && Math.abs(x) < 5000);
+// coordenadas razonables (la Cuesta mide ~9 km de punta a punta: antes el tope de 5 km cortaba la señal)
+const ok3 = (a) => Array.isArray(a) && a.length === 3 && a.every((x) => Number.isFinite(x) && Math.abs(x) < 50000);
 const num = (x) => (Number.isFinite(x) ? x : 0);
 
 /**

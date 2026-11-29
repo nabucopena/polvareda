@@ -917,10 +917,17 @@ function frame(now) {
   carDust(sim, view, dt);
   carSmoke(sim, view, dt);
   view.update(sim, W.terrain, dt);
-  for (const r of remotes.values()) {
+  for (const [id, r] of remotes) {
     if (!r.car.last) { r.view.object.visible = false; continue; }
     r.view.object.visible = true;
     if (r.view.label) r.view.label.visible = camera.position.distanceToSquared(r.car.pos) > 81; // pegado a la cámara tapa todo
+    // sin datos hace más de 3 s: avisarlo en el nombre (si no, parece que está frenado)
+    const stale = now - r.car.last.t > 3000;
+    if (stale !== !!r.stale) {
+      r.stale = stale;
+      const p = session?.players.get(id);
+      if (p) r.view.setName(stale ? p.name + ' (sin señal)' : p.name, stale ? '#aaaaaa' : p.color);
+    }
     carDust(r.car, r.view, dt);
     carSmoke(r.car, r.view, dt);
     r.view.update(r.car, W.terrain, dt);
