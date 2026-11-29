@@ -173,7 +173,7 @@ export class Session {
   async join(code) {
     const c = (this.net = LOCAL_TEST ? new LocalClient() : new Client());
     this.code = code.toUpperCase();
-    c.onClose = () => this.onClosed?.('Se cortó la conexión con el anfitrión.');
+    c.onClose = (why) => this.reconnect(why);
     let welcomed;
     const ready = new Promise((res, rej) => { welcomed = { res, rej }; });
     c.onData = (m) => {
@@ -185,6 +185,22 @@ export class Session {
     await c.join(code);
     c.send({ t: 'hello', name: this.myName, color: this.myColor });
     await ready;
+  }
+
+  /** El invitado perdió la conexión: reintenta una vez antes de volver al menú. */
+  async reconnect(why) {
+    if (this.closed) return;
+    if (this.retrying) { this.onClosed?.(`Se cortó la conexión con el anfitrión (${why}).`); return; }
+    this.retrying = true;
+    this.onReconnecting?.();
+    try { this.net.close(); } catch { /* nada */ }
+    try {
+      await this.join(this.code);
+      this.retrying = false;
+      this.onReconnected?.();
+    } catch (e) {
+      this.onClosed?.(`Se cortó la conexión con el anfitrión (${why}). Al reintentar: ${e.message}`);
+    }
   }
 
   clientReceive(m) {
@@ -255,6 +271,7 @@ export class Session {
   }
 
   close() {
+    this.closed = true;
     this.net?.close();
   }
 }

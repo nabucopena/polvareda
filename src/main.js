@@ -221,6 +221,8 @@ function wireSession(s) {
   s.onPlayerLeft = (id) => { removeRemote(id); toast('Un jugador salió de la sala'); };
   s.onFinish = () => { if (!$('results').hidden) renderResults(); };
   s.onClosed = (msg) => goMenu(msg);
+  s.onReconnecting = () => toast('Se cortó la conexión, reconectando…');
+  s.onReconnected = () => toast('Reconectado');
 }
 
 async function createRoom() {

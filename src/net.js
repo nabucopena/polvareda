@@ -1,4 +1,5 @@
 import Peer from 'peerjs';
+import { TURN_CREDENTIALS_URL, STUN_SERVERS } from './netconfig.js';
 
 // Conexión directa entre navegadores (WebRTC) sin servidor propio.
 // El servidor público y gratuito de PeerJS sólo se usa para que los navegadores se "encuentren"
@@ -6,15 +7,24 @@ import Peer from 'peerjs';
 // Topología estrella: el que crea la sala es el anfitrión y reenvía los mensajes a los demás.
 
 const PREFIX = 'polvareda-v1-';
-const OPTS = {
-  debug: 0,
-  config: {
-    iceServers: [
-      { urls: 'stun:stun.l.google.com:19302' },
-      { urls: 'stun:stun.cloudflare.com:3478' },
-    ],
-  },
-};
+let iceCache = null;
+/** STUN + (si está configurado) TURN de Metered. Si el TURN no responde, se sigue sólo con STUN. */
+async function peerOptions() {
+  if (!iceCache) {
+    let turn = [];
+    if (TURN_CREDENTIALS_URL) {
+      try {
+        const ctl = new AbortController();
+        const t = setTimeout(() => ctl.abort(), 4000);
+        const r = await fetch(TURN_CREDENTIALS_URL, { signal: ctl.signal });
+        clearTimeout(t);
+        if (r.ok) turn = (await r.json()).filter((s) => s && s.urls);
+      } catch { /* sin TURN */ }
+    }
+    iceCache = [...STUN_SERVERS, ...turn];
+  }
+  return { debug: 0, config: { iceServers: iceCache } };
+}
 
 export function randomCode() {
   const A = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -29,11 +39,12 @@ export class Host {
     this.onJoin = this.onData = this.onLeave = this.onError = null;
   }
 
-  open() {
+  async open() {
+    const opts = await peerOptions();
     return new Promise((resolve, reject) => {
       const attempt = (n) => {
         const code = randomCode();
-        const peer = new Peer(PREFIX + code, OPTS);
+        const peer = new Peer(PREFIX + code, opts);
         let opened = false;
         peer.on('open', () => {
           opened = true;
@@ -44,7 +55,7 @@ export class Host {
         peer.on('error', (e) => {
           if (!opened && e.type === 'unavailable-id' && n < 5) { peer.destroy(); attempt(n + 1); }
           else if (!opened) reject(e);
-          else this.onError?.(e);
+          else console.warn('[sala] error no fatal del anfitrión:', e.type); // no corta a nadie
         });
         peer.on('disconnected', () => { if (!peer.destroyed) peer.reconnect(); });
         peer.on('connection', (conn) => this.accept(conn));
@@ -67,7 +78,7 @@ export class Host {
     });
     conn.on('data', (d) => this.onData?.(conn.peer, d));
     conn.on('close', leave);
-    conn.on('error', leave);
+    conn.on('error', (e) => console.warn('[sala] error en la conexión con', conn.peer, e?.type || e));
   }
 
   send(id, msg) {
@@ -93,9 +104,10 @@ export class Client {
     this.onData = this.onClose = null;
   }
 
-  join(code) {
+  async join(code) {
+    const opts = await peerOptions();
     return new Promise((resolve, reject) => {
-      const peer = (this.peer = new Peer(OPTS));
+      const peer = (this.peer = new Peer(opts));
       let done = false;
       const fail = (err) => { if (!done) { done = true; reject(err); peer.destroy(); } };
       let stage = 'servicio';
@@ -110,13 +122,19 @@ export class Client {
         const conn = (this.conn = peer.connect(PREFIX + code.toUpperCase(), { reliable: true, serialization: 'json' }));
         conn.on('open', () => { done = true; clearTimeout(timer); resolve(); });
         conn.on('data', (d) => this.onData?.(d));
-        conn.on('close', () => { if (done) this.onClose?.(); });
-        conn.on('error', () => { if (done) this.onClose?.(); });
+        // Sólo un cierre real del canal con el anfitrión cuenta como desconexión.
+        conn.on('close', () => {
+          if (!done) return;
+          const ice = conn.peerConnection?.iceConnectionState;
+          this.onClose?.(ice && ice !== 'closed' ? `canal cerrado, red: ${ice}` : 'el anfitrión cerró la sala o se fue');
+        });
+        conn.on('error', (e) => console.warn('[sala] error en la conexión:', e?.type || e));
       });
+      peer.on('disconnected', () => { if (!peer.destroyed) peer.reconnect(); }); // se cayó el servicio de salas, no la partida
       peer.on('error', (e) => {
         if (e.type === 'peer-unavailable') fail(new Error('La sala no existe o ya se cerró.'));
         else if (!done) fail(new Error('Error de conexión: ' + e.type));
-        else this.onClose?.();
+        else console.warn('[sala] error no fatal:', e.type); // ya conectados: no sacar al jugador
       });
     });
   }
