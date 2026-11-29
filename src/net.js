@@ -98,8 +98,15 @@ export class Client {
       const peer = (this.peer = new Peer(OPTS));
       let done = false;
       const fail = (err) => { if (!done) { done = true; reject(err); peer.destroy(); } };
-      const timer = setTimeout(() => fail(new Error('No se pudo conectar (tiempo agotado).')), 15000);
+      let stage = 'servicio';
+      const timer = setTimeout(() => {
+        const ice = this.conn?.peerConnection?.iceConnectionState;
+        if (stage === 'servicio') fail(new Error('No se pudo contactar el servicio de salas (¿hay internet?).'));
+        else fail(new Error('Se encontró la sala, pero los navegadores no lograron conectarse directo' +
+          (ice ? ` (estado: ${ice})` : '') + '. Suele pasar con redes que bloquean conexiones directas o probando dos pestañas en la misma compu.'));
+      }, 15000);
       peer.on('open', () => {
+        stage = 'conexion';
         const conn = (this.conn = peer.connect(PREFIX + code.toUpperCase(), { reliable: true, serialization: 'json' }));
         conn.on('open', () => { done = true; clearTimeout(timer); resolve(); });
         conn.on('data', (d) => this.onData?.(d));

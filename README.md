@@ -72,3 +72,17 @@ Los amigos sólo necesitan el link de la sala.
 
 - Etapa larga punto a punto, más vehículos (buggy, moto, trophy truck), daño y pinchazos.
 - Fantasma de la mejor vuelta. Sonidos de choque y derrape, música.
+
+## Pistas
+
+- **Desierto — circuito:** 2 km procedurales, 3 vueltas (dunas, cañón, monte y salar).
+- **Cuesta del Obispo (Salta):** 23,7 km reales de la RP33, de la Piedra del Molino a la quebrada de Escoipe,
+  una sola pasada. Importada del proyecto 2D con `node tools/import-cuesta.mjs ../videojuego_autos_2`.
+
+### Créditos de datos (Cuesta del Obispo)
+
+- Trazado del camino, río, arroyos, caminos, edificios y miradores: © colaboradores de
+  [OpenStreetMap](https://www.openstreetmap.org/copyright), bajo licencia ODbL.
+- Alturas: SRTM (NASA), obtenidas con [OpenTopoData](https://www.opentopodata.org/).
+- Colores del terreno: imagen satelital [Sentinel-2 cloudless 2016](https://s2maps.eu) de EOX IT Services GmbH
+  (contiene datos modificados de Copernicus Sentinel 2016), bajo licencia CC BY 4.0. Estilizados para el juego.

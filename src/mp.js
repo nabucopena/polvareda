@@ -90,7 +90,8 @@ export class RemoteCar {
  * Mensajes:  hello · welcome · lobby · start · s (estado) · fin · left · full
  */
 export class Session {
-  constructor({ isHost, name, color }) {
+  constructor({ isHost, name, color, track = 'desierto' }) {
+    this.track = track;
     this.isHost = isHost;
     this.myName = cleanName(name);
     this.myColor = COLORS.includes(color) ? color : COLORS[0];
@@ -99,7 +100,7 @@ export class Session {
     this.phase = 'lobby'; // lobby | racing
     this.sendTimer = 0;
     // Callbacks hacia el juego:
-    this.onLobby = this.onStart = this.onPlayerState = this.onPlayerLeft = this.onFinish = this.onClosed = null;
+    this.onLobby = this.onStart = this.onPlayerState = this.onPlayerLeft = this.onFinish = this.onClosed = this.onTrack = null;
   }
 
   // ---------- Anfitrión ----------
@@ -147,7 +148,7 @@ export class Session {
 
   broadcastLobby() {
     const players = [...this.players.values()].map(({ id, name, color, waiting }) => ({ id, name, color, waiting: !!waiting }));
-    this.net.broadcast({ t: 'lobby', players, phase: this.phase });
+    this.net.broadcast({ t: 'lobby', players, phase: this.phase, track: this.track });
     this.onLobby?.();
   }
 
@@ -156,9 +157,16 @@ export class Session {
     this.phase = 'racing';
     const order = [...this.players.keys()];
     for (const p of this.players.values()) { p.finishTime = null; p.progress = 0; p.waiting = false; }
-    this.net.broadcast({ t: 'start', order });
+    this.net.broadcast({ t: 'start', order, track: this.track });
     this.broadcastLobby();
-    this.onStart?.(order);
+    this.onStart?.(order, this.track);
+  }
+
+  /** Sólo el anfitrión: cambiar de pista (los invitados la cargan solos). */
+  setTrack(id) {
+    this.track = id;
+    this.phase = 'lobby';
+    this.broadcastLobby();
   }
 
   // ---------- Invitado ----------
@@ -189,11 +197,13 @@ export class Session {
       for (const id of this.players.keys()) if (!keep.has(id)) this.onPlayerLeft?.(id);
       this.players = keep;
       this.phase = m.phase;
+      if (typeof m.track === 'string' && m.track !== this.track) { this.track = m.track; this.onTrack?.(m.track); }
       this.onLobby?.();
     } else if (m.t === 'start' && Array.isArray(m.order)) {
       this.phase = 'racing';
       for (const p of this.players.values()) { p.finishTime = null; p.progress = 0; p.waiting = false; }
-      this.onStart?.(m.order);
+      if (typeof m.track === 'string') this.track = m.track;
+      this.onStart?.(m.order, this.track);
     } else if (m.t === 's' && m.id !== this.selfId && ok3(m.p) && ok3(m.v)) {
       const p = this.players.get(m.id);
       if (p) { p.progress = m.pr; this.onPlayerState?.(m.id, m); }

@@ -58,6 +58,11 @@
     .plist .dot { width: 14px; height: 14px; border-radius: 50%; flex: none; }
     .plist .grow { flex: 1; }
     .plist .note { opacity: .6; font-size: 13px; }
+    .panel select { width: 100%; box-sizing: border-box; font: inherit; font-size: 16px; padding: 10px 12px; border-radius: 10px; border: 1px solid rgba(255,255,255,.2); background: rgba(0,0,0,.35); color: #fff; margin-top: 4px; }
+    .panel .tdesc { font-size: 13px; opacity: .7; margin: 6px 0 4px; }
+    #loading { position: fixed; inset: 0; display: none; align-items: center; justify-content: center; flex-direction: column; background: rgba(20,14,8,.72); color: #fff; font-size: 26px; font-weight: 800; z-index: 20; }
+    #loading .small { font-size: 14px; font-weight: 400; opacity: .7; margin-top: 10px; }
+    #credit { left: 0; right: 0; bottom: 4px; text-align: center; font-size: 11px; opacity: .65; }
   </style>
 </head>
 <body>
@@ -69,6 +74,8 @@
   <div id="warn" class="hud">⚠ SENTIDO CONTRARIO</div>
   <div id="center" class="hud"><div id="msg"></div><div id="sub"></div></div>
   <div id="toast" class="hud"></div>
+  <div id="credit" class="hud"></div>
+  <div id="loading"><div id="loadingText">Cargando pista…</div><div class="small">Armando el terreno, puede tardar unos segundos</div></div>
   <div id="help" class="hud">
     <div><b>W / ↑</b> acelerar &nbsp; <b>S / ↓</b> frenar / reversa</div>
     <div><b>A D / ← →</b> doblar &nbsp; <b>Espacio</b> freno de mano</div>
@@ -82,6 +89,9 @@
     <label for="name">Tu nombre</label>
     <input id="name" type="text" maxlength="14" autocomplete="off" spellcheck="false" />
     <div id="colors"></div>
+    <label for="trackSel" style="margin-top:12px">Pista</label>
+    <select id="trackSel"></select>
+    <p id="trackDesc" class="tdesc"></p>
     <button id="btnJoin" class="primary" hidden></button>
     <button id="btnSolo">Práctica (solo)</button>
     <button id="btnHost">Crear sala con amigos</button>
@@ -93,6 +103,9 @@
     <h2>Sala <span id="roomCode"></span></h2>
     <label>Pasales este link a tus amigos:</label>
     <div class="linkrow"><input id="roomLink" type="text" readonly /><button id="btnCopy">Copiar</button></div>
+    <label for="lobbyTrack" style="margin-top:14px">Pista</label>
+    <select id="lobbyTrack"></select>
+    <p id="lobbyTrackDesc" class="tdesc"></p>
     <ul id="lobbyList" class="plist"></ul>
     <button id="btnStart" class="primary">Largar carrera</button>
     <p id="lobbyMsg" class="small"></p>

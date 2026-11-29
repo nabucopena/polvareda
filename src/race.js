@@ -1,14 +1,21 @@
 // Reglas de la carrera: cuenta regresiva, puntos de control en orden, vueltas y tiempos.
 
 export class Race {
-  constructor(track, laps = 3) {
-    this.track = track;
-    this.laps = laps;
-    const n = track.n;
-    // Controles en orden; el último (índice 0) es la línea de llegada.
-    this.checkpoints = [Math.floor(n / 4), Math.floor(n / 2), Math.floor((3 * n) / 4), 0];
-    this.best = Number(localStorage.getItem('polvareda.bestLap')) || null;
+  constructor() {
+    this.track = null;
+    this.state = 'menu';
+  }
+
+  /** Configura la carrera para un mundo (pista, vueltas, controles, abierta o cerrada). */
+  setWorld(w) {
+    this.track = w.track;
+    this.open = !!w.open;
+    this.laps = w.laps;
+    this.checkpoints = w.checkpoints;
+    this.key = 'polvareda.best.' + w.id;
+    this.best = Number(localStorage.getItem(this.key) || (w.id === 'desierto' ? localStorage.getItem('polvareda.bestLap') : 0)) || null;
     this.reset();
+    this.lastT = w.startIndex;
   }
 
   reset() {
@@ -50,7 +57,7 @@ export class Race {
 
     const cp = this.checkpoints[this.next];
     let di = Math.abs(q.i - cp);
-    di = Math.min(di, tr.n - di);
+    if (!this.open) di = Math.min(di, tr.n - di);
     if (di <= 4 && q.dist < 25) {
       this.next++;
       if (this.next === this.checkpoints.length) {
@@ -60,19 +67,20 @@ export class Race {
         this.next = 0;
         if (!this.best || lapTime < this.best) {
           this.best = lapTime;
-          localStorage.setItem('polvareda.bestLap', String(lapTime));
-          this.flash = { text: '¡MEJOR VUELTA!', t: 2 };
+          localStorage.setItem(this.key, String(lapTime));
+          this.flash = { text: this.open ? '¡RÉCORD!' : '¡MEJOR VUELTA!', t: 2 };
         }
         this.lap++;
         if (this.lap > this.laps) {
           this.state = 'finished';
           this.lap = this.laps;
           this.finishTime = this.time;
-        } else if (this.lap === this.laps) {
+        } else if (this.lap === this.laps && this.laps > 1) {
           this.flash = { text: 'ÚLTIMA VUELTA', t: 2 };
         }
       } else if (!this.flash) {
-        this.flash = { text: `CONTROL ${this.next}/3`, t: 1.2 };
+        const total = this.checkpoints.length - 1;
+        this.flash = { text: this.open ? `PARCIAL ${this.next}/${total}` : `CONTROL ${this.next}/${total}`, t: 1.2 };
       }
     }
   }
@@ -82,6 +90,7 @@ export class Race {
     if (this.state === 'finished') return 1e7 - this.finishTime;
     const n = this.track.n;
     let lp = this.lastT;
+    if (this.open) return lp;
     if (this.next === 0 && lp > n * 0.75) lp -= n; // detrás de la línea, antes de largar
     return (this.lap - 1) * n + lp;
   }

@@ -115,9 +115,9 @@ export class CarSim {
     pos.addScaledVector(vel, dt);
 
     // Límites del mundo.
-    const L = 485;
-    if (Math.abs(pos.x) > L) { pos.x = Math.sign(pos.x) * L; vel.x = 0; }
-    if (Math.abs(pos.z) > L) { pos.z = Math.sign(pos.z) * L; vel.z = 0; }
+    const lim = T.limits;
+    if (pos.x < lim.minX) { pos.x = lim.minX; vel.x = 0; } else if (pos.x > lim.maxX) { pos.x = lim.maxX; vel.x = 0; }
+    if (pos.z < lim.minZ) { pos.z = lim.minZ; vel.z = 0; } else if (pos.z > lim.maxZ) { pos.z = lim.maxZ; vel.z = 0; }
 
     // Contacto con el suelo: no atravesarlo y quitar la velocidad que "entra" en él.
     const g2 = T.heightAt(pos.x, pos.z);

@@ -7,7 +7,7 @@ import { part, B } from './geom.js';
 // Decorado por zona: cactus (dunas), pilares de roca (cañón), arbustos y árboles (monte),
 // rocas en todas. Todo instanciado: un draw call por tipo de objeto.
 
-function cactusGeo() {
+export function cactusGeo() {
   const p = [];
   const g = 0x5f8a3e;
   part(p, new THREE.CylinderGeometry(0.32, 0.4, 5, 7), g, 0, 2.5, 0);
@@ -20,7 +20,7 @@ function cactusGeo() {
   return mergeGeometries(p);
 }
 
-function treeGeo() {
+export function treeGeo() {
   const p = [];
   part(p, new THREE.CylinderGeometry(0.25, 0.4, 3, 6), 0x6b4a2f, 0, 1.5, 0);
   const c1 = new THREE.IcosahedronGeometry(1.9, 0);
@@ -31,7 +31,7 @@ function treeGeo() {
   return mergeGeometries(p);
 }
 
-function pillarGeo() {
+export function pillarGeo() {
   const p = [];
   part(p, new THREE.CylinderGeometry(1.5, 2.1, 7, 7), 0xb5602f, 0, 3.5, 0);
   part(p, new THREE.CylinderGeometry(1.2, 1.5, 3.5, 7), 0xcf8048, 0, 8.7, 0);
@@ -41,7 +41,7 @@ function pillarGeo() {
   return mergeGeometries(p);
 }
 
-function bushGeo() {
+export function bushGeo() {
   const p = [];
   const a = new THREE.IcosahedronGeometry(1, 0);
   a.scale(1.3, 0.7, 1.3);
@@ -51,19 +51,19 @@ function bushGeo() {
   return mergeGeometries(p);
 }
 
-function rockGeo() {
+export function rockGeo() {
   const p = [];
   part(p, new THREE.DodecahedronGeometry(1, 0), 0xffffff);
   return mergeGeometries(p);
 }
 
-function stakeGeo() {
+export function stakeGeo() {
   const p = [];
   part(p, B(0.18, 1.6, 0.18), 0xffffff, 0, 0.8, 0);
   return mergeGeometries(p);
 }
 
-function finishTexture() {
+export function finishTexture(text = 'POLVAREDA') {
   const c = document.createElement('canvas');
   c.width = 1024; c.height = 128;
   const g = c.getContext('2d');
@@ -78,7 +78,7 @@ function finishTexture() {
   g.font = 'bold 72px system-ui, sans-serif';
   g.textAlign = 'center';
   g.textBaseline = 'middle';
-  g.fillText('POLVAREDA', 512, 66);
+  g.fillText(text, 512, 66);
   const t = new THREE.CanvasTexture(c);
   t.colorSpace = THREE.SRGBColorSpace;
   t.anisotropy = 4;

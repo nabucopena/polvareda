@@ -1,63 +1,51 @@
 import * as THREE from 'three';
-import { makeNoise2D, clamp } from './noise.js';
-import { makeBiomeWeights, makeBaseHeight } from './biomes.js';
-import { Track } from './track.js';
-import { Terrain } from './terrain.js';
+import { clamp, smoothstep } from './noise.js';
 import { CarSim } from './carSim.js';
 import { CarView } from './carView.js';
-import { buildProps } from './props.js';
 import { makeSky, Dust } from './effects.js';
 import { Input } from './input.js';
 import { EngineAudio } from './audio.js';
 import { Race, fmt } from './race.js';
-import { Colliders, collideCars } from './collide.js';
+import { collideCars } from './collide.js';
 import { Quality } from './quality.js';
 import { Session, RemoteCar, COLORS, LOCAL_TEST } from './mp.js';
+import { TRACKS, trackById } from './worlds/index.js';
 
-const SEED = 2026;
 const DT = 1 / 120; // paso fijo de física
+const $ = (id) => document.getElementById(id);
 
-// ---------- Mundo (idéntico en todos los navegadores gracias a la semilla) ----------
-const noise = makeNoise2D(SEED);
-const biomeW = makeBiomeWeights(noise);
-const baseHeight = makeBaseHeight(noise, biomeW);
-const track = new Track(baseHeight, SEED);
-const terrain = new Terrain(baseHeight, track, noise, biomeW);
-const race = new Race(track, 3);
+const race = new Race();
 const quality = new Quality();
+let W = null; // mundo cargado: { track, terrain, colliders, group, theme, ... }
 
 // ---------- Render ----------
-const canvas = document.getElementById('game');
+const canvas = $('game');
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: quality.settings.antialias, powerPreference: 'high-performance' });
 renderer.setSize(innerWidth, innerHeight);
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFShadowMap;
 
-const HORIZON = 0xecd9b8;
 const scene = new THREE.Scene();
-scene.fog = new THREE.Fog(HORIZON, 150, 750);
-const sky = makeSky(HORIZON, 0x5f9ad8);
+scene.fog = new THREE.Fog(0xecd9b8, 150, 750);
+const sky = makeSky(0xecd9b8, 0x5f9ad8);
 scene.add(sky);
 const camera = new THREE.PerspectiveCamera(65, innerWidth / innerHeight, 0.3, 1600);
 
-scene.add(new THREE.HemisphereLight(0xcfe3ff, 0xb38a5c, 1.35));
+const hemi = new THREE.HemisphereLight(0xcfe3ff, 0xb38a5c, 1.35);
+scene.add(hemi);
 const sun = new THREE.DirectionalLight(0xfff0d8, 2.5);
 const SUN_OFFSET = new THREE.Vector3(90, 140, 50);
 Object.assign(sun.shadow.camera, { left: -40, right: 40, top: 40, bottom: -40, near: 10, far: 400 });
 sun.shadow.bias = -0.0006;
 scene.add(sun, sun.target);
 
-const colliders = new Colliders(terrain);
-scene.add(terrain.mesh);
-const props = buildProps(scene, terrain, track, race.checkpoints, colliders);
 const dust = new Dust();
 scene.add(dust.points);
 
 // ---------- Autos ----------
-const sim = new CarSim(terrain);
-sim.colliders = colliders;
+const sim = new CarSim(null);
 let view = null;
-const remotes = new Map(); // id -> { car: RemoteCar, view: CarView, color }
+const remotes = new Map(); // id -> { car: RemoteCar, view: CarView }
 const hex = (css) => parseInt(css.slice(1), 16);
 const accentFor = (css) => (css === '#f2f2f2' ? 0x2a2a2e : 0xf2efe8);
 const numberFor = (css) => [7, 21, 3, 88, 12, 44, 9, 1][Math.max(0, COLORS.indexOf(css))];
@@ -73,12 +61,12 @@ function ensureRemote(id) {
   let r = remotes.get(id);
   if (r) return r;
   const p = session?.players.get(id);
-  if (!p) return null;
+  if (!p || !W) return null;
   const v = new CarView(hex(p.color), accentFor(p.color), numberFor(p.color));
   v.setName(p.name, p.color);
   v.setBlobShadow(!quality.settings.shadows);
   scene.add(v.object);
-  r = { car: new RemoteCar(terrain), view: v };
+  r = { car: new RemoteCar(W.terrain), view: v };
   remotes.set(id, r);
   return r;
 }
@@ -92,16 +80,70 @@ function removeRemote(id) {
 }
 
 function gridSpot(slot, count) {
-  const n = track.n;
+  const tr = W.track;
   const row = Math.floor(slot / 2), col = slot % 2;
-  const i = (((3 - row * 5) % n) + n) % n;
-  const lat = count > 1 ? (col ? 2.6 : -2.6) : 0;
+  const i = tr.open ? Math.max(0, W.startIndex - row * 5) : tr.wrap(W.startIndex - row * 5);
+  const lat = count > 1 ? (col ? 2.4 : -2.4) : 0;
   return {
-    x: track.x[i] + track.tz[i] * lat,
-    z: track.z[i] - track.tx[i] * lat,
-    yaw: Math.atan2(track.tx[i], track.tz[i]),
+    x: tr.x[i] + tr.tz[i] * lat,
+    z: tr.z[i] - tr.tx[i] * lat,
+    yaw: Math.atan2(tr.tx[i], tr.tz[i]),
     i,
   };
+}
+
+// ---------- Carga de pistas ----------
+let loadToken = 0;
+const themeBase = { fogColor: new THREE.Color(), mistColor: new THREE.Color() };
+
+let loading = null; // { id, promise }: si ya se está cargando esa pista, no empezar otra vez
+function loadWorld(id) {
+  const def = trackById(id);
+  if (W && W.id === def.id && !loading) return Promise.resolve(W);
+  if (loading && loading.id === def.id) return loading.promise;
+  const promise = doLoadWorld(def).finally(() => { if (loading?.promise === promise) loading = null; });
+  loading = { id: def.id, promise };
+  return promise;
+}
+
+async function doLoadWorld(def) {
+  const token = ++loadToken;
+  $('loadingText').textContent = 'Cargando ' + def.name + '…';
+  $('loading').style.display = 'flex';
+  await new Promise((r) => requestAnimationFrame(() => setTimeout(r, 30))); // que se vea el cartel
+  let world;
+  try {
+    world = await def.load();
+  } catch (e) {
+    $('loading').style.display = 'none';
+    toast('No se pudo cargar la pista: ' + e.message);
+    throw e;
+  }
+  if (token !== loadToken) { world.dispose(); return W; }
+  if (W) { scene.remove(W.group); W.dispose(); }
+  W = world;
+  scene.add(W.group);
+  sim.terrain = W.terrain;
+  sim.colliders = W.colliders;
+  W.colliders.onHit = (v) => { cam.shake = Math.max(cam.shake, Math.min(0.5, v * 0.04)); };
+  for (const r of remotes.values()) r.car.terrain = W.terrain;
+  race.setWorld(W);
+  const t = W.theme;
+  themeBase.fogColor.set(t.horizon);
+  if (t.mist) themeBase.mistColor.set(t.mist.color);
+  scene.fog.color.set(t.horizon);
+  sky.material.uniforms.horizon.value.set(t.horizon);
+  sky.material.uniforms.zenith.value.set(t.zenith);
+  hemi.color.set(t.hemiSky);
+  hemi.groundColor.set(t.hemiGround);
+  sun.color.set(t.sun);
+  buildMinimap();
+  applyQuality(quality.settings);
+  $('credit').textContent = W.credit || '';
+  for (const sel of [$('trackSel'), $('lobbyTrack')]) sel.value = W.id;
+  showTrackDesc();
+  $('loading').style.display = 'none';
+  return W;
 }
 
 // ---------- Estado de la app ----------
@@ -110,7 +152,6 @@ let session = null;
 let finishShown = false;
 let resultsTimer = 0;
 
-const $ = (id) => document.getElementById(id);
 const input = new Input();
 const audio = new EngineAudio();
 input.onFirstInput = () => audio.start();
@@ -130,10 +171,11 @@ function prepareRace(slot, count, state = 'countdown') {
   view.first = true;
   cam.init = false;
   finishShown = false;
-  props.resetBreakables();
+  W.resetBreakables();
 }
 
-function startSolo() {
+async function startSolo() {
+  await loadWorld(prefs.track);
   mode = 'solo';
   setMyCar(prefs.color);
   prepareRace(0, 1);
@@ -146,7 +188,7 @@ function goMenu(err = '') {
   for (const id of [...remotes.keys()]) removeRemote(id);
   mode = 'menu';
   if (!view) setMyCar(prefs.color);
-  prepareRace(0, 1, 'menu');
+  if (W) prepareRace(0, 1, 'menu');
   if (new URLSearchParams(location.search).has('sala')) history.replaceState(null, '', location.pathname + (LOCAL_TEST ? '?local=1' : ''));
   $('btnJoin').hidden = true;
   $('menuErr').textContent = err;
@@ -156,9 +198,16 @@ function goMenu(err = '') {
 function wireSession(s) {
   s.onLobby = () => {
     renderLobby();
-    for (const id of s.players.keys()) if (id !== s.selfId) ensureRemote(id);
+    if (W && W.id === s.track) for (const id of s.players.keys()) if (id !== s.selfId) ensureRemote(id);
   };
-  s.onStart = (order) => {
+  s.onTrack = async (id) => {
+    for (const rid of [...remotes.keys()]) removeRemote(rid);
+    await loadWorld(id);
+    prepareRace(0, 1, 'free');
+    renderLobby();
+  };
+  s.onStart = async (order, trackId) => {
+    if (!W || W.id !== trackId) await loadWorld(trackId);
     const slot = Math.max(0, order.indexOf(s.selfId));
     prepareRace(slot, order.length);
     order.forEach((id, k) => {
@@ -168,7 +217,7 @@ function wireSession(s) {
     });
     show(null);
   };
-  s.onPlayerState = (id, m) => ensureRemote(id)?.car.setState(m, performance.now());
+  s.onPlayerState = (id, m) => { if (W && W.id === s.track) ensureRemote(id)?.car.setState(m, performance.now()); };
   s.onPlayerLeft = (id) => { removeRemote(id); toast('Un jugador salió de la sala'); };
   s.onFinish = () => { if (!$('results').hidden) renderResults(); };
   s.onClosed = (msg) => goMenu(msg);
@@ -176,7 +225,7 @@ function wireSession(s) {
 
 async function createRoom() {
   setBusy(true, 'Creando sala…');
-  const s = new Session({ isHost: true, name: prefs.name, color: prefs.color });
+  const s = new Session({ isHost: true, name: prefs.name, color: prefs.color, track: prefs.track });
   wireSession(s);
   try {
     await s.host();
@@ -187,6 +236,7 @@ async function createRoom() {
   }
   session = s;
   mode = 'mp';
+  await loadWorld(prefs.track);
   setMyCar(prefs.color);
   prepareRace(0, 1, 'free');
   setBusy(false);
@@ -207,6 +257,7 @@ async function joinRoom(code) {
   }
   session = s;
   mode = 'mp';
+  await loadWorld(s.track);
   const me = s.players.get(s.selfId);
   setMyCar(me ? me.color : prefs.color);
   prepareRace(0, 1, 'free');
@@ -216,7 +267,7 @@ async function joinRoom(code) {
 }
 
 function setBusy(busy, msg = '') {
-  for (const id of ['btnSolo', 'btnHost', 'btnJoin']) $(id).disabled = busy;
+  for (const id of ['btnSolo', 'btnHost', 'btnJoin', 'trackSel']) $(id).disabled = busy;
   $('menuErr').textContent = msg;
 }
 
@@ -224,6 +275,7 @@ function setBusy(busy, msg = '') {
 const prefs = {
   name: localStorage.getItem('polvareda.name') || 'Piloto' + Math.floor(Math.random() * 90 + 10),
   color: localStorage.getItem('polvareda.color') || COLORS[0],
+  track: trackById(localStorage.getItem('polvareda.track')).id,
 };
 $('name').value = prefs.name;
 $('name').addEventListener('input', () => {
@@ -243,6 +295,40 @@ for (const c of COLORS) {
   };
   $('colors').appendChild(b);
 }
+for (const sel of [$('trackSel'), $('lobbyTrack')]) {
+  for (const t of TRACKS) {
+    const o = document.createElement('option');
+    o.value = t.id;
+    o.textContent = t.name;
+    sel.append(o);
+  }
+  sel.value = prefs.track;
+}
+function showTrackDesc() {
+  $('trackDesc').textContent = trackById($('trackSel').value).desc;
+  $('lobbyTrackDesc').textContent = trackById($('lobbyTrack').value).desc;
+}
+showTrackDesc();
+$('trackSel').onchange = async () => {
+  prefs.track = $('trackSel').value;
+  localStorage.setItem('polvareda.track', prefs.track);
+  showTrackDesc();
+  if (mode === 'menu') { await loadWorld(prefs.track); prepareRace(0, 1, 'menu'); }
+};
+$('lobbyTrack').onchange = () => {
+  if (!session?.isHost) return;
+  prefs.track = $('lobbyTrack').value;
+  localStorage.setItem('polvareda.track', prefs.track);
+  session.setTrack(prefs.track);
+  s_loadHostTrack();
+};
+async function s_loadHostTrack() {
+  for (const rid of [...remotes.keys()]) removeRemote(rid);
+  await loadWorld(prefs.track);
+  prepareRace(0, 1, 'free');
+  renderLobby();
+}
+
 const roomParam = new URLSearchParams(location.search).get('sala');
 const roomCode = roomParam && /^[A-Z0-9]{4,8}$/i.test(roomParam) ? roomParam.toUpperCase() : null;
 if (roomCode) {
@@ -283,6 +369,9 @@ function renderLobby() {
   if (!session) return;
   $('roomCode').textContent = session.code;
   $('roomLink').value = location.origin + location.pathname + '?sala=' + session.code + (LOCAL_TEST ? '&local=1' : '');
+  $('lobbyTrack').value = session.track;
+  $('lobbyTrack').disabled = !session.isHost;
+  showTrackDesc();
   const list = $('lobbyList');
   list.replaceChildren();
   for (const p of session.players.values()) {
@@ -301,9 +390,10 @@ function renderResults() {
   list.replaceChildren();
   if (mode === 'solo') {
     $('resTitle').textContent = 'Llegada — ' + fmt(race.finishTime);
-    race.lapTimes.forEach((t, k) => list.append(li('#ffd59a', 'Vuelta ' + (k + 1), fmt(t), t === race.best ? 'mejor' : '')));
+    if (race.open) list.append(li('#ffd59a', W.name, fmt(race.finishTime), race.finishTime === race.best ? 'récord' : ''));
+    else race.lapTimes.forEach((t, k) => list.append(li('#ffd59a', 'Vuelta ' + (k + 1), fmt(t), t === race.best ? 'mejor' : '')));
     $('btnAgain').hidden = false;
-    $('resMsg').textContent = 'Mejor vuelta histórica: ' + fmt(race.best);
+    $('resMsg').textContent = (race.open ? 'Récord del tramo: ' : 'Mejor vuelta histórica: ') + fmt(race.best);
     $('btnResLeave').textContent = 'Salir al menú';
     return;
   }
@@ -317,6 +407,7 @@ function renderResults() {
 }
 
 // ---------- Calidad ----------
+let baseFogFar = 750;
 function applyQuality(s) {
   renderer.setPixelRatio(Math.min(devicePixelRatio, s.pixelRatio));
   sun.castShadow = s.shadows > 0;
@@ -325,12 +416,14 @@ function applyQuality(s) {
     sun.shadow.map?.dispose();
     sun.shadow.map = null;
   }
-  props.setDensity(s.density);
-  scene.fog.far = s.fogFar;
-  scene.fog.near = Math.min(150, s.fogFar * 0.3);
-  camera.far = s.far;
+  W?.setDensity(s.density);
+  const fogScale = W?.theme.fogScale || 1;
+  baseFogFar = s.fogFar * fogScale;
+  scene.fog.far = baseFogFar;
+  scene.fog.near = Math.min(150, baseFogFar * 0.25);
+  camera.far = Math.max(s.far, baseFogFar + 150);
   camera.updateProjectionMatrix();
-  sky.scale.setScalar((s.far * 0.85) / 1200);
+  sky.scale.setScalar((camera.far * 0.85) / 1200);
   dust.mat.uniforms.uScale.value = (innerHeight / 2) * renderer.getPixelRatio();
   view?.setBlobShadow(!s.shadows);
   for (const r of remotes.values()) r.view.setBlobShadow(!s.shadows);
@@ -338,11 +431,20 @@ function applyQuality(s) {
 }
 quality.onChange = (s) => { applyQuality(s); toast('Calidad gráfica: ' + quality.name); };
 
+/** Neblina en la parte baja de la quebrada (Cuesta del Obispo). */
+function updateAtmosphere() {
+  const mist = W?.theme.mist;
+  if (!mist) return;
+  const t = smoothstep(mist.belowY + 80, mist.belowY - 150, camera.position.y);
+  scene.fog.far = baseFogFar * (1 - 0.55 * t);
+  scene.fog.color.copy(themeBase.fogColor).lerp(themeBase.mistColor, t * 0.8);
+  sky.material.uniforms.horizon.value.copy(scene.fog.color);
+}
+
 // ---------- Cámara ----------
 const cam = { mode: 0, yaw: 0, y: 0, init: false, shake: 0, orbit: 0 };
 const angDiff = (a, b) => Math.atan2(Math.sin(a - b), Math.cos(a - b));
 const _v = new THREE.Vector3();
-colliders.onHit = (v) => { cam.shake = Math.max(cam.shake, Math.min(0.5, v * 0.04)); };
 
 function updateCamera(dt) {
   const speed = sim.speed;
@@ -364,14 +466,14 @@ function updateCamera(dt) {
     camera.position.copy(_v.set(0, 2.25, 0.4).applyMatrix4(view.root.matrixWorld));
     camera.lookAt(_v.set(0, 1.9, 14).applyMatrix4(view.root.matrixWorld));
   } else {
-    const far = cam.mode === 1;
     // La cámara va más alta que el techo (2,5 m) y apunta lejos: el auto queda en el tercio
     // inferior y la pista de adelante se ve por encima de él.
+    const far = cam.mode === 1;
     const dist = far ? 11 : 7.4 + clamp(speed, 0, 50) * 0.03;
     const height = far ? 5.6 : 4.1;
     const fx = Math.sin(cam.yaw), fz = Math.cos(cam.yaw);
     camera.position.set(sim.pos.x - fx * dist, cam.y + height, sim.pos.z - fz * dist);
-    const minY = terrain.heightAt(camera.position.x, camera.position.z) + 1.0;
+    const minY = W.terrain.heightAt(camera.position.x, camera.position.z) + 1.0;
     if (camera.position.y < minY) camera.position.y = minY;
     camera.lookAt(sim.pos.x + fx * 11, cam.y + 1.0, sim.pos.z + fz * 11);
   }
@@ -389,22 +491,35 @@ function updateCamera(dt) {
 const $race = $('race'), $speed = $('speedVal'), $msg = $('msg'), $sub = $('sub');
 const $warn = $('warn'), $help = $('help'), $board = $('board'), $toast = $('toast');
 const mini = $('minimap').getContext('2d');
-const MAP_S = 190, MAP_W = 920;
-const toMap = (x, z) => [((x + MAP_W / 2) / MAP_W) * MAP_S, ((z + MAP_W / 2) / MAP_W) * MAP_S];
+const MAP_S = 190;
+let toMap = (x, z) => [x, z];
 const mapBg = document.createElement('canvas');
 mapBg.width = mapBg.height = MAP_S;
-{
+
+function buildMinimap() {
+  const tr = W.track, b = tr.bounds;
+  const span = Math.max(b.maxX - b.minX, b.maxZ - b.minZ) * 1.08 || 1;
+  const cx = (b.minX + b.maxX) / 2, cz = (b.minZ + b.maxZ) / 2;
+  toMap = (x, z) => [((x - cx) / span + 0.5) * MAP_S, ((z - cz) / span + 0.5) * MAP_S];
   const g = mapBg.getContext('2d');
-  g.lineWidth = 4; g.strokeStyle = 'rgba(255,240,210,.85)'; g.lineJoin = 'round';
+  g.clearRect(0, 0, MAP_S, MAP_S);
+  g.lineWidth = tr.open ? 3 : 4; g.strokeStyle = 'rgba(255,240,210,.85)'; g.lineJoin = 'round';
   g.beginPath();
-  for (let i = 0; i <= track.n; i++) {
-    const [u, v] = toMap(track.x[i % track.n], track.z[i % track.n]);
+  const step = Math.max(1, Math.floor(tr.n / 1500));
+  for (let i = 0; i <= tr.n; i += step) {
+    const k = tr.open ? Math.min(i, tr.n - 1) : i % tr.n;
+    const [u, v] = toMap(tr.x[k], tr.z[k]);
     i ? g.lineTo(u, v) : g.moveTo(u, v);
   }
+  if (tr.open) { const [u, v] = toMap(tr.x[tr.n - 1], tr.z[tr.n - 1]); g.lineTo(u, v); }
   g.stroke();
-  g.fillStyle = '#fff';
-  const [u, v] = toMap(track.x[0], track.z[0]);
-  g.fillRect(u - 4, v - 4, 8, 8);
+  const mark = (i, color) => {
+    const [u, v] = toMap(tr.x[i], tr.z[i]);
+    g.fillStyle = color;
+    g.fillRect(u - 4, v - 4, 8, 8);
+  };
+  mark(W.startIndex, '#fff');
+  if (tr.open) mark(W.checkpoints[W.checkpoints.length - 1], '#111');
 }
 
 let toastTimer = 0;
@@ -431,15 +546,23 @@ function updateHud(dt) {
     if (race.state === 'free') {
       html = `<div class="big">SALA ${session ? session.code : ''}</div><div class="dim">Manejo libre hasta que se largue</div>`;
     } else {
-      const lapLine = race.state === 'finished' ? 'LLEGADA' : `VUELTA ${race.lap}/${race.laps}`;
+      const tr = W.track;
+      let lapLine;
+      if (race.state === 'finished') lapLine = 'LLEGADA';
+      else if (race.open) {
+        const done = Math.max(0, (race.lastT - W.startIndex) * tr.step) / 1000;
+        const total = ((W.checkpoints[W.checkpoints.length - 1] - W.startIndex) * tr.step) / 1000;
+        lapLine = `KM ${done.toFixed(1)} / ${total.toFixed(1)}`;
+      } else lapLine = `VUELTA ${race.lap}/${race.laps}`;
       const last = race.lapTimes.length ? race.lapTimes[race.lapTimes.length - 1] : null;
       html = `<div class="big">${lapLine}</div>`;
       if (standings) {
         const pos = standings.findIndex((p) => p.id === session.selfId) + 1;
         html += `<div class="pos">POSICIÓN ${pos}/${standings.length}</div>`;
       }
-      html += `<div>Tiempo ${fmt(race.state === 'finished' ? race.finishTime : race.time)}</div>` +
-        `<div class="dim">Vuelta ${fmt(race.state === 'racing' ? race.lapTime : last)}</div>` +
+      html += `<div>Tiempo ${fmt(race.state === 'finished' ? race.finishTime : race.time)}</div>`;
+      if (race.open) html += `<div class="dim">Récord ${fmt(race.best)}</div>`;
+      else html += `<div class="dim">Vuelta ${fmt(race.state === 'racing' ? race.lapTime : last)}</div>` +
         `<div class="dim">Última ${fmt(last)} · Mejor ${fmt(race.best)}</div>`;
     }
     $race.innerHTML = html;
@@ -505,8 +628,9 @@ function carDust(car, v, dt) {
   }
   const sp = car.speed;
   if (!car.contact || sp < 3) return;
+  const road = W.terrain.roadAt(car.pos.x, car.pos.z);
+  if (road >= 0.99) return; // en asfalto no se levanta polvo
   v.rearWheelPositions(rear);
-  const road = terrain.roadAt(car.pos.x, car.pos.z);
   const rate = sp * (0.35 + (1 - road) * 0.5) * dt * 4 * quality.settings.dust;
   const count = Math.floor(rate) + (Math.random() < rate % 1 ? 1 : 0);
   for (let k = 0; k < count; k++) {
@@ -526,8 +650,9 @@ function handleKeys() {
   if (mode === 'menu') return;
   if (input.wasPressed('KeyC')) cam.mode = (cam.mode + 1) % 3;
   if (input.wasPressed('KeyR') && (race.state === 'racing' || race.state === 'free')) {
-    const q = track.nearestAny(sim.pos.x, sim.pos.z);
-    sim.reset(track.x[q.i], track.z[q.i], Math.atan2(track.tx[q.i], track.tz[q.i]));
+    const tr = W.track;
+    const q = tr.nearestAny(sim.pos.x, sim.pos.z);
+    sim.reset(tr.x[q.i], tr.z[q.i], Math.atan2(tr.tx[q.i], tr.tz[q.i]));
     view.first = true;
   }
   if (input.wasPressed('Escape')) {
@@ -544,6 +669,7 @@ function frame(now) {
   requestAnimationFrame(frame);
   const dt = Math.min(0.1, (now - last) / 1000);
   last = now;
+  if (!W || !view) return;
   quality.measure(dt);
 
   const raw = input.poll();
@@ -577,12 +703,12 @@ function frame(now) {
   if (session && mode === 'mp') session.tick(dt, sim, race.progress());
 
   carDust(sim, view, dt);
-  view.update(sim, terrain, dt);
+  view.update(sim, W.terrain, dt);
   for (const r of remotes.values()) {
     if (!r.car.last) { r.view.object.visible = false; continue; }
     r.view.object.visible = true;
     carDust(r.car, r.view, dt);
-    r.view.update(r.car, terrain, dt);
+    r.view.update(r.car, W.terrain, dt);
   }
   dust.update(dt);
 
@@ -590,6 +716,8 @@ function frame(now) {
   sun.target.position.copy(sim.pos);
 
   updateCamera(dt);
+  updateAtmosphere();
+  W.update(camera.position, scene.fog.far);
   audio.update(sim.speed, inp.throttle, sim.contact);
   updateHud(dt);
   renderer.render(scene, camera);
@@ -603,9 +731,10 @@ addEventListener('resize', () => {
 });
 addEventListener('beforeunload', () => session?.close());
 
-applyQuality(quality.settings);
-goMenu();
+// Arranque: cargar la pista elegida y mostrar el menú.
+setMyCar(prefs.color);
+loadWorld(prefs.track).then(() => goMenu());
 requestAnimationFrame(frame);
 
 // Acceso de depuración (sólo en desarrollo, no se incluye en el build final).
-if (import.meta.env.DEV) window.__game = { sim, race, remotes, get session() { return session; } };
+if (import.meta.env.DEV) window.__game = { sim, race, remotes, get W() { return W; }, get session() { return session; } };
