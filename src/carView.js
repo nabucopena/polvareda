@@ -190,34 +190,45 @@ function makeLabel(text, color) {
 const _up0 = V(0, 1, 0);
 let sharedLights = null, shockGeo = null, shockMat = null, lightMat = null;
 
-/** Piloto low-poly (mameluco del color del auto y casco blanco). */
+/** Piloto low-poly (mameluco del color del auto y casco blanco), con brazos y piernas articulados. */
 function makeDriver(suit) {
   const g = new THREE.Group();
   const mat = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true });
-  const body = new THREE.Group();
+  const body = new THREE.Group(); // gira desde la cadera (para inclinarse al empujar)
+  body.position.y = 0.92;
   const p = [];
-  part(p, B(0.5, 0.65, 0.3), suit, 0, 1.25, 0); // torso
-  part(p, new THREE.SphereGeometry(0.17, 8, 6), 0xf4f1ea, 0, 1.72, 0); // casco
-  part(p, B(0.2, 0.08, 0.05), 0x22303a, 0, 1.72, 0.15); // visera
-  for (const sx of [-0.32, 0.32]) part(p, B(0.12, 0.12, 0.6), suit, sx, 1.42, 0.3); // brazos estirados
+  part(p, B(0.46, 0.62, 0.28), suit, 0, 0.33, 0); // torso
+  part(p, new THREE.SphereGeometry(0.17, 8, 6), 0xf4f1ea, 0, 0.82, 0); // casco
+  part(p, B(0.2, 0.08, 0.05), 0x22303a, 0, 0.82, 0.15); // visera
   const torso = new THREE.Mesh(mergeGeometries(p), mat);
   torso.castShadow = true;
   body.add(torso);
-  body.position.y = 0;
+  const arms = new THREE.Group(); // hombros: se levantan para apoyar las manos en el auto
+  arms.position.y = 0.58;
+  const a = [];
+  for (const sx of [-0.3, 0.3]) {
+    part(a, B(0.11, 0.11, 0.62), suit, sx, 0, 0.3);
+    part(a, B(0.12, 0.12, 0.1), 0x2a2a2e, sx, 0, 0.64); // guantes
+  }
+  const armMesh = new THREE.Mesh(mergeGeometries(a), mat);
+  armMesh.castShadow = true;
+  arms.add(armMesh);
+  body.add(arms);
   g.add(body);
   const legs = [];
-  for (const sx of [-0.13, 0.13]) {
+  for (const sx of [-0.12, 0.12]) {
     const lg = [];
-    part(lg, B(0.17, 0.92, 0.2), 0x2a2a2e, 0, -0.46, 0);
+    part(lg, B(0.16, 0.9, 0.2), 0x2a2a2e, 0, -0.45, 0);
+    part(lg, B(0.17, 0.1, 0.28), 0x111111, 0, -0.88, 0.04); // botas
     const leg = new THREE.Mesh(mergeGeometries(lg), mat);
+    leg.castShadow = true;
     const hip = new THREE.Group();
     hip.position.set(sx, 0.92, 0);
     hip.add(leg);
-    leg.castShadow = true;
     g.add(hip);
     legs.push(hip);
   }
-  g.userData = { legs, body };
+  g.userData = { legs, body, arms };
   return g;
 }
 
@@ -299,6 +310,7 @@ export class CarView {
     this._w = V(0, 0, 0);
     this._a = V(0, 0, 0);
     this._qr = new THREE.Quaternion();
+    this._dc = new THREE.Vector3();
     this.baseQ = new THREE.Quaternion();
     this._zAxis = V(0, 0, 1);
     this.driver = null;
@@ -428,28 +440,62 @@ export class CarView {
   }
 
   /**
-   * El piloto se baja y empuja cuando el auto quedó volcado (overState 'push').
-   * Se para del lado del techo, mirando al auto, con los brazos estirados.
+   * Piloto: cuando el auto queda volcado se baja (aparece agachado y se incorpora), camina hasta
+   * el techo y lo empuja con las manos apoyadas, siguiéndolo mientras el auto se endereza.
    */
   updateDriver(sim, terrain, dt) {
-    const pushing = sim.overState === 'push';
-    if (!pushing) { if (this.driver) this.driver.visible = false; return; }
+    const st = sim.overState;
+    const exiting = st === 'over' && sim.overTimer < 0.9;
+    if (!exiting && st !== 'push') { if (this.driver) { this.driver.visible = false; this.driver.userData.wasVisible = false; } return; }
     if (!this.driver) { this.driver = makeDriver(this.suitColor); this.object.add(this.driver); }
-    const d = this.driver;
+    const d = this.driver, U = d.userData;
     d.visible = true;
-    // dirección del techo del auto, aplanada: el piloto se pone de ese lado
-    const roof = this._w.set(0, 1, 0).applyQuaternion(this.root.quaternion);
-    roof.y = 0;
-    if (roof.lengthSq() < 0.05) roof.set(-Math.cos(sim.yaw), 0, Math.sin(sim.yaw)); // patas arriba: al costado
-    roof.normalize();
-    const t = 1 - Math.max(0, sim.overTimer) / 3; // avance del empuje (0 -> 1)
-    const dist = t < 0.3 ? 4.2 - t * 3 : 3.3; // primero se acerca caminando
-    const x = sim.pos.x + roof.x * dist, z = sim.pos.z + roof.z * dist;
-    d.position.set(x, terrain.heightAt(x, z), z);
-    d.rotation.y = Math.atan2(-roof.x, -roof.z); // mirando al auto
-    const step = Math.sin(performance.now() / 120);
-    d.userData.legs.forEach((l, k) => { l.rotation.x = (k ? 1 : -1) * step * (t < 0.3 ? 0.6 : 0.25); });
-    d.userData.body.rotation.x = t < 0.3 ? 0 : 0.45; // inclinado empujando
+    // lado desde el que empuja: hacia donde apunta el techo (aplanado)
+    const roofP = this._a.set(0, 2.35, 0).applyMatrix4(this.root.matrixWorld);
+    const dir = this._w.set(roofP.x - sim.pos.x, 0, roofP.z - sim.pos.z);
+    if (dir.lengthSq() < 0.25) dir.set(-Math.cos(sim.yaw), 0, Math.sin(sim.yaw)); // patas arriba: de costado
+    dir.normalize();
+    // borde del auto que más sobresale hacia ese lado: ahí apoya las manos, parado justo afuera
+    let best = -Infinity;
+    const P = this._dp ||= new THREE.Vector3();
+    for (const cx of [-1.25, 1.25]) for (const cy of [0.3, 2.45]) {
+      const c = this._dc.set(cx, cy, 0).applyMatrix4(this.root.matrixWorld);
+      const proj = (c.x - sim.pos.x) * dir.x + (c.z - sim.pos.z) * dir.z;
+      if (proj > best) { best = proj; P.copy(c); }
+    }
+    const pushX = sim.pos.x + dir.x * (best + 0.5), pushZ = sim.pos.z + dir.z * (best + 0.5);
+    let x, z, walk = 0, crouch = 0, lean = 0;
+    if (exiting) {
+      // se baja: agachado al lado del auto, se va incorporando
+      const t = 1 - sim.overTimer / 0.9;
+      x = pushX + dir.x * 1.6; z = pushZ + dir.z * 1.6;
+      crouch = 1 - t;
+    } else {
+      const t = 1 - Math.max(0, sim.overTimer) / 3; // 0 -> 1 durante el empuje
+      if (t < 0.3) { // camina hasta el techo
+        const k = t / 0.3;
+        x = pushX + dir.x * 1.6 * (1 - k); z = pushZ + dir.z * 1.6 * (1 - k);
+        walk = 1;
+      } else { x = pushX; z = pushZ; lean = 0.35; walk = 0.25; } // empuja y acompaña al auto
+    }
+    // suavizar: cuando el auto gira cambia el borde más saliente y no tiene que "saltar"
+    if (U.px === undefined || !U.wasVisible) { U.px = x; U.pz = z; }
+    const kpos = Math.min(1, dt * 5);
+    U.px += (x - U.px) * kpos; U.pz += (z - U.pz) * kpos;
+    x = U.px; z = U.pz;
+    U.wasVisible = true;
+    const gy = terrain.heightAt(x, z);
+    d.position.set(x, gy - crouch * 0.45, z);
+    d.rotation.y = Math.atan2(-dir.x, -dir.z); // mirando al auto
+    const ph = performance.now() / 160;
+    U.legs.forEach((l, k) => { l.rotation.x = (k ? 1 : -1) * Math.sin(ph) * 0.55 * walk - crouch * 1.2; });
+    U.body.rotation.x = lean + crouch * 0.5;
+    // brazos: apuntan al punto de empuje (o cuelgan mientras camina/se baja)
+    const shoulderY = gy + 0.92 + 0.58;
+    const reach = Math.hypot(P.x - x, P.z - z);
+    const aim = Math.atan2(P.y - shoulderY, Math.max(0.3, reach));
+    const target = walk === 1 || crouch > 0 ? 1.2 : -aim - lean; // -x levanta los brazos
+    U.arms.rotation.x += (target - U.arms.rotation.x) * Math.min(1, dt * 10);
   }
 
   /** Posición mundial de las ruedas traseras (para el polvo). */

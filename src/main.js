@@ -708,11 +708,6 @@ function updateHud(dt) {
     const c = Math.ceil(race.countdown);
     msg = c > 3 ? '' : String(c);
     sub = 'Preparado…';
-  } else if (sim.overState === 'tumble' || sim.overState === 'over') {
-    msg = '¡VOLCASTE!';
-    sub = sim.overState === 'over' ? 'El piloto se baja a enderezarlo… (R para apurarlo)' : '';
-  } else if (sim.overState === 'push') {
-    msg = 'ENDEREZANDO…';
   } else if (repairMsg > 0) {
     repairMsg -= dt;
     msg = sim.damageTotal > 0.005 ? 'REPARANDO…' : 'REPARADO';
