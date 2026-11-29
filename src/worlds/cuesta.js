@@ -4,7 +4,7 @@ import { Track, SURF_ASPHALT } from '../track.js';
 import { Colliders } from '../collide.js';
 import { mulberry32, smoothstep, clamp, makeNoise2D } from '../noise.js';
 import { part, B } from '../geom.js';
-import { cactusGeo, bushGeo, rockGeo, finishTexture } from '../props.js';
+import { cactusGeo, bushGeo, rockGeo, treeGeo, finishTexture } from '../props.js';
 
 // Cuesta del Obispo (RP33, Salta): tramo real de 23,7 km armado con datos abiertos.
 // Trazado y elementos © colaboradores de OpenStreetMap (ODbL) · alturas SRTM (NASA) ·
@@ -59,6 +59,30 @@ class Blocks {
 
 // ------------------------------------------------------------------ terreno
 
+// Tipos de terreno (clasificados con la imagen satelital + pendiente + ríos de OSM).
+// grip: agarre (1 = asfalto) · drag: freno por rodadura (m/s²) · visc: freno que crece con la velocidad
+// amp/ridge: relieve fino (m): la roca queda quebrada, el pasto apenas ondulado · carve: hundimiento del cauce
+export const SURFACES = [
+  { kind: 'pasto', grip: 0.58, drag: 3.5, visc: 0.33, amp: 0.24, ridge: 0 },
+  { kind: 'monte', grip: 0.5, drag: 5.0, visc: 0.53, amp: 0.32, ridge: 0 },
+  { kind: 'roca', grip: 0.5, drag: 5.0, visc: 0.68, amp: 0.45, ridge: 1.1 },
+  { kind: 'tierra', grip: 0.42, drag: 4.2, visc: 0.41, amp: 0.25, ridge: 0.25 },
+  { kind: 'ripio', grip: 0.4, drag: 4.5, visc: 0.4, amp: 0.1, ridge: 0 },
+  { kind: 'agua', grip: 0.32, drag: 9.0, visc: 0.75, amp: 0, ridge: 0, carve: -0.7 },
+];
+const S_ASPHALT = { kind: 'asfalto', grip: 1, drag: 0, visc: 0 };
+const S_DIRT = { kind: 'camino', grip: 0.85, drag: 0.2, visc: 0 };
+const S_FORD = { kind: 'vado', grip: 0.7, drag: 2.5, visc: 0.2 };
+
+function decodeSurface(s) {
+  if (!s) return null;
+  const bytes = typeof atob === 'function' ? Uint8Array.from(atob(s.rle), (c) => c.charCodeAt(0)) : Uint8Array.from(Buffer.from(s.rle, 'base64'));
+  const grid = new Uint8Array(s.nx * s.ny);
+  let k = 0;
+  for (let i = 0; i < bytes.length; i += 2) { grid.fill(bytes[i], k, k + bytes[i + 1]); k += bytes[i + 1]; }
+  return { ...s, grid };
+}
+
 class MountainTerrain {
   constructor(track, data, patches, noise) {
     this.track = track;
@@ -78,8 +102,8 @@ class MountainTerrain {
     this.limits = { minX: this.gx0 + 30, maxX: this.gx0 + this.gnx * CH - 30, minZ: this.gz0 + 30, maxZ: this.gz0 + this.gnz * CH - 30 };
     this.chunks = new Map();
     this.info = { road: 0, shoulder: 0, surf: 0, patch: null };
-    // Rugosidad fina fuera del camino (el SRTM de 30 m es muy liso de cerca).
-    this.rough = (x, z) => noise(x * 0.07, z * 0.07) * 0.9 + noise(x * 0.21 + 9, z * 0.21) * 0.3;
+    this.sat = data._satPixels || null; // imagen satelital a 5 m (si está cargada)
+    this.surface = decodeSurface(data.surface); // tipos de terreno a 10 m
   }
 
   demAt(x, z) {
@@ -92,7 +116,46 @@ class MountainTerrain {
     return (a * (1 - fx) + b * fx) * (1 - fz) + (c * (1 - fx) + e * fx) * fz;
   }
 
+  classAt(x, z) {
+    const s = this.surface;
+    if (!s) return 0;
+    const i = clamp(Math.round((x - s.x0) / s.step), 0, s.nx - 1), j = clamp(Math.round((z - s.y0) / s.step), 0, s.ny - 1);
+    return s.grid[j * s.nx + i];
+  }
+
+  /** Relieve fino según el terreno (mezcla suave entre celdas vecinas, sin escalones). */
+  detail(x, z) {
+    const s = this.surface;
+    if (!s) return this.noise(x * 0.07, z * 0.07) * 0.6;
+    const gx = clamp((x - s.x0) / s.step, 0, s.nx - 1.001), gz = clamp((z - s.y0) / s.step, 0, s.ny - 1.001);
+    const i = Math.floor(gx), j = Math.floor(gz), fx = gx - i, fz = gz - j;
+    let amp = 0, ridge = 0, carve = 0;
+    for (const [di, dj, w] of [[0, 0, (1 - fx) * (1 - fz)], [1, 0, fx * (1 - fz)], [0, 1, (1 - fx) * fz], [1, 1, fx * fz]]) {
+      const S = SURFACES[s.grid[(j + dj) * s.nx + i + di]];
+      amp += S.amp * w; ridge += S.ridge * w; carve += (S.carve || 0) * w;
+    }
+    const n = this.noise;
+    let h = carve + amp * (n(x * 0.23, z * 0.23) * 0.8 + n(x * 0.55 + 3, z * 0.55) * 0.4);
+    if (ridge > 0) { const r = 1 - Math.abs(n(x * 0.14 + 7, z * 0.14 - 2)); h += ridge * (r * r * 1.6 - 0.55); }
+    return h;
+  }
+
   colorAt(x, z, out) {
+    if (this.sat) {
+      // imagen satelital (sRGB), bilineal, un poco más clara y saturada para que se lea en el juego
+      const S = this.sat;
+      const gx = clamp((x - S.x0) / S.step, 0, S.w - 1.001), gz = clamp((z - S.y0) / S.step, 0, S.h - 1.001);
+      const i = Math.floor(gx), j = Math.floor(gz), fx = gx - i, fz = gz - j, D = S.data, w4 = S.w * 4;
+      const at = (c) => {
+        const k = j * w4 + i * 4 + c;
+        return (D[k] * (1 - fx) + D[k + 4] * fx) * (1 - fz) + (D[k + w4] * (1 - fx) + D[k + w4 + 4] * fx) * fz;
+      };
+      let r = at(0), g = at(1), b = at(2);
+      const l = 0.3 * r + 0.59 * g + 0.11 * b;
+      r = l + (r - l) * 1.25; g = l + (g - l) * 1.25; b = l + (b - l) * 1.25; // saturación
+      const lift = (v) => clamp(((v - 100) * 1.15 + 128) / 255, 0, 1); // brillo y contraste
+      return out.setRGB(lift(r), lift(g), lift(b), THREE.SRGBColorSpace);
+    }
     const d = this.dem;
     let gx = (x - d.x0) / d.step, gz = (z - d.y0) / d.step;
     gx = clamp(gx, 0, d.nx - 1.001); gz = clamp(gz, 0, d.ny - 1.001);
@@ -127,7 +190,8 @@ class MountainTerrain {
     const R2 = this.R * this.R;
     info.road = 0; info.shoulder = 0; info.surf = -1; info.patch = null;
     let num = this.demAt(x, z), den = 1, onRoad = null, bestE = Infinity;
-    num += this.rough(x, z);
+    const det = this.detail(x, z);
+    let patchE = Infinity;
     let runI = -1, runD = Infinity, prev = -1000;
     const flush = () => {
       if (runI < 0) return;
@@ -160,12 +224,14 @@ class MountainTerrain {
       const u = dx * p.tx + dz * p.tz, v = dx * p.rx + dz * p.rz;
       const rr = Math.sqrt((u / p.a) ** 2 + (v / p.b) ** 2);
       const e = (rr - 1) * Math.min(p.a, p.b);
+      patchE = Math.min(patchE, e);
       if (e <= 0) { info.patch = p; if (!onRoad) onRoad = { h: p.h, e: 0 }; }
       else if (e < 8) { const t = e / 8; const w = ((1 - t) * (1 - t)) / (t * t + 1e-3); num += w * p.h; den += w; }
       if (e < 0.8 && p.type !== 'water') info.road = Math.max(info.road, 1 - smoothstep(-0.4, 0.8, e)), info.patch = info.patch || p;
     }
     if (onRoad) return onRoad.h;
-    return num / den;
+    // el relieve fino se suaviza cerca del camino y de los ensanches
+    return num / den + det * smoothstep(1, 7, Math.min(bestE, patchE));
   }
 
   build(list, quality) {
@@ -250,7 +316,7 @@ class MountainTerrain {
     for (let j = 0; j < cm; j++) for (let i = 0; i < cn; i++) {
       const x = this.gx0 + i * CS, z = this.gz0 + j * CS;
       const k = j * cn + i;
-      ch[k] = this.demAt(x, z) + this.rough(x, z) * 0.5;
+      ch[k] = this.demAt(x, z);
       // si lo comparte con un chunk, usar la altura del chunk (empalme exacto)
       const own = this.chunkAt(x - 0.01, z - 0.01) || this.chunkAt(x + 0.01, z + 0.01) || this.chunkAt(x - 0.01, z + 0.01) || this.chunkAt(x + 0.01, z - 0.01);
       if (own) ch[k] = this.chunkHeight(own, x, z);
@@ -280,9 +346,15 @@ class MountainTerrain {
 
   groundColor(x, z, slope, out, tmp, rockC) {
     this.colorAt(x, z, out);
-    // Estilizado: un poco más claro y cálido que la foto satelital.
-    out.r = out.r * 1.12 + 0.02; out.g = out.g * 1.08 + 0.015; out.b = out.b * 1.0;
-    const v = this.noise(x * 0.045 + 40, z * 0.045) * 0.5 + 0.5;
+    const v = this.noise(x * 0.09 + 40, z * 0.09) * 0.5 + 0.5;
+    if (this.sat) {
+      out.multiplyScalar(0.94 + v * 0.12); // un poco de textura de cerca
+      out.lerp(rockC, smoothstep(0.9, 1.4, slope) * 0.35);
+      if (this.classAt(x, z) === 5) out.lerp(tmp.set(0x5f8fa6), 0.55); // agua
+      return out;
+    }
+    // sin imagen: paleta estilizada
+    out.r = out.r * 1.12 + 0.02; out.g = out.g * 1.08 + 0.015;
     out.multiplyScalar(0.9 + v * 0.18);
     out.lerp(rockC, smoothstep(0.55, 1.1, slope) * 0.55);
     return out;
@@ -326,15 +398,22 @@ class MountainTerrain {
     return out.set(hl - hr, 2 * e, hd - hu).normalize();
   }
 
-  /** Agarre: asfalto 1, ripio/tierra 0,85, fuera del camino 0,35. */
-  roadAt(x, z) {
+  /** Superficie bajo el auto: camino (asfalto/tierra), vado, mirador o el tipo de terreno. */
+  surfaceAt(x, z) {
     const q = this.track.nearest(x, z, 20);
-    if (q && q.dist <= q.half + 0.5) return q.surf === SURF_ASPHALT || this.track.surf[q.i] === SURF_ASPHALT ? 1 : 0.85;
+    let onRoad = q && q.dist <= q.half + 0.5;
     for (const p of this.patches) {
       const dx = x - p.x, dz = z - p.z;
-      if (dx * dx + dz * dz < p.a * p.a) return 0.85;
+      if (dx * dx + dz * dz > (p.a + 2) ** 2) continue;
+      const u = dx * p.tx + dz * p.tz, v = dx * p.rx + dz * p.rz;
+      if ((u / p.a) ** 2 + (v / p.b) ** 2 <= 1) return p.type === 'water' ? S_FORD : S_DIRT;
     }
-    return 0.35;
+    if (onRoad) return this.track.surf[q.i] === SURF_ASPHALT ? S_ASPHALT : S_DIRT;
+    return SURFACES[this.classAt(x, z)] || SURFACES[0];
+  }
+
+  roadAt(x, z) {
+    return this.surfaceAt(x, z).grip;
   }
 }
 
@@ -488,23 +567,41 @@ function buildRoadMarks(track, terrain, wallR, wallL, list) {
   pb.build(new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true }), list, 'near');
 }
 
-/** Cardones, arbustos y rocas en una franja a los costados del camino (por bloques). */
+function ichuGeo() {
+  // pajonal de altura (ichu): matas amarillentas bajas
+  const p = [];
+  for (const [x, z, sc] of [[0, 0, 1], [0.5, 0.2, 0.7], [-0.4, 0.3, 0.6]]) {
+    const g = new THREE.ConeGeometry(0.45 * sc, 0.9 * sc, 5);
+    part(p, g, 0xcdb46c, x, 0.4 * sc, z);
+  }
+  return mergeGeometries(p);
+}
+
+/**
+ * Vegetación y rocas a los costados del camino según el tipo de terreno y la altura:
+ * pajonal arriba, cardones en las laderas secas del medio, monte y árboles abajo, rocas en la roca.
+ */
 function buildScatter(track, terrain, colliders, list, decor) {
   const n = track.n;
   const rnd = mulberry32(77);
+  // pesos por tipo de terreno: [pasto, monte, roca, tierra, ripio, agua]
+  const tri = (h, a, peak, b) => (h <= a || h >= b ? 0 : h < peak ? (h - a) / (peak - a) : (b - h) / (b - peak));
   const kinds = [
-    { geo: cactusGeo(), dens: 0.0016, min: 3, max: 40, scale: () => 0.7 + rnd() * 0.9, collide: (s) => [0.45 * s, 5 * s], maxSlope: 0.75 },
-    { geo: bushGeo(), dens: 0.0045, min: 2, max: 45, scale: () => 0.5 + rnd() * 0.8, collide: null, maxSlope: 1.2 },
-    { geo: rockGeo(), dens: 0.0028, min: 2.5, max: 45, scale: () => 0.4 + rnd() ** 3 * 3.5, collide: (s) => (s > 1 ? [s * 0.85, s * 0.7] : null), maxSlope: 2, tumble: true },
+    { geo: cactusGeo(), dens: 0.0012, w: [0.6, 0.1, 0.8, 0.7, 0, 0], alt: (h) => tri(h, -1000, -500, -120), scale: () => 0.7 + rnd() * 0.9, collide: (sc) => [0.45 * sc, 5 * sc] },
+    { geo: ichuGeo(), dens: 0.008, w: [1, 0.2, 0.3, 0.3, 0.1, 0], alt: (h) => smoothstep(-750, -450, h), scale: () => 0.6 + rnd() * 0.8 },
+    { geo: bushGeo(), dens: 0.006, w: [0.25, 1, 0.15, 0.2, 0.1, 0], alt: () => 1, scale: () => 0.5 + rnd() * 0.9 },
+    { geo: treeGeo(), dens: 0.0045, w: [0.05, 1, 0, 0, 0.05, 0], alt: (h) => smoothstep(-300, -550, h), scale: () => 0.8 + rnd() * 0.7, collide: (sc) => [0.45 * sc, 6 * sc] },
+    { geo: rockGeo(), dens: 0.005, w: [0.12, 0.1, 1, 0.5, 0.4, 0], alt: () => 1, scale: () => 0.4 + rnd() ** 3 * 3.5, collide: (sc) => (sc > 1 ? [sc * 0.85, sc * 0.7] : null), tumble: true },
   ];
+  const MIN = 2.5, MAX = 55, band = MAX - MIN;
   const mat = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true });
   const dummy = new THREE.Object3D();
   const nrm = new THREE.Vector3();
   const rockTint = C(0x8f7766);
   for (const kd of kinds) {
     const byBlock = new Map();
-    const band = kd.max - kd.min;
-    const pPerSample = kd.dens * track.step * band; // esperado por muestra y por lado
+    const maxW = Math.max(...kd.w);
+    const pPerSample = kd.dens * maxW * track.step * band;
     for (let i = 0; i < n; i++) {
       for (const side of [1, -1]) {
         let p = pPerSample;
@@ -512,32 +609,35 @@ function buildScatter(track, terrain, colliders, list, decor) {
           if (rnd() > p) break;
           p -= 1;
           const [rx, rz] = rightNormal(track, i);
-          const off = track.half[i] + kd.min + rnd() * band;
+          const off = track.half[i] + MIN + rnd() * band;
           const x = track.x[i] + rx * side * off + track.tx[i] * (rnd() - 0.5) * track.step;
           const z = track.z[i] + rz * side * off + track.tz[i] * (rnd() - 0.5) * track.step;
+          const c = terrain.classAt(x, z);
+          const h = terrain.heightAt(x, z);
+          if (rnd() > (kd.w[c] / maxW) * kd.alt(h)) continue;
           const q = track.nearest(x, z, 12);
-          if (q && q.dist < track.half[q.i] + kd.min) continue; // sobre otra pasada del camino
+          if (q && q.dist < track.half[q.i] + MIN) continue; // sobre otra pasada del camino
           terrain.normalAt(x, z, nrm, 1.5);
-          if (Math.sqrt(1 - nrm.y * nrm.y) / nrm.y > kd.maxSlope) continue;
+          if (!kd.tumble && nrm.y < 0.6) continue; // plantas no en paredes
           const k = Math.floor(x / BLOCK) * 4000 + Math.floor(z / BLOCK);
           let arr = byBlock.get(k);
           if (!arr) byBlock.set(k, (arr = { items: [], cx: (Math.floor(x / BLOCK) + 0.5) * BLOCK, cz: (Math.floor(z / BLOCK) + 0.5) * BLOCK }));
-          arr.items.push([x, z, kd.scale(), rnd() * Math.PI * 2, rnd()]);
+          arr.items.push([x, z, kd.scale(), rnd() * Math.PI * 2, rnd(), h]);
         }
       }
     }
     for (const { items, cx, cz } of byBlock.values()) {
       const mesh = new THREE.InstancedMesh(kd.geo, mat, items.length);
-      items.forEach(([x, z, s, rot, r2], idx) => {
-        dummy.position.set(x, terrain.heightAt(x, z) - (kd.tumble ? s * 0.3 : 0.15), z);
+      items.forEach(([x, z, sc, rot, r2, h], idx) => {
+        dummy.position.set(x, h - (kd.tumble ? sc * 0.3 : 0.15), z);
         if (kd.tumble) dummy.rotation.set(rot, r2 * 3, rot * 0.7);
         else dummy.rotation.set(0, rot, 0);
-        dummy.scale.set(s, kd.tumble ? s * (0.5 + r2 * 0.4) : s * (0.85 + r2 * 0.3), s);
+        dummy.scale.set(sc, kd.tumble ? sc * (0.5 + r2 * 0.4) : sc * (0.85 + r2 * 0.3), sc);
         dummy.updateMatrix();
         mesh.setMatrixAt(idx, dummy.matrix);
         if (kd.tumble) mesh.setColorAt(idx, rockTint);
-        const c = kd.collide && kd.collide(s);
-        if (c) colliders.add(x, z, c[0], c[1], { mesh, idx });
+        const col = kd.collide && kd.collide(sc);
+        if (col) colliders.add(x, z, col[0], col[1], { mesh, idx });
       });
       mesh.castShadow = true;
       mesh.computeBoundingSphere();

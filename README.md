@@ -88,6 +88,8 @@ Los amigos sólo necesitan el link de la sala.
 
 - Trazado del camino, río, arroyos, caminos, edificios y miradores: © colaboradores de
   [OpenStreetMap](https://www.openstreetmap.org/copyright), bajo licencia ODbL.
-- Alturas: SRTM (NASA), obtenidas con [OpenTopoData](https://www.opentopodata.org/).
+- Alturas: Copernicus DEM GLO-30 (© DLR e.V. 2010-2014 y © Airbus Defence and Space GmbH 2014-2018, provisto
+  bajo COPERNICUS por la Unión Europea y la ESA), leído de AWS Open Data. (Antes: SRTM de la NASA.)
 - Colores del terreno: imagen satelital [Sentinel-2 cloudless 2016](https://s2maps.eu) de EOX IT Services GmbH
-  (contiene datos modificados de Copernicus Sentinel 2016), bajo licencia CC BY 4.0. Estilizados para el juego.
+  (contiene datos modificados de Copernicus Sentinel 2016), bajo licencia CC BY 4.0. Reproyectada a 5 m y usada
+  para colorear y clasificar el terreno (pasto, monte, roca, tierra suelta, ripio, agua): `node tools/cuesta-terrain.mjs`.

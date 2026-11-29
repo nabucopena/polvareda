@@ -112,8 +112,13 @@ export class CarSim {
 
     if (this.contact) {
       this.airTime = 0;
-      const road = (this.road = T.roadAt(pos.x, pos.z));
+      // Superficie: agarre y freno propios (asfalto, camino, pasto, monte, roca, ripio, agua...).
+      const sf = T.surfaceAt ? T.surfaceAt(pos.x, pos.z) : null;
+      const road = (this.road = sf ? sf.grip : T.roadAt(pos.x, pos.z));
       const sand = 1 - road;
+      this.surface = sf ? sf.kind : road > 0.9 ? 'camino' : 'arena';
+      const rollDrag = sf ? 0.5 + sf.drag : 0.5 + 3.5 * sand;
+      const visc = sf ? sf.visc : 0;
 
       // Ejes del auto proyectados sobre el plano del suelo.
       const fwd = _fwd.set(Math.sin(this.yaw), 0, Math.cos(this.yaw));
@@ -135,7 +140,8 @@ export class CarSim {
       // En pendientes casi verticales las ruedas no traccionan: se resbala hacia abajo.
       if (n.y < 0.6) a *= Math.max(0, (n.y - 0.45) / 0.15);
       a -= AERO * (1 + 0.8 * this.damageTotal) * vF * Math.abs(vF);
-      a -= (0.5 + 3.5 * sand) * Math.sign(vF) * Math.min(1, Math.abs(vF)); // la arena frena
+      a -= rollDrag * Math.sign(vF) * Math.min(1, Math.abs(vF)); // la arena / el monte / el agua frenan
+      a -= visc * vF; // y más cuanto más rápido (agua, monte)
       if (inp.handbrake) a -= Math.sign(vF) * 5 * Math.min(1, Math.abs(vF));
       vF += a * dt;
       this.longAccel += (a - this.longAccel) * Math.min(1, dt * 6);

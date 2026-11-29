@@ -44,6 +44,8 @@ const dust = new Dust();
 scene.add(dust.points);
 const smoke = new Dust(500, 0x3b3a39); // humo del motor dañado
 scene.add(smoke.points);
+const splash = new Dust(500, 0xe4f1f7); // salpicaduras al cruzar agua
+scene.add(splash.points);
 
 // ---------- Autos ----------
 const sim = new CarSim(null);
@@ -488,7 +490,7 @@ function applyQuality(s) {
   camera.updateProjectionMatrix();
   sky.scale.setScalar((camera.far * 0.85) / 1200);
   dust.mat.uniforms.uScale.value = (innerHeight / 2) * renderer.getPixelRatio();
-  smoke.mat.uniforms.uScale.value = dust.mat.uniforms.uScale.value;
+  smoke.mat.uniforms.uScale.value = splash.mat.uniforms.uScale.value = dust.mat.uniforms.uScale.value;
   view?.setBlobShadow(!s.shadows);
   for (const r of remotes.values()) r.view.setBlobShadow(!s.shadows);
   const mw = s.pixelRatio >= 2 ? 640 : s.pixelRatio >= 1 ? 448 : 320;
@@ -502,8 +504,8 @@ function updateAtmosphere() {
   const mist = W?.theme.mist;
   if (!mist) return;
   const t = smoothstep(mist.belowY + 80, mist.belowY - 150, camera.position.y);
-  scene.fog.far = baseFogFar * (1 - 0.55 * t);
-  scene.fog.color.copy(themeBase.fogColor).lerp(themeBase.mistColor, t * 0.8);
+  scene.fog.far = baseFogFar * (1 - 0.35 * t);
+  scene.fog.color.copy(themeBase.fogColor).lerp(themeBase.mistColor, t * 0.5);
   sky.material.uniforms.horizon.value.copy(scene.fog.color);
 }
 
@@ -749,7 +751,15 @@ function carDust(car, v, dt) {
   }
   const sp = car.speed;
   if (!car.contact || sp < 3) return;
-  const road = W.terrain.roadAt(car.pos.x, car.pos.z);
+  const sf = W.terrain.surfaceAt ? W.terrain.surfaceAt(car.pos.x, car.pos.z) : null;
+  if (sf && (sf.kind === 'agua' || sf.kind === 'vado')) {
+    // agua: salpicaduras hacia los costados y arriba, más cuanto más rápido
+    v.rearWheelPositions(rear);
+    const n = Math.floor(sp * dt * 9 * quality.settings.dust) + (Math.random() < 0.5 ? 1 : 0);
+    for (let k = 0; k < n; k++) splash.emit(rear[k % 2], (Math.random() - 0.5) * sp * 0.5, 2 + sp * 0.18, (Math.random() - 0.5) * sp * 0.5, 0.7, 0.9);
+    return;
+  }
+  const road = sf ? sf.grip : W.terrain.roadAt(car.pos.x, car.pos.z);
   if (road >= 0.99) return; // en asfalto no se levanta polvo
   v.rearWheelPositions(rear);
   const rate = sp * (0.35 + (1 - road) * 0.5) * dt * 4 * quality.settings.dust;
@@ -897,6 +907,7 @@ function frame(now) {
   }
   dust.update(dt);
   smoke.update(dt);
+  splash.update(dt);
 
   sun.position.copy(sim.pos).add(SUN_OFFSET);
   sun.target.position.copy(sim.pos);
@@ -916,7 +927,7 @@ addEventListener('resize', () => {
   camera.aspect = innerWidth / innerHeight;
   camera.updateProjectionMatrix();
   dust.mat.uniforms.uScale.value = (innerHeight / 2) * renderer.getPixelRatio();
-  smoke.mat.uniforms.uScale.value = dust.mat.uniforms.uScale.value;
+  smoke.mat.uniforms.uScale.value = splash.mat.uniforms.uScale.value = dust.mat.uniforms.uScale.value;
   layoutMirror();
 });
 addEventListener('beforeunload', () => session?.close());
