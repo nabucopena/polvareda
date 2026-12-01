@@ -47,6 +47,22 @@ scene.add(smoke.points);
 const splash = new Dust(500, 0xe4f1f7); // salpicaduras al cruzar agua
 scene.add(splash.points);
 
+// Llovizna: rayitas que caen en una caja alrededor de la cámara
+const RAIN_N = 1400;
+const rain = (() => {
+  const pos = new Float32Array(RAIN_N * 6);
+  for (let i = 0; i < RAIN_N; i++) { const x = (Math.random() - 0.5) * 60, y = Math.random() * 30, z = (Math.random() - 0.5) * 60; pos.set([x, y, z, x + 0.05, y - 0.7, z], i * 6); }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  const mat = new THREE.LineBasicMaterial({ color: 0xc8d4dc, transparent: true, opacity: 0, depthWrite: false });
+  const lines = new THREE.LineSegments(geo, mat);
+  lines.frustumCulled = false;
+  lines.visible = false;
+  return { lines, pos, mat };
+})();
+scene.add(rain.lines);
+const weatherNow = { fog: 0, rain: 0, wind: 0 };
+
 // ---------- Autos ----------
 const sim = new CarSim(null);
 sim.assist = localStorage.getItem('polvareda.assist') !== '0';
@@ -104,7 +120,7 @@ function gridSpot(slot, count) {
 
 // ---------- Carga de pistas ----------
 let loadToken = 0;
-const themeBase = { fogColor: new THREE.Color(), mistColor: new THREE.Color() };
+const themeBase = { fogColor: new THREE.Color(), mistColor: new THREE.Color(), zenith: new THREE.Color() };
 
 let loading = null; // { id, promise }: si ya se está cargando esa pista, no empezar otra vez
 function loadWorld(id) {
@@ -152,6 +168,7 @@ async function doLoadWorld(def) {
   scene.fog.color.set(t.horizon);
   sky.material.uniforms.horizon.value.set(t.horizon);
   sky.material.uniforms.zenith.value.set(t.zenith);
+  themeBase.zenith.set(t.zenith);
   hemi.color.set(t.hemiSky);
   hemi.groundColor.set(t.hemiGround);
   sun.color.set(t.sun);
@@ -514,6 +531,63 @@ function applyQuality(s) {
 }
 quality.onChange = (s) => { applyQuality(s); toast('Calidad gráfica: ' + quality.name); };
 
+/** Clima por zonas de la pista (niebla, llovizna, viento), mezclado suave en los bordes. */
+function updateWeather(dt, now) {
+  const Wz = W?.weather;
+  let fog = 0, rn = 0, wind = 0;
+  if (Wz && mode !== 'menu') {
+    const n = W.track.n, f = clamp(race.lastT / (n - 1), 0, 1), b = 150 / W.track.length;
+    for (const [f0, f1, w] of Wz) {
+      const k = smoothstep(f0 - b, f0 + b, f) * (1 - smoothstep(f1 - b, f1 + b, f));
+      fog = Math.max(fog, (w.fog || 0) * k); rn = Math.max(rn, (w.rain || 0) * k); wind = Math.max(wind, (w.wind || 0) * k);
+    }
+  }
+  const a = 1 - Math.exp(-2 * dt);
+  weatherNow.fog += (fog - weatherNow.fog) * a; weatherNow.rain += (rn - weatherNow.rain) * a; weatherNow.wind += (wind - weatherNow.wind) * a;
+  const wf = weatherNow.fog, wr = weatherNow.rain, ww = weatherNow.wind;
+  if (Wz) { // se recalcula desde los valores base en cada cuadro (no se acumula)
+    const cloud = Math.max(wf, wr * 0.7);
+    scene.fog.far = baseFogFar * (1 - 0.88 * wf);
+    scene.fog.near = Math.min(150, baseFogFar * 0.25) * (1 - 0.95 * wf);
+    scene.fog.color.copy(themeBase.fogColor).lerp(_fogGray, cloud * 0.85);
+    sky.material.uniforms.horizon.value.copy(scene.fog.color);
+    sky.material.uniforms.zenith.value.copy(themeBase.zenith).lerp(_skyGray, cloud * 0.9);
+  }
+  hemi.intensity = 1.35 * (1 - 0.3 * Math.max(wr, wf * 0.6));
+  sun.intensity = 2.5 * (1 - 0.6 * Math.max(wr, wf * 0.8));
+  // llovizna
+  rain.lines.visible = wr > 0.02;
+  if (rain.lines.visible) {
+    rain.mat.opacity = 0.55 * wr;
+    rain.lines.position.set(camera.position.x, camera.position.y - 12, camera.position.z);
+    const P = rain.pos, fall = 16 * dt;
+    for (let i = 0; i < RAIN_N; i++) { const o = i * 6; P[o + 1] -= fall; P[o + 4] -= fall; if (P[o + 4] < 0) { P[o + 1] += 30; P[o + 4] += 30; } }
+    rain.lines.geometry.attributes.position.needsUpdate = true;
+  }
+  // viento: polvo que vuela de costado y ráfagas que empujan el auto
+  if (ww > 0.02) {
+    const rate = ww * 40 * dt * quality.settings.dust;
+    const cnt = Math.floor(rate) + (Math.random() < rate % 1 ? 1 : 0);
+    for (let k = 0; k < cnt; k++) {
+      _v.set(camera.position.x - 25 + (Math.random() - 0.5) * 20, camera.position.y - 2 + Math.random() * 4, camera.position.z + (Math.random() - 0.5) * 50);
+      _v.y = Math.max(_v.y, W.terrain.heightAt(_v.x, _v.z) + 0.5);
+      dust.emit(_v, 9 + Math.random() * 5, 0.3, 2, 2.5, 3);
+    }
+    if (race.state === 'racing' || race.state === 'free') {
+      const gust = ww * (0.6 + 0.4 * Math.sin(now / 1300) * Math.sin(now / 470)) * 1.4;
+      if (sim.contact && sim.overState === 'ok') { sim.vel.x += gust * dt; sim.vel.z += gust * 0.3 * dt; }
+    }
+  }
+  // cascadas y otras fuentes de salpicaduras del escenario
+  for (const e of W?.emitters || []) {
+    if ((e.x - camera.position.x) ** 2 + (e.z - camera.position.z) ** 2 > 150 * 150) continue;
+    const r2 = 30 * dt * quality.settings.dust;
+    const c2 = Math.floor(r2) + (Math.random() < r2 % 1 ? 1 : 0);
+    for (let k = 0; k < c2; k++) { _v.set(e.x + (Math.random() - 0.5) * 3, e.y, e.z + (Math.random() - 0.5) * 2); splash.emit(_v, (Math.random() - 0.5) * 3, 2 + Math.random() * 2, (Math.random() - 0.5) * 3, 1.2, 1.4); }
+  }
+}
+const _fogGray = new THREE.Color(0xc5ccd1), _skyGray = new THREE.Color(0x9aa3aa);
+
 /** Neblina en la parte baja de la quebrada (Cuesta del Obispo). */
 function updateAtmosphere() {
   const mist = W?.theme.mist;
@@ -567,7 +641,7 @@ function updateCamera(dt) {
     camera.position.y += (Math.random() - 0.5) * cam.shake;
     cam.shake *= Math.exp(-8 * dt);
   }
-  const fov = (cam.mode === 2 ? 76 : 62) + clamp(speed, 0, 50) * (cam.mode === 2 ? 0.15 : 0.25);
+  const fov = (cam.mode === 2 ? 76 : 62) + clamp(speed, 0, 55) * (cam.mode === 2 ? 0.26 : 0.3); // más velocidad, más campo: se siente rápido
   if (Math.abs(camera.fov - fov) > 0.05) { camera.fov = fov; camera.updateProjectionMatrix(); }
   sky.position.copy(camera.position);
 }
@@ -818,31 +892,39 @@ function updateRepair(dt) {
   }
 }
 
-// ---------- Indicador de daño ----------
-const dmgCtx = $('dmg').getContext('2d');
-function zoneColor(v) {
-  // verde -> amarillo -> rojo
-  const r = v < 0.5 ? Math.round(80 + 350 * v) : 255;
-  const g = v < 0.5 ? 210 : Math.round(210 - 360 * (v - 0.5));
-  return `rgb(${Math.min(255, r)},${Math.max(40, g)},60)`;
+// ---------- Daño visible desde la cabina: parabrisas rajado ----------
+// (el daño se ve en el auto; desde adentro, el vidrio se raja con los golpes de adelante)
+const crackCv = $('crack'), crackG = crackCv.getContext('2d');
+function drawCracks() {
+  const w = (crackCv.width = innerWidth), h = (crackCv.height = innerHeight);
+  crackG.clearRect(0, 0, w, h);
+  let seed = 7;
+  const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+  crackG.save(); crackG.beginPath(); crackG.rect(0, 0, w, h * 0.7); crackG.clip(); // sólo el parabrisas
+  crackG.strokeStyle = 'rgba(235,242,245,.85)';
+  crackG.shadowColor = 'rgba(0,0,0,.35)';
+  crackG.shadowBlur = 2;
+  for (const [cx, cy, n] of [[0.28, 0.3, 11], [0.71, 0.22, 8], [0.52, 0.42, 6]]) {
+    const ox = cx * w, oy = cy * h;
+    for (let k = 0; k < n; k++) {
+      let x = ox, y = oy, a = (k / n) * Math.PI * 2 + rnd() * 0.5;
+      crackG.lineWidth = 1.6;
+      crackG.beginPath(); crackG.moveTo(x, y);
+      const L = (0.12 + rnd() * 0.25) * w;
+      for (let s = 0; s < L; s += 14) { a += (rnd() - 0.5) * 0.5; x += Math.cos(a) * 14; y += Math.sin(a) * 14; crackG.lineTo(x, y); }
+      crackG.stroke();
+    }
+    // anillos alrededor del impacto
+    crackG.lineWidth = 1;
+    for (const r of [18, 34]) { crackG.beginPath(); for (let t = 0; t <= 1.001; t += 0.08) { const rr = r * (0.8 + rnd() * 0.4), aa = t * Math.PI * 2; crackG.lineTo(ox + Math.cos(aa) * rr, oy + Math.sin(aa) * rr); } crackG.stroke(); }
+  }
+  crackG.restore();
 }
+drawCracks();
+addEventListener('resize', drawCracks);
 function drawDamage() {
-  const show = mode !== 'menu' && sim.damageOn;
-  $('dmg').style.display = show ? '' : 'none';
-  if (!show) return;
-  const d = sim.damage, g = dmgCtx;
-  g.clearRect(0, 0, 64, 112);
-  g.fillStyle = 'rgba(0,0,0,.35)';
-  g.fillRect(0, 0, 64, 112);
-  g.fillStyle = zoneColor(d.front); g.fillRect(16, 6, 32, 18);
-  g.fillStyle = zoneColor(d.rear); g.fillRect(16, 70, 32, 18);
-  g.fillStyle = zoneColor(d.left); g.fillRect(6, 26, 9, 42);
-  g.fillStyle = zoneColor(d.right); g.fillRect(49, 26, 9, 42);
-  g.fillStyle = zoneColor(d.susp); g.fillRect(18, 28, 28, 38);
-  g.fillStyle = '#fff';
-  g.font = 'bold 12px system-ui, sans-serif';
-  g.textAlign = 'center';
-  g.fillText('DAÑO ' + Math.round(sim.damageTotal * 100) + '%', 32, 104);
+  const f = mode !== 'menu' && sim.damageOn && cam.mode === 2 ? clamp((sim.damage.front - 0.12) * 1.5, 0, 0.9) : 0;
+  crackCv.style.opacity = f.toFixed(2);
 }
 
 // ---------- Bucle principal ----------
@@ -949,6 +1031,7 @@ function frame(now) {
 
   updateCamera(dt);
   updateAtmosphere();
+  updateWeather(dt, now);
   W.update(camera.position, scene.fog.far);
   audio.update(sim.speed, inp.throttle, sim.contact);
   updateHud(dt);

@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { clamp } from './noise.js';
 import { part, B } from './geom.js';
+import { roughAt } from './carSim.js';
 
 // Camioneta de desierto tipo "trophy truck" (diseño propio), low-poly.
 // Carrocería = 1 malla (colores por vértice) + 1 malla de luces + calcomanías + 4 ruedas + 4 amortiguadores.
@@ -249,7 +250,10 @@ export class CarView {
     // Para las abolladuras: posiciones originales de la carrocería.
     this.bodyGeo = bodyMesh.geometry;
     this.basePos = Float32Array.from(this.bodyGeo.attributes.position.array);
+    this.baseCol = this.bodyGeo.attributes.color ? Float32Array.from(this.bodyGeo.attributes.color.array) : null;
     this.dentApplied = { front: 0, rear: 0, left: 0, right: 0 };
+    this._lean = new THREE.Quaternion();
+    this._leanE = new THREE.Euler();
 
     lightMat ??= new THREE.MeshBasicMaterial({ vertexColors: true });
     sharedLights ??= lightsGeometry();
@@ -327,29 +331,45 @@ export class CarView {
     this.blob.visible = on;
   }
 
-  /** Deforma la carrocería según el daño de cada zona (sólo recalcula si cambió). */
+  /**
+   * Daño a la vista: abolladuras profundas y desparejas en la zona golpeada, pintura raspada
+   * (gris del metal y negro de los golpes) y piezas hundidas. Sólo recalcula si cambió.
+   */
   applyDamage(d) {
     const A = this.dentApplied;
     if (Math.abs(d.front - A.front) < 0.02 && Math.abs(d.rear - A.rear) < 0.02 && Math.abs(d.left - A.left) < 0.02 && Math.abs(d.right - A.right) < 0.02) return;
     Object.assign(A, { front: d.front, rear: d.rear, left: d.left, right: d.right });
-    const P = this.bodyGeo.attributes.position.array, B = this.basePos;
+    const P = this.bodyGeo.attributes.position.array, Bp = this.basePos;
+    const Ca = this.bodyGeo.attributes.color, Cb = this.baseCol;
     for (let i = 0; i < P.length; i += 3) {
-      let x = B[i], y = B[i + 1], z = B[i + 2];
+      let x = Bp[i], y = Bp[i + 1], z = Bp[i + 2];
       // "ruido" según la posición: vértices repetidos se mueven igual (no se abren grietas)
       const h = Math.abs(Math.sin(x * 12.9898 + y * 78.233 + z * 37.719) * 43758.5453) % 1;
-      if (d.front > 0 && z > 1.0) { const t = (z - 1.0) / 1.8; z -= d.front * 0.5 * t * (0.7 + 0.6 * h); y -= d.front * 0.18 * t * h; }
-      if (d.rear > 0 && z < -1.0) { const t = (-1.0 - z) / 1.6; z += d.rear * 0.45 * t * (0.7 + 0.6 * h); y -= d.rear * 0.12 * t * h; }
-      if (d.left > 0 && x > 0.45) { const t = (x - 0.45) / 0.7; x -= d.left * 0.35 * t * (0.6 + 0.8 * h); }
-      if (d.right > 0 && x < -0.45) { const t = (-0.45 - x) / 0.7; x += d.right * 0.35 * t * (0.6 + 0.8 * h); }
+      const h2 = Math.abs(Math.sin(x * 4.1 + y * 9.7 + z * 3.3) * 9631.17) % 1;
+      let hit = 0; // cuánto le pegaron a este vértice (para la pintura)
+      if (d.front > 0 && z > 0.9) { const t = Math.min(1, (z - 0.9) / 1.7); z -= d.front * 0.75 * t * (0.5 + 0.9 * h); y -= d.front * 0.3 * t * h2; x *= 1 + d.front * 0.12 * t * (h - 0.5); hit = Math.max(hit, d.front * t); }
+      if (d.rear > 0 && z < -0.9) { const t = Math.min(1, (-0.9 - z) / 1.5); z += d.rear * 0.65 * t * (0.5 + 0.9 * h); y -= d.rear * 0.22 * t * h2; hit = Math.max(hit, d.rear * t); }
+      if (d.left > 0 && x > 0.35) { const t = Math.min(1, (x - 0.35) / 0.7); x -= d.left * 0.55 * t * (0.4 + 1.0 * h); y -= d.left * 0.12 * t * h2; hit = Math.max(hit, d.left * t); }
+      if (d.right > 0 && x < -0.35) { const t = Math.min(1, (-0.35 - x) / 0.7); x += d.right * 0.55 * t * (0.4 + 1.0 * h); y -= d.right * 0.12 * t * h2; hit = Math.max(hit, d.right * t); }
       P[i] = x; P[i + 1] = y; P[i + 2] = z;
+      if (Cb) {
+        // pintura: raspones grises y golpes oscuros donde pegó
+        const k = Math.min(1, hit * 1.6) * (0.35 + 0.65 * h2);
+        const dark = h > 0.6 ? 0.18 : 0.5;
+        Ca.array[i] = Cb[i] + (dark - Cb[i]) * k;
+        Ca.array[i + 1] = Cb[i + 1] + (dark * 0.97 - Cb[i + 1]) * k;
+        Ca.array[i + 2] = Cb[i + 2] + (dark * 0.92 - Cb[i + 2]) * k;
+      }
     }
     this.bodyGeo.attributes.position.needsUpdate = true;
+    if (Cb) Ca.needsUpdate = true;
   }
 
   update(sim, terrain, dt) {
     const root = this.root;
     if (sim.damage) this.applyDamage(sim.damage);
 
+    const physical = sim.pitch !== undefined; // el auto propio trae suspensión física (los remotos no)
     // --- Suspensión: filtra los saltos bruscos de altura (pozos, whoops) y los devuelve con un resorte.
     if (this.prevY === null || this.first || Math.abs(sim.pos.y - this.prevY) > 3) {
       this.prevY = sim.pos.y; this.susp = 0; this.suspVel = 0; this.slowVy = 0;
@@ -366,11 +386,17 @@ export class CarView {
       this.suspVel += (-38 * this.susp - 6.5 * this.suspVel) * dt; // resorte blando, poco amortiguado
       this.susp = clamp(this.susp + this.suspVel * dt, -0.42, 0.32);
     }
-    root.position.set(sim.pos.x, sim.pos.y + this.susp, sim.pos.z);
+    root.position.set(sim.pos.x, sim.pos.y + (physical ? 0 : this.susp), sim.pos.z);
+    if (physical) sim.landImpact = 0;
 
     // --- Orientación: alinear con el suelo; en el aire volver lento a horizontal.
     const up = this._up;
-    if (sim.contact) {
+    if (physical) {
+      // cabeceo e inclinación de la carrocería: los calcula la suspensión
+      this._leanE.set(-sim.pitch, sim.yaw, sim.sRoll, 'YXZ');
+      this._q.setFromEuler(this._leanE);
+      up.set(0, 1, 0).applyQuaternion(this._q);
+    } else if (sim.contact) {
       terrain.normalAt(sim.pos.x, sim.pos.z, this._n, 2.2);
       up.lerp(this._n, 1 - Math.exp(-7 * dt));
     } else {
@@ -378,16 +404,24 @@ export class CarView {
       up.lerp(this._n, 1 - Math.exp(-1.5 * dt));
     }
     up.normalize();
-    const f = this._f.set(Math.sin(sim.yaw), 0, Math.cos(sim.yaw));
-    if (!sim.contact) f.y = clamp(sim.vel.y / Math.max(sim.speed, 1), -0.6, 0.6) * 0.5;
-    f.addScaledVector(up, -f.dot(up)).normalize();
-    this._m.makeBasis(this._x.crossVectors(up, f), up, f);
-    this._q.setFromRotationMatrix(this._m);
+    if (!physical) {
+      const f = this._f.set(Math.sin(sim.yaw), 0, Math.cos(sim.yaw));
+      if (!sim.contact) f.y = clamp(sim.vel.y / Math.max(sim.speed, 1), -0.6, 0.6) * 0.5;
+      f.addScaledVector(up, -f.dot(up)).normalize();
+      this._m.makeBasis(this._x.crossVectors(up, f), up, f);
+      this._q.setFromRotationMatrix(this._m);
+    }
     // La orientación "base" (apoyada en el suelo) se suaviza aparte; el vuelco se aplica encima
     // en cada cuadro sin acumularse.
     if (this.first) { this.baseQ.copy(this._q); this.first = false; }
-    else this.baseQ.slerp(this._q, 1 - Math.exp(-12 * dt));
+    else this.baseQ.slerp(this._q, 1 - Math.exp(-(physical ? 40 : 12) * dt));
     root.quaternion.copy(this.baseQ);
+    if (sim.damage) {
+      // suspensión rota / costado golpeado: la carrocería queda caída y con la trompa hundida
+      const dm = sim.damage, sag = dm.susp * 0.06;
+      this._leanE.set(-(dm.front - dm.rear) * 0.05 - sag * 0.4, 0, (dm.right - dm.left) * 0.07 + sag * 0.5);
+      root.quaternion.multiply(this._lean.setFromEuler(this._leanE));
+    }
     // --- Vuelco: rotar alrededor del eje longitudinal y levantar para que la parte más baja toque el suelo.
     const roll = sim.roll || 0;
     if (roll !== 0) {
@@ -404,13 +438,13 @@ export class CarView {
     // --- Ruedas: buscan el suelo; los amortiguadores se estiran entre rueda y chasis.
     for (const w of this.wheels) {
       const p = this._w.copy(w.attach).applyMatrix4(root.matrixWorld);
-      const ground = terrain.heightAt(p.x, p.z) + WHEEL_R;
+      const ground = terrain.heightAt(p.x, p.z) + roughAt(p.x, p.z, sim.roughAmp) + WHEEL_R;
       const target = Math.abs(roll) > 0.3 ? -0.6 : clamp((ground - p.y) / Math.max(up.y, 0.5), -0.6, 0.3); // volcado: ruedas colgando
       w.offset += (target - w.offset) * Math.min(1, dt * 22);
       w.pivot.position.y = w.attach.y + w.offset;
       if (w.front) w.pivot.rotation.y = -sim.steer * 0.45;
       // suspensión dañada: ruedas torcidas (comba)
-      w.pivot.rotation.z = sim.damage ? Math.sign(w.attach.x) * sim.damage.susp * (w.front ? 0.2 : 0.1) : 0;
+      w.pivot.rotation.z = sim.damage ? Math.sign(w.attach.x) * sim.damage.susp * (w.front ? 0.32 : 0.18) : 0;
       w.spinner.rotation.x = sim.wheelRot;
       const bot = this._a.set(w.attach.x * 0.8, w.pivot.position.y, w.attach.z);
       const dir = this._w.subVectors(w.top, bot);

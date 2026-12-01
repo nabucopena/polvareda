@@ -1,26 +1,45 @@
 import { Vector3 } from 'three';
-import { clamp, lerp } from './noise.js';
+import { clamp, lerp, makeNoise2D } from './noise.js';
 
 // Física arcade del vehículo. No toca nada gráfico: recibe entradas, avanza a paso fijo
 // y su estado (pos, vel, yaw...) es serializable -> base para el multijugador.
 
-const G = 24; // gravedad "arcade": más que la real para que el auto pese y caiga firme
-const ENGINE = 17; // aceleración del motor (m/s²)
+const G = 24; // gravedad "arcade": el auto pesa y cae firme
+const G_AIR = G * 1.25; // en el aire, algo más: los saltos se sienten pesados, no lunares
+// Suspensión (por unidad de masa): larga y blanda, como un trophy truck.
+const AXLE = 1.75, TRACK = 1.2; // posición de las ruedas (m)
+const SAG = 0.24; // cuánto se hunde parado (m) -> también es lo que cuelga la rueda en el aire
+const SPRING = G / (4 * SAG); // resorte por rueda
+const TRAVEL = 0.72; // compresión hasta el tope de goma (m)
+const BUMP = 260; // tope de goma
+const DAMP_C = 1.6, DAMP_R = 2.4; // amortiguador: comprimiendo / extendiendo (se endurece al fondo)
+const PITCH_I = 2.6, ROLL_SI = 1.1; // inercia de cabeceo y de inclinación de la carrocería
+const ENGINE = 19; // aceleración del motor (m/s²)
 const BRAKE = 34;
 const REVERSE = 8;
 const MAX_REVERSE = 12;
-const AERO = 0.006; // arrastre -> velocidad máxima ~50 m/s en camino
+const AERO = 0.0056; // arrastre -> velocidad máxima ~190 km/h en camino
 const WHEELBASE = 3.0;
 // Vuelco: el auto pivota sobre las ruedas de un costado.
-const CG_H = 1.15; // altura del centro de gravedad (m)
-const HALF_W = 1.2; // medio ancho de trocha (m) -> pasa el punto de no retorno a ~46°
+const CG_H = 1.0; // altura del centro de gravedad (m)
+const HALF_W = 1.2; // medio ancho de trocha (m) -> pasa el punto de no retorno a ~50°
 const ROLL_I = 4.5; // inercia efectiva de rolido (m²): se inclina despacio, se ve venir
 const PUSH_TIME = 3.0; // lo que tarda el piloto en enderezarlo (s)
-const TRIP_G = 2.7; // tope de fuerza lateral en suelo blando (en g): "tropezar" derrapando de costado
+const TRIP_G = 2.7; // tope de fuerza lateral en suelo blando (en g) derrapando de costado: "tropezar"
 
 const _fwd = new Vector3();
 const _right = new Vector3();
 const _n2 = new Vector3();
+
+// Rugosidad fina del suelo que sólo sienten las ruedas (pozos, piedras, ondulaciones de pocos cm):
+// el camino nunca es una mesa. Amplitud (m) según el tipo de suelo.
+const _rough = makeNoise2D(71);
+const ROUGH = { asfalto: 0.006, camino: 0.04, mojado: 0.04, vado: 0.05, ripio: 0.06, tierra: 0.075, pasto: 0.065, monte: 0.1, roca: 0.13, barro: 0.07, arena: 0.05, agua: 0.04, hielo: 0.012 };
+export function roughAt(x, z, amp) {
+  if (!amp) return 0;
+  // ondulaciones largas (el auto cabecea y se balancea) + pozos y piedras cortos (sacude)
+  return amp * (_rough(x * 0.09 + 31, z * 0.09) * 1.6 + _rough(x * 0.2 - 11, z * 0.2) * 1.0 + _rough(x * 0.42, z * 0.42) * 0.55 + _rough(x * 1.05 + 7, z * 1.05) * 0.35 + _rough(x * 2.3 - 3, z * 2.3) * 0.2);
+}
 
 export class CarSim {
   constructor(terrain) {
@@ -49,6 +68,9 @@ export class CarSim {
     this.roll = 0;
     this.rollRate = 0;
     this.aLatF = 0;
+    this.tripF = 0;
+    this.pitch = 0; this.pitchRate = 0; this.sRoll = 0; this.sRollRate = 0;
+    this.comp = [0, 0, 0, 0]; this.firstSusp = true; this.load = 1; this.roughAmp = 0.04;
     this.overState = 'ok';
     this.overTimer = 0;
     this.overTarget = 0;
@@ -95,7 +117,7 @@ export class CarSim {
    * Rolido sobre el suelo: cuerpo rígido que pivota sobre las ruedas de un costado.
    * Empujan la fuerza lateral de las cubiertas y la pendiente de costado; la gravedad lo devuelve.
    */
-  rollDynamics(dt, aTires, right, n, steer = 0) {
+  rollDynamics(dt, aTires, right, n, steer = 0, trip = 0) {
     // Sólo cuenta la fuerza lateral de las cubiertas: en una ladera ya incluye la gravedad
     // (las cubiertas son las que sostienen el auto para que no se deslice).
     const gN = G * n.y;
@@ -107,6 +129,10 @@ export class CarSim {
     // que lo empuja a volcar (las cubiertas dejan de "clavarse").
     const recover = p > 0.02 ? Math.max(0, steer * side) : 0;
     if (As > 0) As *= 1 - 0.9 * recover;
+    // En dos ruedas las cubiertas de adentro se descargan y las de afuera patinan: la fuerza que
+    // lo empuja a volcar cae a medida que se levanta (hace falta un golpe fuerte para darlo vuelta).
+    // (Salvo derrapando de costado: ahí la cubierta se clava en el suelo blando y sí lo vuelca.)
+    if (As > 0 && p > 0.05) As *= lerp(clamp(1 - (p - 0.05) / 0.45, 0.25, 1), 1, trip);
     const c = Math.cos(p), sn = Math.sin(p);
     let acc = (As * (CG_H * c + HALF_W * sn) - gN * (HALF_W * c - CG_H * sn)) / ROLL_I;
     let rate = side * this.rollRate + acc * dt;
@@ -216,8 +242,9 @@ export class CarSim {
 
   reset(x, z, yaw) {
     this.roll = 0; this.rollRate = 0; this.overState = 'ok'; this.overTimer = 0;
-    this.pos.set(x, this.terrain.heightAt(x, z) + 0.3, z);
+    this.pos.set(x, this.terrain.heightAt(x, z) + 0.05, z);
     this.vel.set(0, 0, 0);
+    this.pitch = 0; this.pitchRate = 0; this.sRoll = 0; this.sRollRate = 0; this.firstSusp = true;
     this.yaw = yaw;
     this.yawRate = 0;
     this.steer = 0;
@@ -227,13 +254,68 @@ export class CarSim {
     return Math.hypot(this.vel.x, this.vel.z);
   }
 
+  /**
+   * Suspensión: un resorte y un amortiguador por rueda, de recorrido largo (trophy truck).
+   * La carrocería sube/baja (vel.y), cabecea (pitch) y se inclina (sRoll) según cómo apoya
+   * cada rueda; al caer de un salto se comprime de a poco y sólo hace tope al final del recorrido.
+   * Devuelve la carga total (1 = el peso del auto apoyado).
+   */
+  suspension(dt) {
+    const T = this.terrain, pos = this.pos;
+    const sy = Math.sin(this.yaw), cy = Math.cos(this.yaw);
+    const sp = Math.sin(this.pitch), sr = Math.sin(this.sRoll);
+    let F = 0, Mp = 0, Mr = 0, worst = 0, hit = 0;
+    for (let k = 0; k < 4; k++) {
+      const fz = k < 2 ? AXLE : -AXLE, sx = k % 2 ? TRACK : -TRACK;
+      const wx = pos.x + sy * fz - cy * sx, wz = pos.z + cy * fz + sy * sx;
+      const g = T.heightAt(wx, wz) + roughAt(wx, wz, this.roughAmp);
+      const yb = pos.y + fz * sp - sx * sr; // punto de la carrocería sobre esa rueda
+      const c = g + SAG - yb; // compresión (0 = rueda recién apoyada)
+      const cd = this.firstSusp ? 0 : (c - this.comp[k]) / dt;
+      this.comp[k] = c;
+      if (c <= 0) continue;
+      const deep = c / TRAVEL; // progresivo: blando arriba (pozos), firme al fondo (caídas)
+      let f = SPRING * c * (1 + 0.8 * deep * deep) + (cd > 0 ? DAMP_C * (1 + 3 * deep * deep) : DAMP_R) * cd;
+      if (c > TRAVEL) { f += BUMP * (c - TRAVEL) + 6 * Math.max(0, cd); hit = Math.max(hit, cd); } // tope de goma
+      f = Math.max(0, f);
+      F += f; Mp += f * fz; Mr -= f * sx;
+      worst = Math.max(worst, c);
+    }
+    this.firstSusp = false;
+    // Más allá del tope: la carrocería no atraviesa el suelo (golpe seco, daña la suspensión).
+    if (worst > TRAVEL + 0.25) {
+      pos.y += worst - (TRAVEL + 0.25);
+      const vn = -this.vel.y;
+      if (vn > 0) {
+        this.vel.y = 0;
+        this.landImpact = Math.max(this.landImpact, vn + 4);
+        if (this.damageOn && vn > 6) this.damage.susp = Math.min(1, this.damage.susp + (vn - 6) * 0.02);
+        if (this.overState === 'ok' && Math.abs(this.roll) > 1.0) this.beginTumble();
+      }
+    }
+    if (hit > 3) this.landImpact = Math.max(this.landImpact, hit);
+    // Transferencia de peso: frenando se clava de trompa, acelerando se sienta atrás; en curva se inclina.
+    Mp += this.longAccel * 0.55;
+    Mr += this.aLatF * 0.45;
+    this.pitchRate += (Mp / PITCH_I) * dt;
+    this.sRollRate += (Mr / ROLL_SI) * dt;
+    if (F <= 0) { // en el aire: la carrocería vuelve sola a ponerse derecha, despacio
+      this.pitchRate += (-this.pitch * 2 - this.pitchRate * 0.8) * dt;
+      this.sRollRate += (-this.sRoll * 3 - this.sRollRate * 1.5) * dt;
+    }
+    this.pitch = clamp(this.pitch + this.pitchRate * dt, -0.7, 0.7);
+    this.sRoll = clamp(this.sRoll + this.sRollRate * dt, -0.5, 0.5);
+    return F / G;
+  }
+
   step(dt, inp) {
     const T = this.terrain;
     this.simTime += dt;
     const pos = this.pos, vel = this.vel;
-    const gap = pos.y - T.heightAt(pos.x, pos.z);
-    this.contact = gap < 0.3; // margen = recorrido de la suspensión
-    const n = T.normalAt(pos.x, pos.z, this.normal);
+    const load = this.suspension(dt);
+    this.load = load;
+    this.contact = load > 0.02;
+    const n = T.normalAt(pos.x, pos.z, this.normal, 1.5);
 
     const overturned = this.overState !== 'ok';
     if (overturned) this.stepOverturned(dt);
@@ -246,55 +328,70 @@ export class CarSim {
 
     if (this.contact && !overturned) {
       this.airTime = 0;
+      // Cuánto apoyan las ruedas: rebotando o colgando, agarran y traccionan menos.
+      const lf = Math.min(1, load) ** 0.6;
       // Superficie: agarre y freno propios (asfalto, camino, pasto, monte, roca, ripio, agua...).
       const sf = T.surfaceAt ? T.surfaceAt(pos.x, pos.z) : null;
       const road = (this.road = sf ? sf.grip : T.roadAt(pos.x, pos.z));
       const sand = 1 - road;
       this.surface = sf ? sf.kind : road > 0.9 ? 'camino' : 'arena';
-      const rollDrag = sf ? 0.5 + sf.drag : 0.5 + 3.5 * sand;
+      this.roughAmp = ROUGH[this.surface] ?? 0.05;
+      const rollDrag = sf ? 0.4 + sf.drag : 0.4 + 1.4 * sand;
       const visc = sf ? sf.visc : 0;
 
-      // Ejes del auto proyectados sobre el plano del suelo.
+      // Ejes horizontales del auto (la suspensión se ocupa de lo vertical).
       const fwd = _fwd.set(Math.sin(this.yaw), 0, Math.cos(this.yaw));
-      fwd.addScaledVector(n, -fwd.dot(n)).normalize();
-      const right = _right.crossVectors(fwd, n);
-
-      let vF = vel.dot(fwd), vR = vel.dot(right);
+      const right = _right.set(-Math.cos(this.yaw), 0, Math.sin(this.yaw));
+      let vF = vel.x * fwd.x + vel.z * fwd.z, vR = vel.x * right.x + vel.z * right.z;
       const vF0 = vF, vR0 = vR;
+      // La pendiente empuja cuesta abajo (la parte de la gravedad a lo largo del suelo).
+      const gF = G * n.y * (n.x * fwd.x + n.z * fwd.z) * lf, gR = G * n.y * (n.x * right.x + n.z * right.z) * lf;
+      vF += gF * dt; vR += gR * dt;
+      // Fricción estática: en laderas razonables (< ~37°) las cubiertas sostienen el auto de costado,
+      // y sin acelerar se queda frenado en vez de deslizarse cuesta abajo.
+      if (n.y > 0.8 && !inp.handbrake) {
+        vR -= gR * dt * clamp(1 - Math.abs(vR) / 8, 0, 1);
+        if (!inp.throttle && Math.abs(vF) < 2.5) { vF -= gF * dt; vF *= Math.exp(-5 * dt); }
+      }
 
       let a = 0;
       if (inp.throttle > 0) {
-        if (vF < -0.5) a += BRAKE * inp.throttle;
-        else a += ENGINE * inp.throttle * (1 - 0.3 * clamp(vF / 45, 0, 1)) * (1 - 0.2 * sand) * (1 - 0.45 * this.damageTotal);
+        if (vF < -0.5) a += BRAKE * inp.throttle * lf;
+        else a += ENGINE * inp.throttle * (1 - 0.22 * clamp(vF / 55, 0, 1)) * (1 - 0.15 * sand) * (1 - 0.4 * this.damageTotal) * lf;
       }
       if (inp.brake > 0) {
-        if (vF > 0.5) a -= BRAKE * inp.brake;
-        else if (vF > -MAX_REVERSE) a -= REVERSE * inp.brake;
+        if (vF > 0.5) a -= BRAKE * inp.brake * lf;
+        else if (vF > -MAX_REVERSE) a -= REVERSE * inp.brake * lf;
       }
       // En pendientes casi verticales las ruedas no traccionan: se resbala hacia abajo.
       if (n.y < 0.6) a *= Math.max(0, (n.y - 0.45) / 0.15);
       a -= AERO * (1 + 0.8 * this.damageTotal) * vF * Math.abs(vF);
-      a -= rollDrag * Math.sign(vF) * Math.min(1, Math.abs(vF)); // la arena / el monte / el agua frenan
-      a -= visc * vF; // y más cuanto más rápido (agua, monte)
-      if (inp.handbrake) a -= Math.sign(vF) * 5 * Math.min(1, Math.abs(vF));
+      a -= rollDrag * Math.sign(vF) * Math.min(1, Math.abs(vF)) * lf; // la arena / el monte / el agua frenan
+      a -= visc * vF * lf; // y más cuanto más rápido (agua, monte)
+      if (inp.handbrake) a -= Math.sign(vF) * 5 * Math.min(1, Math.abs(vF)) * lf;
       vF += a * dt;
       this.longAccel += (a - this.longAccel) * Math.min(1, dt * 6);
       if (!inp.throttle && !inp.brake && Math.abs(vF) < 0.3) vF *= 0.9;
 
-      // Agarre lateral: con freno de mano o en arena el auto derrapa más.
-      const grip = (inp.handbrake ? 1.5 : 7) * (0.7 + 0.3 * road) * (1 - 0.3 * this.damage.susp);
+      // Agarre lateral: con freno de mano o en arena el auto derrapa más; con poco apoyo, también.
+      const grip = (inp.handbrake ? 1.5 : 7) * (0.7 + 0.3 * road) * (1 - 0.3 * this.damage.susp) * lf;
       const vRbefore = vR;
       vR *= Math.exp(-grip * dt);
       // Fuerza lateral real de las cubiertas (con tope según el suelo). En suelo blando, derrapando
-      // de costado, el auto "tropieza": es como vuelcan los autos de rally.
-      // En suelo blando la cubierta se clava al deslizar de costado: el golpe es mucho más fuerte.
-      const capG = sf ? (sf.kind === 'asfalto' ? 0.9 : sf.kind === 'camino' || sf.kind === 'vado' ? 0.85 : TRIP_G) : road > 0.9 ? 0.9 : TRIP_G;
+      // de costado, la cubierta se clava: el auto "tropieza" (así vuelcan los autos de rally).
+      // Tropezar sólo pasa derrapando de costado rápido; doblando normal el tope es el del camino,
+      // y nunca más de lo que el suelo aguanta según la inclinación (en laderas muy empinadas patina).
+      const soft = sf ? !(sf.kind === 'asfalto' || sf.kind === 'camino' || sf.kind === 'vado') : road <= 0.9;
+      const slide = clamp((Math.abs(vRbefore) - 3) / 6, 0, 1);
+      const capG = (soft ? 0.85 + (TRIP_G - 0.85) * slide : 0.85) * n.y;
       const aTires = clamp((vRbefore - vR) / dt, -capG * G, capG * G);
       // Suavizada: un pozo o una loma sueltos no vuelcan, hace falta una fuerza sostenida.
       this.aLatF += (aTires - this.aLatF) * Math.min(1, dt / 0.1);
-      this.rollDynamics(dt, this.aLatF, right, n, inp.steer);
+      this.tripF += ((soft ? slide : 0) - this.tripF) * Math.min(1, dt / 0.25);
+      this.rollDynamics(dt, this.aLatF, right, n, inp.steer, this.tripF);
 
-      vel.addScaledVector(fwd, vF - vF0).addScaledVector(right, vR - vR0);
+      vel.x += fwd.x * (vF - vF0) + right.x * (vR - vR0);
+      vel.z += fwd.z * (vF - vF0) + right.z * (vR - vR0);
       this.forwardSpeed = vF;
 
       // Dirección: modelo de bicicleta con límite de aceleración lateral.
@@ -315,41 +412,28 @@ export class CarSim {
           if (Math.abs(err) < 0.35) target += clamp(err * 1.5, -0.15, 0.15);
         }
       }
-      this.yawRate += (target - this.yawRate) * Math.min(1, dt * 8.5); // inercia al girar
+      // Sin apoyo la dirección no muerde: el giro sigue con su inercia.
+      this.yawRate += (target - this.yawRate) * Math.min(1, dt * 8.5 * lf);
     } else if (!overturned) {
       // En el aire: un poco de control para "acomodar" el auto. El rolido sigue con su inercia.
       this.airTime += dt;
       this.roll += this.rollRate * dt;
-      this.rollRate *= Math.exp(-0.5 * dt);
+      this.rollRate *= Math.exp(-1.6 * dt);
       this.longAccel *= 1 - Math.min(1, dt * 4);
+      this.aLatF *= 1 - Math.min(1, dt * 4);
       this.yawRate += (-this.steer * 1.1 - this.yawRate) * Math.min(1, dt * 2);
     }
     this.yaw += this.yawRate * dt;
     this.wheelRot += (this.forwardSpeed / 0.55) * dt;
 
-    vel.y -= G * dt;
+    // Vertical: peso contra lo que empujan los resortes.
+    vel.y += (load * G - (this.contact ? G : G_AIR)) * dt;
     pos.addScaledVector(vel, dt);
 
     // Límites del mundo.
     const lim = T.limits;
     if (pos.x < lim.minX) { pos.x = lim.minX; vel.x = 0; } else if (pos.x > lim.maxX) { pos.x = lim.maxX; vel.x = 0; }
     if (pos.z < lim.minZ) { pos.z = lim.minZ; vel.z = 0; } else if (pos.z > lim.maxZ) { pos.z = lim.maxZ; vel.z = 0; }
-
-    // Contacto con el suelo: no atravesarlo y quitar la velocidad que "entra" en él.
-    const g2 = T.heightAt(pos.x, pos.z);
-    if (pos.y < g2) {
-      pos.y = g2;
-      const n2 = T.normalAt(pos.x, pos.z, _n2);
-      const vn = vel.dot(n2);
-      if (vn < 0) {
-        const hard = -vn > 9;
-        vel.addScaledVector(n2, -vn * (hard ? 1.1 : 1)); // pequeño rebote en caídas fuertes
-        if (hard) vel.multiplyScalar(0.96);
-        this.landImpact = Math.max(this.landImpact, -vn);
-        if (this.overState === 'ok' && Math.abs(this.roll) > 1.0) this.beginTumble();
-        if (this.damageOn && -vn > 10) this.damage.susp = Math.min(1, this.damage.susp + (-vn - 10) * 0.012);
-      }
-    }
     this.colliders?.resolve(this);
   }
 
