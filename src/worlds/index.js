@@ -45,10 +45,11 @@ export const TRACKS = [
   })),
   // Quebrada del Yaguareté: pista inventada (selva, río, bosque de niebla, pastizal, puna, cañón), en los dos sentidos
   ...[
-    ['yaguarete', 'Quebrada del Yaguareté', '13,7 km inventados: vado, selva con horquillas, puente bajo la cascada, niebla, laguna, abra y bajada al pueblo de adobe', false],
+    ['yaguarete', 'Quebrada del Yaguareté', '12,8 km inventados: vado, selva con horquillas, puente bajo la cascada, niebla, laguna, abra y bajada al pueblo de adobe', false],
     ['yaguarete-r', 'Quebrada del Yaguareté — al revés', 'Del pueblo de adobe al río: sube al abra, cruza la meseta y baja por la selva', true],
   ].map(([id, name, desc, reverse]) => ({
     id, name, desc,
+    hidden: true, // jugable, pero falta arreglar el vado
     load: async () => {
       const [{ cuestaSegment }, base] = await Promise.all([import('./cuesta.js'), realBase(id, async () => {
         const [{ reverseTrackData }, mod, pixels] = await Promise.all([import('./cuesta.js'), import('../tracks/yaguarete.json'), loadPixels(yaguareteSatUrl)]);
