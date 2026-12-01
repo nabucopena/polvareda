@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { Track, SURF_ASPHALT } from '../track.js';
+import { Track, SURF_ASPHALT, SURF_MUD, SURF_WET } from '../track.js';
 import { Colliders } from '../collide.js';
 import { mulberry32, smoothstep, clamp, makeNoise2D } from '../noise.js';
 import { part, B } from '../geom.js';
@@ -65,16 +65,24 @@ class Blocks {
 // grip: agarre (1 = asfalto) · drag: freno por rodadura (m/s²) · visc: freno que crece con la velocidad
 // amp/ridge: relieve fino (m): la roca queda quebrada, el pasto apenas ondulado · carve: hundimiento del cauce
 export const SURFACES = [
-  { kind: 'pasto', grip: 0.58, drag: 3.5, visc: 0.33, amp: 0.24, ridge: 0 },
-  { kind: 'monte', grip: 0.5, drag: 5.0, visc: 0.53, amp: 0.32, ridge: 0 },
-  { kind: 'roca', grip: 0.5, drag: 5.0, visc: 0.68, amp: 0.45, ridge: 1.1 },
-  { kind: 'tierra', grip: 0.42, drag: 4.2, visc: 0.41, amp: 0.25, ridge: 0.25 },
-  { kind: 'ripio', grip: 0.4, drag: 4.5, visc: 0.4, amp: 0.1, ridge: 0 },
+  // drag: freno fijo · visc: freno que crece con la velocidad. Fuera del camino se va más lento,
+  // pero no "como en el agua".
+  { kind: 'pasto', grip: 0.58, drag: 1.2, visc: 0.12, amp: 0.24, ridge: 0 },
+  { kind: 'monte', grip: 0.5, drag: 2.0, visc: 0.18, amp: 0.32, ridge: 0 },
+  { kind: 'roca', grip: 0.5, drag: 2.2, visc: 0.14, amp: 0.45, ridge: 1.1 },
+  { kind: 'tierra', grip: 0.42, drag: 1.0, visc: 0.1, amp: 0.25, ridge: 0.25 },
+  { kind: 'ripio', grip: 0.4, drag: 1.0, visc: 0.1, amp: 0.1, ridge: 0 },
   { kind: 'agua', grip: 0.32, drag: 9.0, visc: 0.75, amp: 0, ridge: 0 },
+  { kind: 'barro', grip: 0.36, drag: 3.0, visc: 0.2, amp: 0.15, ridge: 0 },
+  { kind: 'arena', grip: 0.42, drag: 2.6, visc: 0.14, amp: 0.3, ridge: 0 },
+  { kind: 'hielo', grip: 0.22, drag: 0.3, visc: 0.02, amp: 0.05, ridge: 0 },
 ];
 const S_ASPHALT = { kind: 'asfalto', grip: 1, drag: 0, visc: 0 };
 const S_DIRT = { kind: 'camino', grip: 0.85, drag: 0.2, visc: 0 };
 const S_FORD = { kind: 'vado', grip: 0.7, drag: 2.5, visc: 0.2 };
+const S_MUD = { kind: 'barro', grip: 0.6, drag: 1.4, visc: 0.06 }; // camino embarrado
+const S_WET = { kind: 'mojado', grip: 0.7, drag: 0.4, visc: 0 }; // llovizna: piso mojado
+const S_ICE = { kind: 'hielo', grip: 0.3, drag: 0.1, visc: 0 }; // escarcha
 const PEBBLE = new THREE.Color(0xaaa395); // canto rodado de las orillas
 
 function decodeSurface(s) {
@@ -124,7 +132,7 @@ function buildRiverProfiles(features, T) {
     P.forEach((p, i) => { if (i) dist += Math.hypot(p.x - P[i - 1].x, p.z - P[i - 1].z); p.u = dist; });
     return { P, hw, depth };
   };
-  const rivers = (features.river || []).map((pts) => make(pts, 3.5, 0.6));
+  const rivers = (features.river || []).map((pts) => make(pts, features.riverHalfWidth ?? 3.5, features.riverDepth ?? 0.6));
   const streams = (features.streams || []).map((pts) => make(pts, 1.4, 0.3));
   // empalme: un arroyo que desemboca en el río no puede terminar por debajo del nivel del río
   for (const st of streams) {
@@ -267,6 +275,23 @@ class MountainTerrain {
     return false;
   }
 
+  /**
+   * Altura del camino en un punto: rasante + peralte (el lado de afuera de la curva más alto)
+   * + deformaciones del piso (lomos, pozos y ondulaciones, más fuertes en el barro).
+   */
+  roadSurface(q, x, z, half) {
+    const tr = this.track, i = q.i;
+    const lat = (x - tr.x[i]) * -tr.tz[i] + (z - tr.z[i]) * tr.tx[i]; // + a la derecha
+    const l = clamp(lat, -half, half);
+    let h = q.h;
+    if (tr.bank) h -= tr.bank[i] * l;
+    if (tr.rough) {
+      const s = q.t * tr.step, a = tr.rough[i], n = this.noise;
+      h += a * (0.07 * n(s * 0.31, l * 0.35) + 0.1 * n(s * 0.085 + 11, l * 0.16) + 0.05 * n(s * 0.6 - 4, l * 0.8));
+    }
+    return h;
+  }
+
   /** Altura del terreno sin tallar los cauces (para calcular el nivel del agua). */
   heightNoCarve(x, z) {
     const saved = this.rivers;
@@ -359,6 +384,7 @@ class MountainTerrain {
       const q = tr.refine(runI, x, z, Math.sqrt(runD));
       const half = tr.half[q.i];
       const e = q.dist - half;
+      if (tr.bank || tr.rough) q.h = this.roadSurface(q, x, z, half);
       if (e < bestE) { bestE = e; info.surf = tr.surf[q.i]; }
       info.road = Math.max(info.road, 1 - smoothstep(-0.5, 0.5, e));
       info.shoulder = Math.max(info.shoulder, 1 - smoothstep(0.5, 2.2, e));
@@ -418,6 +444,7 @@ class MountainTerrain {
     const blocks = new Blocks();
     const col = new THREE.Color(), tmp = new THREE.Color();
     const asphalt = C(0x4d4d52), dirt = C(0x9e7c58), gravel = C(0xa3957d), water = C(0x6f98b0), rockC = C(0x8a7362);
+    const mudC = C(0x5e4630), wetC = C(0x6f5940), iceC = C(0xdfe8ee);
     for (const ch of this.chunks.values()) {
       const { res, n, x0, z0 } = ch;
       this.curRes = res;
@@ -431,7 +458,7 @@ class MountainTerrain {
         h[k] = this.heightFrom(x0 + i * res, z0 + j * res, cands);
         marks[k * 3] = this.info.road;
         marks[k * 3 + 1] = this.info.shoulder;
-        marks[k * 3 + 2] = this.info.patch ? (this.info.patch.type === 'water' ? 2 : 1) : 0;
+        marks[k * 3 + 2] = this.info.patch ? ({ water: 2, mud: 3, ice: 4 }[this.info.patch.type] || 1) : 0;
         surfs[k] = this.info.surf;
       }
       const a = blocks.acc(x0 + CH / 2, z0 + CH / 2);
@@ -454,7 +481,7 @@ class MountainTerrain {
         const road = marks[k * 3], sh = marks[k * 3 + 1], pk = marks[k * 3 + 2];
         if (sh > 0 && surfs[k] === SURF_ASPHALT) col.lerp(gravel, sh * 0.8);
         if (road > 0) {
-          const rc = pk === 2 ? water : pk === 1 ? dirt : surfs[k] === SURF_ASPHALT ? asphalt : dirt;
+          const rc = pk === 2 ? water : pk === 3 ? mudC : pk === 4 ? iceC : pk === 1 ? dirt : surfs[k] === SURF_ASPHALT ? asphalt : surfs[k] === SURF_MUD ? mudC : surfs[k] === SURF_WET ? wetC : dirt;
           tmp.copy(rc).multiplyScalar(0.94 + this.noise(x * 0.3, z * 0.3) * 0.08);
           col.lerp(tmp, road);
         }
@@ -593,9 +620,9 @@ class MountainTerrain {
       const dx = x - p.x, dz = z - p.z;
       if (dx * dx + dz * dz > (p.a + 2) ** 2) continue;
       const u = dx * p.tx + dz * p.tz, v = dx * p.rx + dz * p.rz;
-      if ((u / p.a) ** 2 + (v / p.b) ** 2 <= 1) return p.type === 'water' ? S_FORD : S_DIRT;
+      if ((u / p.a) ** 2 + (v / p.b) ** 2 <= 1) return p.type === 'water' ? S_FORD : p.type === 'mud' ? S_MUD : p.type === 'ice' ? S_ICE : S_DIRT;
     }
-    if (onRoad) return this.track.surf[q.i] === SURF_ASPHALT ? S_ASPHALT : S_DIRT;
+    if (onRoad) { const sf = this.track.surf[q.i]; return sf === SURF_ASPHALT ? S_ASPHALT : sf === SURF_MUD ? S_MUD : sf === SURF_WET ? S_WET : S_DIRT; }
     const wi = this.waterInfo(x, z);
     if (wi && wi.d < wi.hw) return SURFACES[5]; // dentro del agua
     if (wi && wi.d < wi.hw + 2.5) return SURFACES[4]; // orilla de piedritas (se maneja como ripio)
@@ -839,6 +866,241 @@ function buildScatter(track, terrain, colliders, list, decor) {
   }
 }
 
+// ------------------------------------------------------------------ vegetación por zonas (pistas con biomas)
+
+function jungleTreeGeo() {
+  // árbol de selva: tronco alto, raíces tabulares y copa en capas
+  const p = [];
+  part(p, new THREE.CylinderGeometry(0.45, 0.8, 11, 7), 0x5b4632, 0, 5.5, 0);
+  for (let k = 0; k < 4; k++) { const b = B(0.25, 1.6, 1.8); b.rotateY((k * Math.PI) / 2); part(p, b, 0x5b4632, 0, 0.8, 0); }
+  for (const [y, r, c, ox] of [[10.5, 4.2, 0x2f5a26, 0], [12.4, 3.4, 0x3b6e2e, 0.8], [9.4, 3.0, 0x2a4f22, -1.2], [13.6, 2.4, 0x467a34, -0.5]]) {
+    const g = new THREE.IcosahedronGeometry(r, 0); g.scale(1, 0.55, 1); part(p, g, c, ox, y, ox * 0.6);
+  }
+  for (const [x, z] of [[1.4, 0.6], [-1.1, -0.9]]) part(p, B(0.06, 7, 0.06), 0x3c5a2a, x, 6.5, z); // lianas
+  return mergeGeometries(p);
+}
+function cloudTreeGeo() {
+  // bosque de niebla: árbol torcido con musgo y "barba de viejo" colgando
+  const p = [];
+  const t = new THREE.CylinderGeometry(0.3, 0.5, 7, 6); t.rotateZ(0.12); part(p, t, 0x6b5a46, 0, 3.5, 0);
+  for (const [y, r, c, ox] of [[7.2, 2.8, 0x4f6a48, 0], [8.4, 2.0, 0x5d7a55, 0.9], [6.6, 2.2, 0x46603f, -1]]) { const g = new THREE.IcosahedronGeometry(r, 0); g.scale(1, 0.7, 1); part(p, g, c, ox, y, -ox * 0.4); }
+  for (const [x, z, h] of [[1.2, 0.4, 2.2], [-1.4, -0.3, 1.6], [0.3, 1.5, 1.9], [-0.4, -1.4, 2.4]]) part(p, B(0.25, h, 0.08), 0xa7b59a, x, 6.2 - h / 2, z);
+  return mergeGeometries(p);
+}
+function fernGeo() {
+  // helechos y plantas de selva: hojas en abanico
+  const p = [];
+  for (let k = 0; k < 6; k++) { const g = B(0.35, 0.05, 1.6); g.translate(0, 0, 0.7); g.rotateX(-0.5); g.rotateY((k / 6) * Math.PI * 2); part(p, g, k % 2 ? 0x3f7a30 : 0x4d8a3a, 0, 0.5, 0); }
+  return mergeGeometries(p);
+}
+
+const BIOME_KINDS = {
+  // densidad por m² en la franja de 3 a 60 m del camino
+  pueblo: [['tree', 0.0018], ['bush', 0.003], ['rock', 0.0005]],
+  selva: [['jungle', 0.0085], ['fern', 0.01], ['rock', 0.0008]],
+  nubes: [['cloud', 0.008], ['fern', 0.006]],
+  pastizal: [['ichu', 0.01], ['rock', 0.0015], ['bush', 0.0008]],
+  puna: [['rock', 0.004], ['ichu', 0.003], ['cactus', 0.0004]],
+  canon: [['rock', 0.004], ['cactus', 0.0015], ['bush', 0.0008]],
+  adobe: [['bush', 0.002], ['cactus', 0.0008], ['tree', 0.0008]],
+};
+
+function buildBiomeScatter(track, terrain, colliders, list, decor, biomes) {
+  const n = track.n, rnd = mulberry32(91);
+  const biomeAtF = (f) => { for (const [a, b, z] of biomes) if (f >= a && f <= b) return z; return biomes[biomes.length - 1][2]; };
+  const sc = () => 0.7 + rnd() * 0.6;
+  const KINDS = {
+    tree: { geo: treeGeo(), scale: () => 0.8 + rnd() * 0.6, collide: (s) => [0.45 * s, 6 * s] },
+    bush: { geo: bushGeo(), scale: () => 0.5 + rnd() * 0.9, plant: 0.7 },
+    rock: { geo: rockGeo(), scale: () => 0.4 + rnd() ** 3 * 3.5, collide: (s) => (s > 1 ? [s * 0.85, s * 0.7] : null), tumble: true },
+    jungle: { geo: jungleTreeGeo(), scale: () => 0.8 + rnd() * 0.6, collide: (s) => [0.7 * s, 14 * s] },
+    cloud: { geo: cloudTreeGeo(), scale: sc, collide: (s) => [0.45 * s, 8 * s] },
+    fern: { geo: fernGeo(), scale: () => 0.8 + rnd() * 1.0, plant: 0.6 },
+    ichu: { geo: ichuGeo(), scale: () => 0.6 + rnd() * 0.8, plant: 0.4 },
+    cactus: { geo: cactusGeo(), scale: () => 0.7 + rnd() * 0.9, collide: (s) => [0.45 * s, 5 * s] },
+  };
+  const MIN = 3, MAX = 60, band = MAX - MIN;
+  const mat = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true });
+  const dummy = new THREE.Object3D(), nrm = new THREE.Vector3(), rockTint = C(0x8f7766);
+  const byKind = {};
+  for (let i = 0; i < n; i++) {
+    const f = i / (n - 1);
+    // en los bordes entre zonas se mezclan (±100 m)
+    const fz = clamp(f + ((rnd() - 0.5) * 200) / track.length, 0, 1);
+    const kinds = BIOME_KINDS[biomeAtF(fz)] || [];
+    for (const side of [1, -1]) for (const [kind, dens] of kinds) {
+      let p = dens * track.step * band;
+      while (p > 0) {
+        if (rnd() > p) break;
+        p -= 1;
+        const [rx, rz] = rightNormal(track, i);
+        const off = track.half[i] + MIN + rnd() * band;
+        const x = track.x[i] + rx * side * off + track.tx[i] * (rnd() - 0.5) * track.step;
+        const z = track.z[i] + rz * side * off + track.tz[i] * (rnd() - 0.5) * track.step;
+        const q = track.nearest(x, z, 14);
+        if (q && q.dist < track.half[q.i] + MIN) continue;
+        const wi = terrain.waterInfo(x, z);
+        if (wi && wi.d < wi.hw + 2) continue; // no en el agua
+        terrain.normalAt(x, z, nrm, 1.5);
+        if (!KINDS[kind].tumble && nrm.y < 0.6) continue;
+        const k = Math.floor(x / BLOCK) * 4000 + Math.floor(z / BLOCK);
+        const bk = (byKind[kind] ||= new Map());
+        let arr = bk.get(k);
+        if (!arr) bk.set(k, (arr = { items: [], cx: (Math.floor(x / BLOCK) + 0.5) * BLOCK, cz: (Math.floor(z / BLOCK) + 0.5) * BLOCK }));
+        arr.items.push([x, z, KINDS[kind].scale(), rnd() * Math.PI * 2, rnd(), terrain.heightAt(x, z)]);
+      }
+    }
+  }
+  for (const [kind, bk] of Object.entries(byKind)) {
+    const kd = KINDS[kind];
+    for (const { items, cx, cz } of bk.values()) {
+      const mesh = new THREE.InstancedMesh(kd.geo, mat, items.length);
+      items.forEach(([x, z, s2, rot, r2, h], idx) => {
+        dummy.position.set(x, h - (kd.tumble ? s2 * 0.3 : 0.15), z);
+        if (kd.tumble) dummy.rotation.set(rot, r2 * 3, rot * 0.7); else dummy.rotation.set(0, rot, 0);
+        dummy.scale.set(s2, kd.tumble ? s2 * (0.5 + r2 * 0.4) : s2 * (0.85 + r2 * 0.3), s2);
+        dummy.updateMatrix();
+        mesh.setMatrixAt(idx, dummy.matrix);
+        if (kd.tumble) mesh.setColorAt(idx, rockTint);
+        const col = kd.collide && kd.collide(s2);
+        if (col) colliders.add(x, z, col[0], col[1], { mesh, idx });
+        if (kd.plant) colliders.add(x, z, kd.plant * s2, 1.2, { mesh, idx, breakable: { kind: 'plant', mesh, idx, matrix: dummy.matrix.clone() } });
+      });
+      mesh.castShadow = true;
+      mesh.computeBoundingSphere();
+      list.push({ obj: mesh, cx, cz, range: 'decor' });
+      decor.push({ mesh, total: items.length });
+    }
+  }
+}
+
+/** Huellas del camino de tierra: dos surcos que serpentean un poco, más marcados en el barro. */
+function buildRuts(track, terrain, patches, noise, list) {
+  const n = track.n, blocks = new Blocks();
+  const base = { dirt: C(0x7a5d40), mud: C(0x3f2e20), wet: C(0x54412f) };
+  const tmp = new THREE.Color();
+  const water = patches.filter((p) => p.type === 'water');
+  const wet = (x, z) => water.some((p) => (x - p.x) ** 2 + (z - p.z) ** 2 < (p.a + 2) ** 2);
+  for (const side of [-1, 1]) {
+    let prev = null;
+    for (let i = 0; i < n; i++) {
+      const s = i * track.step;
+      const fade = noise(s * 0.013, side * 3.1); // tramos donde la huella casi no se ve
+      const off = side * (1.05 + 0.18 * noise(s * 0.02, side * 7)) + 0.9 * noise(s * 0.006 + 20, 1); // serpentea y se corre de a poco
+      const rx = -track.tz[i], rz = track.tx[i];
+      const x = track.x[i] + rx * off, z = track.z[i] + rz * off;
+      const w = (track.surf[i] === SURF_MUD ? 0.38 : 0.3) * (0.85 + 0.3 * noise(s * 0.05, side));
+      const skip = fade < -0.35 || track.surf[i] === SURF_ASPHALT || wet(x, z);
+      if (skip) { prev = null; continue; }
+      const y = terrain.heightAt(x, z) + 0.03;
+      const kind = track.surf[i] === SURF_MUD ? 'mud' : track.surf[i] === SURF_WET ? 'wet' : 'dirt';
+      tmp.copy(base[kind]).lerp(C(0x9e7c58), clamp(0.35 - fade * 0.5, 0, 0.6) * (kind === 'dirt' ? 1 : 0.4));
+      const cur = { x, z, y, rx, rz, w, c: tmp.clone() };
+      if (prev) {
+        const a = blocks.acc(x, z), b0 = a.pos.length / 3;
+        for (const p of [prev, cur]) {
+          a.pos.push(p.x - p.rx * p.w, p.y, p.z - p.rz * p.w, p.x + p.rx * p.w, p.y, p.z + p.rz * p.w);
+          a.col.push(p.c.r, p.c.g, p.c.b, p.c.r, p.c.g, p.c.b);
+        }
+        a.idx.push(b0, b0 + 1, b0 + 3, b0, b0 + 3, b0 + 2);
+      }
+      prev = cur;
+    }
+  }
+  const mat = new THREE.MeshLambertMaterial({ vertexColors: true, polygonOffset: true, polygonOffsetFactor: -1.5, polygonOffsetUnits: -1.5 });
+  blocks.build(mat, list, 'near');
+}
+
+/** Laguna: superficie de agua plana sobre la cubeta tallada en el relieve. */
+function buildLake(lake, group) {
+  const shape = new THREE.Shape(lake.poly.map(([x, y]) => new THREE.Vector2(x, -y)));
+  const geo = new THREE.ShapeGeometry(shape, 2);
+  geo.rotateX(-Math.PI / 2);
+  const tex = flowTexture(); tex.repeat.set(0.02, 0.02);
+  const m = new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ color: 0x4d7f9c, map: tex }));
+  m.position.y = lake.lvl;
+  m.receiveShadow = true;
+  group.add(m);
+}
+
+/** Puente de troncos sobre el arroyo: tablero, barandas y pilotes hasta el fondo. */
+function buildBridge(track, terrain, br, group) {
+  const n = track.n, ic = Math.round(br.f * (n - 1)), k = Math.round(br.len / 2 / track.step);
+  const p = [];
+  for (let i = Math.max(1, ic - k); i < Math.min(n - 1, ic + k); i++) {
+    const rx = -track.tz[i], rz = track.tx[i], half = track.half[i] + 0.3;
+    const x = track.x[i], z = track.z[i], y = terrain.heightAt(x, z) + 0.06;
+    const yaw = Math.atan2(track.tx[i], track.tz[i]);
+    // tablones cruzados
+    const plank = B(half * 2, 0.1, track.step * 0.9);
+    plank.rotateY(yaw); plank.translate(x, y, z);
+    p.push(plank.toNonIndexed ? plank : plank);
+    plank.setAttribute('color', new THREE.Float32BufferAttribute(new Array(plank.attributes.position.count * 3).fill(0).map((_, q) => [0.42, 0.3, 0.2][q % 3] * (0.85 + 0.3 * ((i * 7) % 5) / 5)), 3));
+    for (const sd of [-1, 1]) {
+      const bx = x + rx * sd * half, bz = z + rz * sd * half;
+      const rail = B(0.18, 0.18, track.step * 1.02); rail.rotateY(yaw); rail.translate(bx, y + 1.0, bz);
+      rail.setAttribute('color', new THREE.Float32BufferAttribute(new Array(rail.attributes.position.count * 3).fill(0).map((_, q) => [0.36, 0.26, 0.17][q % 3]), 3));
+      p.push(rail);
+      if ((i - ic) % 3 === 0) {
+        const post = B(0.22, 1.1 + 6, 0.22); post.translate(bx, y + 1.05 - (1.1 + 6) / 2 + 0.55, bz);
+        post.setAttribute('color', new THREE.Float32BufferAttribute(new Array(post.attributes.position.count * 3).fill(0).map((_, q) => [0.33, 0.24, 0.16][q % 3]), 3));
+        p.push(post);
+      }
+    }
+  }
+  const geo = mergeGeometries(p.map((g) => (g.index ? g.toNonIndexed() : g)));
+  const m = new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true }));
+  m.castShadow = true; m.receiveShadow = true;
+  group.add(m);
+}
+
+/** Cascada: pared de roca, cortina de agua que cae (con corriente) y salpicaduras al pie. */
+function buildCascada(c, terrain, group, colliders) {
+  const g = new THREE.Group();
+  const baseY = terrain.heightAt(c.x, c.y) - 1;
+  const top = Math.max(baseY + 16, c.h);
+  g.position.set(c.x, baseY, c.y);
+  g.rotation.y = c.facing;
+  const rockMat = new THREE.MeshLambertMaterial({ color: 0x6d6457, flatShading: true });
+  const wall = new THREE.Mesh(new THREE.BoxGeometry(18, top - baseY + 4, 6, 6, 6, 2), rockMat);
+  const pos = wall.geometry.attributes.position; const r = mulberry32(4);
+  for (let i = 0; i < pos.count; i++) pos.setXYZ(i, pos.getX(i) + (r() - 0.5) * 1.2, pos.getY(i) + (r() - 0.5) * 0.8, pos.getZ(i) + (r() - 0.5) * 1.6);
+  wall.geometry.computeVertexNormals();
+  wall.position.set(0, (top - baseY + 4) / 2 - 2, -3.5);
+  wall.castShadow = true;
+  g.add(wall);
+  const tex = flowTexture(); tex.repeat.set(1, 3);
+  const water = new THREE.Mesh(new THREE.PlaneGeometry(4.5, top - baseY + 1), new THREE.MeshLambertMaterial({ color: 0xe8f4fa, map: tex, transparent: true, opacity: 0.85, side: THREE.DoubleSide }));
+  water.position.set(0, (top - baseY + 1) / 2, -0.3);
+  g.add(water);
+  const pool = new THREE.Mesh(new THREE.CircleGeometry(5.5, 18), new THREE.MeshLambertMaterial({ color: 0x4f7d99, map: tex }));
+  pool.rotation.x = -Math.PI / 2; pool.position.set(0, 0.8, 2.5);
+  g.add(pool);
+  group.add(g);
+  colliders.add(c.x - Math.sin(c.facing) * 3.5, c.y - Math.cos(c.facing) * 3.5, 8, 30);
+  return { tex, emitter: { x: c.x + Math.sin(c.facing) * 1.5, y: baseY + 1.2, z: c.y + Math.cos(c.facing) * 1.5 } };
+}
+
+/** Apachetas: montículos de piedras con banderitas, al costado del camino en el abra. */
+function buildApachetas(list, terrain, group, colliders) {
+  const parts = []; const r = mulberry32(8);
+  for (const [x, z] of list) {
+    const p = [];
+    let y = 0;
+    for (let k = 0; k < 9; k++) { const s2 = 0.9 - k * 0.08; const g = new THREE.DodecahedronGeometry(s2, 0); part(p, g, [0x8e8478, 0x9d9488, 0x7b7266][k % 3], (r() - 0.5) * 0.6, y + s2 * 0.6, (r() - 0.5) * 0.6); y += s2 * 0.55; }
+    part(p, B(0.05, 1.6, 0.05), 0x5a4632, 0, y + 0.6, 0);
+    for (const [c, o] of [[0xd8332a, 0], [0x2c7be8, 0.25], [0xe8c12c, 0.5]]) part(p, B(0.03, 0.22, 0.35), c, 0, y + 1.25 - o, 0.18);
+    const g = mergeGeometries(p);
+    g.applyMatrix4(new THREE.Matrix4().makeRotationY(r() * 6).setPosition(x, terrain.heightAt(x, z) - 0.2, z));
+    parts.push(g);
+    colliders.add(x, z, 1.1, 3);
+  }
+  if (!parts.length) return;
+  const mesh = new THREE.Mesh(mergeGeometries(parts), new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true }));
+  mesh.castShadow = true;
+  group.add(mesh);
+}
+
 /** Textura de reflejos del agua (casi blanca: el color lo pone la malla). Se desplaza = corriente. */
 function flowTexture() {
   const c = document.createElement('canvas');
@@ -921,10 +1183,18 @@ function buildRibbons(terrain, track, features, list) {
   return flow;
 }
 
-function houseGeo(rnd, church) {
+function houseGeo(rnd, church, adobe = false) {
   const p = [];
-  const w = 5 + rnd() * 3, d = 4 + rnd() * 3, h = 2.8;
-  const wall = church ? 0xf2ede2 : [0xd9c2a0, 0xe6d6bd, 0xcfae86][Math.floor(rnd() * 3)];
+  const w = 5 + rnd() * 3, d = 4 + rnd() * 3, h = adobe ? 2.5 : 2.8;
+  const wall = church ? 0xf2ede2 : adobe ? [0xb98c63, 0xa97d57, 0xc49a70][Math.floor(rnd() * 3)] : [0xd9c2a0, 0xe6d6bd, 0xcfae86][Math.floor(rnd() * 3)];
+  if (adobe && !church) {
+    // casa de adobe: techo plano de barro con vigas que asoman
+    part(p, B(w, h, d), wall, 0, h / 2, 0);
+    part(p, B(w + 0.3, 0.3, d + 0.3), 0x7d5a3c, 0, h + 0.15, 0);
+    for (let k = -2; k <= 2; k++) part(p, B(0.12, 0.12, d + 0.9), 0x5a4030, (k * w) / 5, h - 0.1, 0);
+    part(p, B(0.9, 1.8, 0.1), 0x4a3424, 0, 0.9, d / 2 + 0.02);
+    return { geo: mergeGeometries(p), r: Math.max(w, d) * 0.55 };
+  }
   part(p, B(w, h, d), wall, 0, h / 2, 0);
   // Techo a dos aguas: prisma triangular con el eje a lo largo de x y la cumbrera arriba.
   const roof = new THREE.CylinderGeometry(1, 1, 1, 3);
@@ -964,7 +1234,9 @@ function buildSettlements(track, terrain, data, patchesRaw, colliders, group) {
   const place = (x, z, church) => {
     const q = track.nearest(x, z, 30);
     if (q && q.dist < track.half[q.i] + 6) return;
-    const { geo, r } = houseGeo(rnd, church);
+    const qa = track.nearestAny(x, z);
+    const adobe = !!data.biomes && data.biomes.some(([a2, b2, zn]) => zn === 'adobe' && qa.i / (track.n - 1) >= a2 && qa.i / (track.n - 1) <= b2);
+    const { geo, r } = houseGeo(rnd, church, adobe);
     const y = Math.min(terrain.heightAt(x - 3, z - 3), terrain.heightAt(x + 3, z + 3), terrain.heightAt(x, z)) - 0.3;
     geo.applyMatrix4(new THREE.Matrix4().makeRotationY(rnd() * Math.PI * 2).setPosition(x, y, z));
     parts.push(geo);
@@ -1155,6 +1427,19 @@ function buildCross(track, terrain, colliders, group) {
 export function buildCuesta(data) {
   const track = Track.fromPolyline(data);
   const n = track.n;
+  if (data.bank) {
+    // peralte según el radio: hasta 8 % en las curvas cerradas, ~4 % con R 100, casi nada en las abiertas
+    const k = curvature(track), bank = new Float32Array(n);
+    for (let i = 0; i < n; i++) { const a = Math.abs(k[i]); bank[i] = Math.sign(k[i]) * clamp(0.6 * Math.sqrt(a) - 0.02, 0, 0.08); }
+    const sm = new Float32Array(n);
+    for (let i = 0; i < n; i++) { let a = 0, c = 0; for (let j = Math.max(0, i - 8); j <= Math.min(n - 1, i + 8); j++) { a += bank[j]; c++; } sm[i] = a / c; }
+    track.bank = sm;
+  }
+  if (data.ruts) {
+    // cuánto se deforma el piso: más en el barro y en lo mojado
+    track.rough = new Float32Array(n);
+    for (let i = 0; i < n; i++) track.rough[i] = track.surf[i] === SURF_MUD ? 1.6 : track.surf[i] === SURF_WET ? 1.25 : track.surf[i] === SURF_ASPHALT ? 0.15 : 1;
+  }
   const noise = makeNoise2D(33);
   // Manchas: miradores (ensanches de tierra) y vados. [f, s, largo, ancho, tipo]
   const patches = (data.patches || []).map(([f, s, len, w, type]) => {
@@ -1180,12 +1465,20 @@ export function buildCuesta(data) {
   terrain.build(lod);
   const { wallSide } = buildWalls(track, terrain, data.edges || [], colliders, lod);
   buildRoadMarks(track, terrain, wallSide(1), wallSide(-1), lod);
-  buildScatter(track, terrain, colliders, lod, decor);
+  if (data.ruts) buildRuts(track, terrain, patches, noise, lod);
+  if (data.extras?.lake) buildLake(data.extras.lake, group);
+  if (data.extras?.bridge) buildBridge(track, terrain, data.extras.bridge, group);
+  if (data.biomes) buildBiomeScatter(track, terrain, colliders, lod, decor, data.biomes);
+  else buildScatter(track, terrain, colliders, lod, decor);
   const flow = buildRibbons(terrain, track, data.features || {}, lod);
   buildSettlements(track, terrain, data, patches, colliders, group);
   buildFords(track, patches, group, flow);
   buildPebbles(terrain, track, lod, decor);
   if (data.name === 'Cuesta del Obispo') buildCross(track, terrain, colliders, group);
+  const emitters = [];
+  let fallTex = null;
+  if (data.extras?.cascada) { const cz = buildCascada(data.extras.cascada, terrain, group, colliders); fallTex = cz.tex; emitters.push(cz.emitter); }
+  if (data.extras?.apachetas) buildApachetas(data.extras.apachetas, terrain, group, colliders);
   for (const o of lod) group.add(o.obj);
 
   // Miradores: parando ahí se repara el auto. Cartel azul para reconocerlos.
@@ -1203,8 +1496,11 @@ export function buildCuesta(data) {
     track, terrain, colliders, group,
     open: true, laps: 1, repairZones,
     fullStart: startIndex, fullFinish: finishIndex,
+    weather: data.weather || null,
+    biomes: data.biomes || null,
+    emitters,
     theme: {
-      horizon: 0xdde3e8, zenith: 0x3f78c2, hemiSky: 0xd8e6ff, hemiGround: 0x6f6650,
+      horizon: data.theme?.horizon ?? 0xdde3e8, zenith: data.theme?.zenith ?? 0x3f78c2, hemiSky: 0xd8e6ff, hemiGround: 0x6f6650,
       sun: 0xfff3e0, fogScale: 1.35,
       mist: data.clouds ? { belowY: data.clouds.maxAlt - 3350, color: 0xc9ced3 } : null,
     },
@@ -1222,6 +1518,7 @@ export function buildCuesta(data) {
     /** Muestra sólo lo que está dentro de la distancia de dibujo. */
     update(cam, fogFar) {
       flow.offset.y = -((performance.now() / 1000) * 0.5 / 10) % 1; // corriente suave: 0,5 m/s aguas abajo
+      if (fallTex) fallTex.offset.y = ((performance.now() / 1000) * 1.6) % 1; // la cascada cae
       for (const o of lod) {
         const r = fogFar * ranges[o.range] + BLOCK * 0.75;
         const dx = o.cx - cam.x, dz = o.cz - cam.z;
@@ -1286,6 +1583,9 @@ export function reverseTrackData(d) {
     edges: (d.edges || []).map(([a, b, sd, t, ds]) => [flip(b), flip(a), side(sd), t, ds]),
     parked: (d.parked || []).map(([f, sv, a, c]) => [flip(f), -sv, a + Math.PI, c]),
     startLine: 1 - d.finishLine, finishLine: 1 - d.startLine,
+    biomes: d.biomes ? d.biomes.map(([a, b, z]) => [flip(b), flip(a), z]).reverse() : undefined,
+    weather: d.weather ? d.weather.map(([a, b, w]) => [flip(b), flip(a), w]) : undefined,
+    extras: d.extras ? { ...d.extras, bridge: d.extras.bridge ? { ...d.extras.bridge, f: 1 - d.extras.bridge.f } : undefined } : undefined,
     features: {
       ...d.features,
       fords: (d.features.fords || []).map(flip),

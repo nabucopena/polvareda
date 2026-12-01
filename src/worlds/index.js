@@ -1,6 +1,7 @@
 import { buildDesert } from './desert.js';
 import cuestaSatUrl from '../tracks/cuesta-sat.jpg';
 import coloradosSatUrl from '../tracks/colorados-sat.jpg';
+import yaguareteSatUrl from '../tracks/yaguarete-sat.jpg';
 
 /** Decodifica una imagen a píxeles RGBA (para colorear el terreno con la foto satelital). */
 async function loadPixels(url) {
@@ -40,6 +41,23 @@ export const TRACKS = [
       const total = ((base.fullFinish - base.fullStart) * base.track.step) / 1000;
       const kmA = a < 0 ? total + a : a; // negativo: los últimos km
       return cuestaSegment(base, id, name, kmA, Math.min(b, total));
+    },
+  })),
+  // Quebrada del Yaguareté: pista inventada (selva, río, bosque de niebla, pastizal, puna, cañón), en los dos sentidos
+  ...[
+    ['yaguarete', 'Quebrada del Yaguareté', '13,7 km inventados: vado, selva con horquillas, puente bajo la cascada, niebla, laguna, abra y bajada al pueblo de adobe', false],
+    ['yaguarete-r', 'Quebrada del Yaguareté — al revés', 'Del pueblo de adobe al río: sube al abra, cruza la meseta y baja por la selva', true],
+  ].map(([id, name, desc, reverse]) => ({
+    id, name, desc,
+    load: async () => {
+      const [{ cuestaSegment }, base] = await Promise.all([import('./cuesta.js'), realBase(id, async () => {
+        const [{ reverseTrackData }, mod, pixels] = await Promise.all([import('./cuesta.js'), import('../tracks/yaguarete.json'), loadPixels(yaguareteSatUrl)]);
+        let data = mod.default || mod;
+        data = reverse ? reverseTrackData(data) : { ...data };
+        data._satPixels = pixels && data.sat ? { ...data.sat, data: pixels } : null;
+        return data;
+      })]);
+      return cuestaSegment(base, id, name, 0, 99, id);
     },
   })),
   // Camino de los Colorados (RP42): 15,5 km de tierra entre cerros colorados, en los dos sentidos

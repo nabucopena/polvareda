@@ -2,7 +2,8 @@ import { CatmullRomCurve3, Vector3 } from 'three';
 import { mulberry32, smoothstep } from './noise.js';
 
 export const ROAD_HALF = 7; // medio ancho del camino del circuito del desierto (m)
-export const SURF_DIRT = 0, SURF_ASPHALT = 1;
+export const SURF_DIRT = 0, SURF_ASPHALT = 1, SURF_MUD = 2, SURF_WET = 3;
+const SURF_BY_NAME = { dirt: SURF_DIRT, asphalt: SURF_ASPHALT, mud: SURF_MUD, wet: SURF_WET };
 
 /**
  * Pista muestreada cada ~2 m: posición, dirección, altura, medio ancho y superficie.
@@ -251,7 +252,7 @@ export class Track {
     half = blur(half, 6, 2, true);
     const surf = new Uint8Array(n).fill(def.base === 'asphalt' ? SURF_ASPHALT : SURF_DIRT);
     for (const [f0, f1, type] of def.sections || []) {
-      const s = type === 'asphalt' ? SURF_ASPHALT : SURF_DIRT;
+      const s = SURF_BY_NAME[type] ?? SURF_DIRT;
       for (let i = Math.floor(f0 * (n - 1)); i <= Math.ceil(f1 * (n - 1)) && i < n; i++) surf[i] = s;
     }
     return new Track({ x, z, h, half, surf, open: true, length });
