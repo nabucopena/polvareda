@@ -121,9 +121,10 @@ export class RemoteCar {
  * Mensajes:  hello · welcome · lobby · start · s (estado) · fin · left · full
  */
 export class Session {
-  constructor({ isHost, name, color, track = 'desierto', damage = true }) {
+  constructor({ isHost, name, color, track = 'desierto', damage = true, night = false }) {
     this.track = track;
     this.damage = damage; // opción "daño por golpes" (la decide el anfitrión)
+    this.night = night; // de noche (lo decide el anfitrión)
     this.visible = true; // la sala aparece en la lista de salas abiertas del servidor
     this.isHost = isHost;
     this.myName = cleanName(name);
@@ -203,9 +204,9 @@ export class Session {
     // aunque el aviso les llegue con distinto retraso o estén terminando de cargar la pista.
     const at = performance.now() + 4500;
     this.hostOrder = null;
-    this.net.broadcast({ t: 'start', order, track: this.track, at, damage: this.damage });
+    this.net.broadcast({ t: 'start', order, track: this.track, at, damage: this.damage, night: this.night });
     this.broadcastLobby();
-    this.onStart?.(order, this.track, at, this.damage);
+    this.onStart?.(order, this.track, at, this.damage, this.night);
   }
 
   /** Sólo el anfitrión: cambiar de pista (los invitados la cargan solos). */
@@ -293,7 +294,7 @@ export class Session {
       if (typeof m.track === 'string') this.track = m.track;
       this.hostOrder = null;
       const at = Number.isFinite(m.at) ? m.at - this.offset : performance.now() + 4000; // a mi reloj
-      this.onStart?.(m.order, this.track, at, m.damage !== false);
+      this.onStart?.(m.order, this.track, at, m.damage !== false, m.night === true);
     } else if (m.t === 's' && m.id !== this.selfId && ok3(m.p) && ok3(m.v)) {
       const p = this.players.get(m.id);
       if (p) { p.progress = m.pr; this.onPlayerState?.(m.id, m); }

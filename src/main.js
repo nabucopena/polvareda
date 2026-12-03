@@ -40,6 +40,79 @@ Object.assign(sun.shadow.camera, { left: -40, right: 40, top: 40, bottom: -40, n
 sun.shadow.bias = -0.0006;
 scene.add(sun, sun.target);
 
+// ---------- Noche: estrellas, luna y faros ----------
+let night = false;
+const stars = (() => {
+  const N = 1800, pos = new Float32Array(N * 3);
+  for (let i = 0; i < N; i++) {
+    const u = Math.random(), th = Math.random() * Math.PI * 2, y = 0.06 + u * 0.94; // sólo arriba del horizonte
+    const r = Math.sqrt(1 - y * y);
+    pos.set([Math.cos(th) * r * 1100, y * 1100, Math.sin(th) * r * 1100], i * 3);
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  const pts = new THREE.Points(geo, new THREE.PointsMaterial({ color: 0xdfe6ff, size: 1.6, sizeAttenuation: false, fog: false, transparent: true, opacity: 0.85, depthWrite: false }));
+  pts.renderOrder = -1;
+  pts.frustumCulled = false;
+  pts.visible = false;
+  return pts;
+})();
+scene.add(stars);
+// faros: por óptica, un cono abierto hacia su lado y una luz larga sin borde (penumbra total: se
+// desvanece en gradiente desde el centro), así se ven dos manchas separadas que se estiran lejos
+const headlights = [];
+for (const x of [-0.72, 0.72]) {
+  for (const [ang, pen, spread, dist, ty, I] of [[0.5, 0.45, 16, 30, -1.75, 6], [0.3, 1, 10, 70, -2.1, 24]]) {
+    const l = new THREE.SpotLight(0xfff1d6, 0, 260, ang, pen, 0.5);
+    l.position.set(x, 1.22, 2.6);
+    l.target.position.set(x * spread, ty, dist);
+    l.userData.I = I;
+    l.visible = false;
+    headlights.push(l);
+  }
+}
+// faros de los demás: tres focos que se reparten entre los autos más cercanos (cantidad fija de
+// luces: no se recompilan los materiales cuando alguien entra o sale de la sala)
+const remoteBeams = [0, 1, 2].map(() => {
+  const l = new THREE.SpotLight(0xfff1d6, 0, 230, 0.5, 0.6, 0.5);
+  l.visible = false;
+  scene.add(l, l.target);
+  return l;
+});
+const _beamList = [];
+function updateRemoteBeams() {
+  if (!night) return;
+  _beamList.length = 0;
+  for (const r of remotes.values()) {
+    if (!r.view.object.visible) continue;
+    const p = r.view.root.matrixWorld.elements;
+    const d = (p[12] - camera.position.x) ** 2 + (p[14] - camera.position.z) ** 2;
+    if (d < 300 * 300) _beamList.push([d, r]);
+  }
+  _beamList.sort((a, b) => a[0] - b[0]);
+  remoteBeams.forEach((l, k) => {
+    const r = _beamList[k]?.[1];
+    if (!r) { l.intensity = 0; return; }
+    r.view.root.updateWorldMatrix(true, false); // posición de este cuadro (no la del anterior)
+    const m = r.view.root.matrixWorld;
+    l.position.set(0, 1.22, 2.6).applyMatrix4(m);
+    l.target.position.set(0, -1.0, 60).applyMatrix4(m);
+    l.target.updateMatrixWorld();
+    l.intensity = 8;
+  });
+}
+// luz de relleno al ras del piso: baja, ancha y suave, ilumina desde el paragolpes hasta donde
+// empiezan los faros (si no, queda un hueco negro justo adelante del capot)
+const groundFill = new THREE.SpotLight(0xffeccc, 0, 22, 1.0, 1, 1);
+groundFill.position.set(0, 0.8, 2.7);
+groundFill.target.position.set(0, -1.6, 7);
+groundFill.visible = false;
+function attachHeadlights() {
+  if (!view) return;
+  for (const l of headlights) { view.body.add(l, l.target); }
+  view.body.add(groundFill, groundFill.target);
+}
+
 const dust = new Dust();
 scene.add(dust.points);
 const smoke = new Dust(500, 0x3b3a39); // humo del motor dañado
@@ -79,6 +152,7 @@ function setMyCar(color) {
   const old = view;
   if (old) { scene.remove(old.object); old.dispose(); }
   view = new CarView(hex(color), accentFor(color), numberFor(color));
+  attachHeadlights();
   view.setBlobShadow(!quality.settings.shadows);
   scene.add(view.object);
 }
@@ -162,16 +236,7 @@ async function doLoadWorld(def) {
   W.colliders.onHit = (v) => { cam.shake = Math.max(cam.shake, Math.min(0.5, v * 0.04)); };
   for (const r of remotes.values()) r.car.terrain = W.terrain;
   race.setWorld(W);
-  const t = W.theme;
-  themeBase.fogColor.set(t.horizon);
-  if (t.mist) themeBase.mistColor.set(t.mist.color);
-  scene.fog.color.set(t.horizon);
-  sky.material.uniforms.horizon.value.set(t.horizon);
-  sky.material.uniforms.zenith.value.set(t.zenith);
-  themeBase.zenith.set(t.zenith);
-  hemi.color.set(t.hemiSky);
-  hemi.groundColor.set(t.hemiGround);
-  sun.color.set(t.sun);
+  applyTheme();
   buildMinimap();
   applyQuality(quality.settings);
   $('credit').textContent = W.credit || '';
@@ -179,6 +244,37 @@ async function doLoadWorld(def) {
   showTrackDesc();
   $('loading').style.display = 'none';
   return W;
+}
+
+/** Colores del cielo y las luces de la pista, de día o de noche. */
+const NIGHT = { horizon: 0x05070c, zenith: 0x010205, hemiSky: 0x3a4a6a, hemiGround: 0x0c0b09, moon: 0x9fb2dd, mist: 0x0e1115, fogGray: 0x15181c, skyGray: 0x07090c, dust: 0x2c2823, smoke: 0x0e0e0e, splash: 0x30363c };
+const DAY_DUST = { dust: 0xd9bd92, smoke: 0x3b3a39, splash: 0xe4f1f7 };
+function applyTheme() {
+  if (!W) return;
+  const t = W.theme;
+  themeBase.fogColor.set(night ? NIGHT.horizon : t.horizon);
+  if (t.mist) themeBase.mistColor.set(night ? NIGHT.mist : t.mist.color);
+  scene.fog.color.copy(themeBase.fogColor);
+  sky.material.uniforms.horizon.value.copy(themeBase.fogColor);
+  themeBase.zenith.set(night ? NIGHT.zenith : t.zenith);
+  sky.material.uniforms.zenith.value.copy(themeBase.zenith);
+  hemi.color.set(night ? NIGHT.hemiSky : t.hemiSky);
+  hemi.groundColor.set(night ? NIGHT.hemiGround : t.hemiGround);
+  sun.color.set(night ? NIGHT.moon : t.sun);
+  _fogGray.set(night ? NIGHT.fogGray : 0xc5ccd1);
+  _skyGray.set(night ? NIGHT.skyGray : 0x9aa3aa);
+  const P = night ? NIGHT : DAY_DUST;
+  dust.mat.uniforms.color.value.set(P.dust);
+  smoke.mat.uniforms.color.value.set(P.smoke);
+  splash.mat.uniforms.color.value.set(P.splash);
+  stars.visible = night;
+  for (const l of headlights) { l.visible = night; l.intensity = night ? l.userData.I : 0; }
+  for (const l of remoteBeams) { l.visible = night; l.intensity = 0; }
+  groundFill.visible = night; groundFill.intensity = night ? 8 : 0;
+}
+function setNight(on) {
+  night = !!on;
+  applyTheme();
 }
 
 // ---------- Estado de la app ----------
@@ -221,6 +317,7 @@ async function startSolo() {
   await loadWorld(prefs.track);
   mode = 'solo';
   sim.damageOn = prefs.damage;
+  setNight(prefs.night);
   setMyCar(prefs.color);
   prepareRace(0, 1);
   show(null);
@@ -232,6 +329,7 @@ function goMenu(err = '', startup = false) {
   session = null;
   for (const id of [...remotes.keys()]) removeRemote(id);
   mode = 'menu';
+  if (night !== prefs.night) setNight(prefs.night); // si venía de una sala de noche
   if (!view) setMyCar(prefs.color);
   if (W) prepareRace(0, 1, 'menu');
   if (!startup) {
@@ -258,9 +356,10 @@ function wireSession(s) {
     prepareRace(freeSlot(), 8, 'free');
     renderLobby();
   };
-  s.onStart = async (order, trackId, goAt, damageOn) => {
+  s.onStart = async (order, trackId, goAt, damageOn, nightOn) => {
     if (!W || W.id !== trackId) await loadWorld(trackId);
     sim.damageOn = damageOn !== false;
+    setNight(nightOn);
     const slot = Math.max(0, order.indexOf(s.selfId));
     prepareRace(slot, order.length, 'countdown', goAt);
     order.forEach((id, k) => {
@@ -281,8 +380,9 @@ function wireSession(s) {
 async function createRoom() {
   setBusy(true, 'Creando sala…');
   await transportReady;
-  const s = new Session({ isHost: true, name: prefs.name, color: prefs.color, track: prefs.track, damage: prefs.damage });
+  const s = new Session({ isHost: true, name: prefs.name, color: prefs.color, track: prefs.track, damage: prefs.damage, night: prefs.night });
   sim.damageOn = prefs.damage;
+  setNight(prefs.night);
   wireSession(s);
   try {
     await s.host();
@@ -335,7 +435,19 @@ const prefs = {
   color: localStorage.getItem('polvareda.color') || COLORS[0],
   track: trackById(localStorage.getItem('polvareda.track')).id,
   damage: localStorage.getItem('polvareda.damage') !== '0',
+  night: localStorage.getItem('polvareda.night') === '1',
 };
+night = prefs.night;
+for (const id of ['optNight', 'lobbyNight']) {
+  $(id).checked = prefs.night;
+  $(id).onchange = () => {
+    prefs.night = $(id).checked;
+    localStorage.setItem('polvareda.night', prefs.night ? '1' : '0');
+    for (const o of ['optNight', 'lobbyNight']) $(o).checked = prefs.night;
+    if (session?.isHost) session.night = prefs.night; // vale desde la próxima largada
+    if (mode !== 'mp') setNight(prefs.night);
+  };
+}
 for (const id of ['optDamage', 'lobbyDamage']) {
   $(id).checked = prefs.damage;
   $(id).onchange = () => {
@@ -465,6 +577,7 @@ function renderLobby() {
   $('lobbyTrack').value = session.track;
   $('lobbyTrack').disabled = !session.isHost;
   $('lobbyDamage').disabled = !session.isHost;
+  $('lobbyNight').disabled = !session.isHost;
   $('lobbyVisibleRow').hidden = !session.isHost || transport.kind !== 'relay' || LOCAL_TEST;
   if (session.isHost) $('lobbyVisible').checked = session.visible;
   if (session.isHost) $('lobbyDamage').checked = session.damage;
@@ -542,19 +655,29 @@ function updateWeather(dt, now) {
       fog = Math.max(fog, (w.fog || 0) * k); rn = Math.max(rn, (w.rain || 0) * k); wind = Math.max(wind, (w.wind || 0) * k);
     }
   }
+  // niebla de altura: en las zonas altas el auto se mete en las nubes (también fuera del camino),
+  // en bancos que van y vienen con el viento
+  const FA = W?.fogAlt;
+  if (FA && mode !== 'menu') {
+    const px = camera.position.x, pz = camera.position.z, tt = now / 1000;
+    const bank = 0.72 + 0.32 * Math.sin(px * 0.0023 + tt * 0.03) * Math.sin(pz * 0.0019 - tt * 0.025 + 1.3);
+    fog = Math.max(fog, FA.max * smoothstep(FA.from, FA.full, camera.position.y) * clamp(bank, 0, 1));
+  }
   const a = 1 - Math.exp(-2 * dt);
   weatherNow.fog += (fog - weatherNow.fog) * a; weatherNow.rain += (rn - weatherNow.rain) * a; weatherNow.wind += (wind - weatherNow.wind) * a;
   const wf = weatherNow.fog, wr = weatherNow.rain, ww = weatherNow.wind;
-  if (Wz) { // se recalcula desde los valores base en cada cuadro (no se acumula)
+  if (Wz || FA) { // se recalcula desde los valores base en cada cuadro (no se acumula)
     const cloud = Math.max(wf, wr * 0.7);
-    scene.fog.far = baseFogFar * (1 - 0.88 * wf);
+    scene.fog.far = baseFogFar * (1 - 0.92 * wf);
     scene.fog.near = Math.min(150, baseFogFar * 0.25) * (1 - 0.95 * wf);
     scene.fog.color.copy(themeBase.fogColor).lerp(_fogGray, cloud * 0.85);
     sky.material.uniforms.horizon.value.copy(scene.fog.color);
     sky.material.uniforms.zenith.value.copy(themeBase.zenith).lerp(_skyGray, cloud * 0.9);
   }
-  hemi.intensity = 1.35 * (1 - 0.3 * Math.max(wr, wf * 0.6));
-  sun.intensity = 2.5 * (1 - 0.6 * Math.max(wr, wf * 0.8));
+  hemi.intensity = (night ? 0.1 : 1.35) * (1 - 0.3 * Math.max(wr, wf * 0.6));
+  sun.intensity = (night ? 0.07 : 2.5) * (1 - 0.6 * Math.max(wr, wf * 0.8));
+  stars.position.copy(camera.position);
+  stars.material.opacity = 0.85 * (1 - Math.min(1, Math.max(wf, wr) * 1.3));
   // llovizna
   rain.lines.visible = wr > 0.02;
   if (rain.lines.visible) {
@@ -1032,6 +1155,7 @@ function frame(now) {
   updateCamera(dt);
   updateAtmosphere();
   updateWeather(dt, now);
+  updateRemoteBeams();
   W.update(camera.position, scene.fog.far);
   audio.update(sim.speed, inp.throttle, sim.contact);
   updateHud(dt);

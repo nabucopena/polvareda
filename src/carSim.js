@@ -18,12 +18,12 @@ const ENGINE = 19; // aceleración del motor (m/s²)
 const BRAKE = 34;
 const REVERSE = 8;
 const MAX_REVERSE = 12;
-const AERO = 0.0056; // arrastre -> velocidad máxima ~190 km/h en camino
+const AERO = 0.0035; // arrastre -> velocidad máxima ~220 km/h en camino (como un trophy truck)
 const WHEELBASE = 3.0;
 // Vuelco: el auto pivota sobre las ruedas de un costado.
-const CG_H = 1.0; // altura del centro de gravedad (m)
+const CG_H = 1.15; // altura del centro de gravedad (m)
 const HALF_W = 1.2; // medio ancho de trocha (m) -> pasa el punto de no retorno a ~50°
-const ROLL_I = 4.5; // inercia efectiva de rolido (m²): se inclina despacio, se ve venir
+const ROLL_I = 3.0; // inercia efectiva de rolido (m²)
 const PUSH_TIME = 3.0; // lo que tarda el piloto en enderezarlo (s)
 const TRIP_G = 2.7; // tope de fuerza lateral en suelo blando (en g) derrapando de costado: "tropezar"
 
@@ -34,7 +34,7 @@ const _n2 = new Vector3();
 // Rugosidad fina del suelo que sólo sienten las ruedas (pozos, piedras, ondulaciones de pocos cm):
 // el camino nunca es una mesa. Amplitud (m) según el tipo de suelo.
 const _rough = makeNoise2D(71);
-const ROUGH = { asfalto: 0.006, camino: 0.04, mojado: 0.04, vado: 0.05, ripio: 0.06, tierra: 0.075, pasto: 0.065, monte: 0.1, roca: 0.13, barro: 0.07, arena: 0.05, agua: 0.04, hielo: 0.012 };
+const ROUGH = { asfalto: 0.006, camino: 0.04, mojado: 0.04, vado: 0.05, ripio: 0.07, tierra: 0.09, pasto: 0.08, monte: 0.12, roca: 0.16, barro: 0.07, arena: 0.06, agua: 0.04, hielo: 0.012 };
 export function roughAt(x, z, amp) {
   if (!amp) return 0;
   // ondulaciones largas (el auto cabecea y se balancea) + pozos y piedras cortos (sacude)
@@ -132,7 +132,7 @@ export class CarSim {
     // En dos ruedas las cubiertas de adentro se descargan y las de afuera patinan: la fuerza que
     // lo empuja a volcar cae a medida que se levanta (hace falta un golpe fuerte para darlo vuelta).
     // (Salvo derrapando de costado: ahí la cubierta se clava en el suelo blando y sí lo vuelca.)
-    if (As > 0 && p > 0.05) As *= lerp(clamp(1 - (p - 0.05) / 0.45, 0.25, 1), 1, trip);
+    if (As > 0 && p > 0.05) As *= lerp(clamp(1 - (p - 0.05) / 0.8, 0.55, 1), 1, trip);
     const c = Math.cos(p), sn = Math.sin(p);
     let acc = (As * (CG_H * c + HALF_W * sn) - gN * (HALF_W * c - CG_H * sn)) / ROLL_I;
     let rate = side * this.rollRate + acc * dt;
@@ -158,13 +158,32 @@ export class CarSim {
    * Pisar una planta chica: casi no frena, pero castiga el tren delantero y las ruedas
    * (zona "susp"), más cuanto más rápido.
    */
-  plantHit() {
+  plantHit(harm = 1) {
     const sp = Math.hypot(this.vel.x, this.vel.z);
     if (sp < 4) return;
     this.vel.x *= 0.985; this.vel.z *= 0.985;
     if (!this.damageOn) return;
-    this.damage.susp = Math.min(1, this.damage.susp + 0.012 + sp * 0.0016);
-    this.damage.front = Math.min(1, this.damage.front + 0.004);
+    // harm: el pajonal casi no hace nada, el monte espinoso pincha y dobla
+    this.damage.susp = Math.min(1, this.damage.susp + (0.004 + sp * 0.0009) * harm);
+    this.damage.front = Math.min(1, this.damage.front + 0.003 * harm);
+  }
+
+  /**
+   * Pasar por arriba de una piedra: sacudón (salta la rueda, se mueve la carrocería) y golpe a las
+   * ruedas y la suspensión, más fuerte cuanto más rápido y más grande la piedra. Despacio no rompe.
+   */
+  stoneHit(c, size) {
+    if (c.hitAt !== undefined && this.simTime - c.hitAt < 0.8) return;
+    c.hitAt = this.simTime;
+    const sp = Math.hypot(this.vel.x, this.vel.z);
+    if (sp < 2 || this.overState !== 'ok' || !this.contact) return;
+    const k = Math.min(1, sp / 25) * size;
+    this.vel.y += 1.6 * k;
+    const side = Math.random() < 0.5 ? -1 : 1;
+    this.pitchRate -= 1.2 * k; this.sRollRate += side * 1.1 * k;
+    this.vel.x *= 1 - 0.02 * size; this.vel.z *= 1 - 0.02 * size;
+    this.landImpact = Math.max(this.landImpact, 2 + 5 * k);
+    if (this.damageOn && sp > 8) this.damage.susp = Math.min(1, this.damage.susp + (sp - 8) * 0.0022 * size);
   }
 
   /** Volcado y quieto: el piloto empieza a empujar ya (en vez de esperar). */
@@ -336,7 +355,7 @@ export class CarSim {
       const sand = 1 - road;
       this.surface = sf ? sf.kind : road > 0.9 ? 'camino' : 'arena';
       this.roughAmp = ROUGH[this.surface] ?? 0.05;
-      const rollDrag = sf ? 0.4 + sf.drag : 0.4 + 1.4 * sand;
+      const rollDrag = sf ? 0.4 + sf.drag : 0.4 + 2.4 * sand;
       const visc = sf ? sf.visc : 0;
 
       // Ejes horizontales del auto (la suspensión se ocupa de lo vertical).

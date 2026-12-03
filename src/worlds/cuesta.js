@@ -65,17 +65,18 @@ class Blocks {
 // grip: agarre (1 = asfalto) · drag: freno por rodadura (m/s²) · visc: freno que crece con la velocidad
 // amp/ridge: relieve fino (m): la roca queda quebrada, el pasto apenas ondulado · carve: hundimiento del cauce
 export const SURFACES = [
-  // drag: freno fijo · visc: freno que crece con la velocidad. Fuera del camino se va más lento,
-  // pero no "como en el agua".
-  { kind: 'pasto', grip: 0.58, drag: 1.2, visc: 0.12, amp: 0.24, ridge: 0 },
-  { kind: 'monte', grip: 0.5, drag: 2.0, visc: 0.18, amp: 0.32, ridge: 0 },
-  { kind: 'roca', grip: 0.5, drag: 2.2, visc: 0.14, amp: 0.45, ridge: 1.1 },
-  { kind: 'tierra', grip: 0.42, drag: 1.0, visc: 0.1, amp: 0.25, ridge: 0.25 },
-  { kind: 'ripio', grip: 0.4, drag: 1.0, visc: 0.1, amp: 0.1, ridge: 0 },
-  { kind: 'agua', grip: 0.32, drag: 9.0, visc: 0.75, amp: 0, ridge: 0 },
-  { kind: 'barro', grip: 0.36, drag: 3.0, visc: 0.2, amp: 0.15, ridge: 0 },
-  { kind: 'arena', grip: 0.42, drag: 2.6, visc: 0.14, amp: 0.3, ridge: 0 },
-  { kind: 'hielo', grip: 0.22, drag: 0.3, visc: 0.02, amp: 0.05, ridge: 0 },
+  // drag: freno fijo · visc: freno que crece con la velocidad. Fuera del camino se va bastante
+  // más lento (pasto ~120 km/h, monte ~95), pero no "como en el agua".
+  // mound: lomas y pozos de 10–25 m (lo que hace saltar y rebotar fuera del camino)
+  { kind: 'pasto', grip: 0.58, drag: 2.0, visc: 0.27, amp: 0.3, ridge: 0, mound: 0.55 },
+  { kind: 'monte', grip: 0.5, drag: 3.0, visc: 0.4, amp: 0.4, ridge: 0, mound: 0.75 },
+  { kind: 'roca', grip: 0.5, drag: 3.2, visc: 0.45, amp: 0.55, ridge: 1.2, mound: 0.9 },
+  { kind: 'tierra', grip: 0.42, drag: 1.8, visc: 0.25, amp: 0.32, ridge: 0.3, mound: 0.7 },
+  { kind: 'ripio', grip: 0.4, drag: 1.6, visc: 0.22, amp: 0.14, ridge: 0, mound: 0.35 },
+  { kind: 'agua', grip: 0.32, drag: 9.0, visc: 0.75, amp: 0, ridge: 0, mound: 0 },
+  { kind: 'barro', grip: 0.36, drag: 3.5, visc: 0.4, amp: 0.18, ridge: 0, mound: 0.25 },
+  { kind: 'arena', grip: 0.42, drag: 3.5, visc: 0.35, amp: 0.3, ridge: 0, mound: 1.0 },
+  { kind: 'hielo', grip: 0.22, drag: 0.3, visc: 0.02, amp: 0.05, ridge: 0, mound: 0.1 },
 ];
 const S_ASPHALT = { kind: 'asfalto', grip: 1, drag: 0, visc: 0 };
 const S_DIRT = { kind: 'camino', grip: 0.85, drag: 0.2, visc: 0 };
@@ -314,14 +315,22 @@ class MountainTerrain {
     if (!s) return this.noise(x * 0.07, z * 0.07) * 0.6;
     const gx = clamp((x - s.x0) / s.step, 0, s.nx - 1.001), gz = clamp((z - s.y0) / s.step, 0, s.ny - 1.001);
     const i = Math.floor(gx), j = Math.floor(gz), fx = gx - i, fz = gz - j;
-    let amp = 0, ridge = 0, carve = 0;
+    let amp = 0, ridge = 0, carve = 0, mound = 0;
     for (const [di, dj, w] of [[0, 0, (1 - fx) * (1 - fz)], [1, 0, fx * (1 - fz)], [0, 1, (1 - fx) * fz], [1, 1, fx * fz]]) {
       const S = SURFACES[s.grid[(j + dj) * s.nx + i + di]];
-      amp += S.amp * w; ridge += S.ridge * w; carve += (S.carve || 0) * w;
+      amp += S.amp * w; ridge += S.ridge * w; carve += (S.carve || 0) * w; mound += (S.mound || 0) * w;
     }
     const n = this.noise;
     let h = carve + amp * (n(x * 0.23, z * 0.23) * 0.8 + n(x * 0.55 + 3, z * 0.55) * 0.4);
     if (ridge > 0) { const r = 1 - Math.abs(n(x * 0.14 + 7, z * 0.14 - 2)); h += ridge * (r * r * 1.6 - 0.55); }
+    if (mound > 0) {
+      // lomas y pozos, con zonas más castigadas que otras
+      const zone = 0.55 + 0.45 * n(x * 0.006 - 13, z * 0.006 + 9);
+      h += mound * zone * (n(x * 0.045 + 21, z * 0.045 - 6) * 1.1 + n(x * 0.09 - 3, z * 0.09 + 17) * 0.55);
+      // cárcavas: zanjas angostas que cortan la ladera (en el pasto y la tierra suelta)
+      const g = 1 - Math.abs(n(x * 0.022 + 31, z * 0.022 - 40));
+      h -= mound * zone * 1.4 * smoothstep(0.86, 0.98, g);
+    }
     return h;
   }
 
@@ -427,17 +436,28 @@ class MountainTerrain {
   build(list, quality) {
     const tr = this.track;
     const R = this.R;
-    // 1) decidir qué chunks existen y con qué resolución
+    // 1) decidir qué chunks existen y con qué resolución. Todo el mapa se puede manejar (fuera de
+    // ruta también): grilla fina junto al camino, media hasta ~250 m y gruesa (8 m) en el resto.
+    // Distancia aproximada de cada chunk al camino (barriendo el camino, hasta ~800 m):
+    const far = new Float32Array(this.gnx * this.gnz).fill(1e4), NB = 13;
+    for (let i = 0; i < tr.n; i += 3) {
+      const ci = Math.floor((tr.x[i] - this.gx0) / CH), cj = Math.floor((tr.z[i] - this.gz0) / CH);
+      for (let a = Math.max(0, ci - NB); a <= Math.min(this.gnx - 1, ci + NB); a++)
+        for (let b = Math.max(0, cj - NB); b <= Math.min(this.gnz - 1, cj + NB); b++) {
+          const d = Math.hypot(this.gx0 + (a + 0.5) * CH - tr.x[i], this.gz0 + (b + 0.5) * CH - tr.z[i]);
+          if (d < far[a * this.gnz + b]) far[a * this.gnz + b] = d;
+        }
+    }
     for (let cx = 0; cx < this.gnx; cx++) {
       for (let cz = 0; cz < this.gnz; cz++) {
         const x0 = this.gx0 + cx * CH, z0 = this.gz0 + cz * CH;
         const mx = x0 + CH / 2, mz = z0 + CH / 2;
-        const q = tr.nearest(mx, mz, 46 + 170);
+        const fd = far[cx * this.gnz + cz];
+        const q = fd < 46 + R + 4 ? tr.nearest(mx, mz, 46 + R + 4) : null;
         const wet = this.waterNear(mx, mz, 46 + 12);
-        if (!q && !wet) continue;
-        let res = q && q.dist < 46 + R + 4 ? 2 : 8;
+        let res = q ? 2 : fd < 46 + 250 ? 4 : 8;
         if (wet && res > 4) res = 4; // ríos y arroyos con terreno detallado (si no, el agua flota o se tapa)
-        this.chunks.set(cx * 10000 + cz, { res, n: CH / res + 1, x0, z0, h: null });
+        this.chunks.set(cx * 10000 + cz, { res, n: CH / res + 1, x0, z0, h: null, far: fd });
       }
     }
     // 2) alturas y colores de cada chunk
@@ -856,7 +876,7 @@ function buildScatter(track, terrain, colliders, list, decor) {
         if (kd.tumble) mesh.setColorAt(idx, rockTint);
         const col = kd.collide && kd.collide(sc);
         if (col) colliders.add(x, z, col[0], col[1], { mesh, idx });
-        if (kd.plant) colliders.add(x, z, kd.plant * sc, 1.2, { mesh, idx, breakable: { kind: 'plant', mesh, idx, matrix: dummy.matrix.clone() } });
+        if (kd.plant) colliders.add(x, z, kd.plant * sc, 1.2, { mesh, idx, breakable: { kind: 'plant', harm: kd.plant < 0.5 ? HARM.ichu : HARM.bush, mesh, idx, matrix: dummy.matrix.clone() } });
       });
       mesh.castShadow = true;
       mesh.computeBoundingSphere();
@@ -964,9 +984,127 @@ function buildBiomeScatter(track, terrain, colliders, list, decor, biomes) {
         if (kd.tumble) mesh.setColorAt(idx, rockTint);
         const col = kd.collide && kd.collide(s2);
         if (col) colliders.add(x, z, col[0], col[1], { mesh, idx });
-        if (kd.plant) colliders.add(x, z, kd.plant * s2, 1.2, { mesh, idx, breakable: { kind: 'plant', mesh, idx, matrix: dummy.matrix.clone() } });
+        if (kd.plant) colliders.add(x, z, kd.plant * s2, 1.2, { mesh, idx, breakable: { kind: 'plant', harm: HARM[kind] ?? 1, mesh, idx, matrix: dummy.matrix.clone() } });
       });
       mesh.castShadow = true;
+      mesh.computeBoundingSphere();
+      list.push({ obj: mesh, cx, cz, range: 'decor' });
+      decor.push({ mesh, total: items.length });
+    }
+  }
+}
+
+// cuánto lastima cada planta al pisarla (1 = arbusto común)
+const HARM = { ichu: 0.25, fern: 0.25, bush: 0.7, scrub: 1.5 };
+
+function scrubGeo() {
+  // monte bajo espinoso (churqui, jarilla): mata baja y rala, ramas que pinchan las cubiertas
+  const p = [];
+  const a = new THREE.IcosahedronGeometry(0.9, 0); a.scale(1.2, 0.55, 1.2); part(p, a, 0x5f6a3c, 0, 0.35, 0);
+  const b = new THREE.IcosahedronGeometry(0.6, 0); b.scale(1, 0.7, 1); part(p, b, 0x6e7646, 0.5, 0.45, -0.3);
+  for (let k = 0; k < 5; k++) {
+    const g = B(0.05, 0.9, 0.05); g.rotateZ(0.7); g.rotateY((k / 5) * Math.PI * 2 + 0.3); part(p, g, 0x6b5a44, 0, 0.45, 0);
+  }
+  return mergeGeometries(p);
+}
+
+/**
+ * Fuera de ruta en todo el mapa: monte bajo y piedras sueltas también al lado del camino (pisarlos
+ * castiga las ruedas), y lejos del camino la misma vegetación que en sus costados, más rala cuanto
+ * más lejos. [pasto, monte, roca, tierra, ripio, agua, barro, arena, hielo]
+ */
+function buildOffroadScatter(track, terrain, colliders, list, decor, biomes, patches) {
+  const rnd = mulberry32(123);
+  const tri = (h, a, peak, b) => (h <= a || h >= b ? 0 : h < peak ? (h - a) / (peak - a) : (b - h) / (b - peak));
+  const BIO = {
+    tree: { geo: treeGeo(), collide: (s) => [0.45 * s, 6 * s], scale: () => 0.8 + rnd() * 0.6 },
+    jungle: { geo: jungleTreeGeo(), collide: (s) => [0.7 * s, 14 * s], scale: () => 0.8 + rnd() * 0.6 },
+    cloud: { geo: cloudTreeGeo(), collide: (s) => [0.45 * s, 8 * s], scale: () => 0.7 + rnd() * 0.6 },
+    fern: { geo: fernGeo(), plant: 0.6, scale: () => 0.8 + rnd() },
+    ichu: { geo: ichuGeo(), plant: 0.4, scale: () => 0.6 + rnd() * 0.8 },
+    cactus: { geo: cactusGeo(), collide: (s) => [0.45 * s, 5 * s], scale: () => 0.7 + rnd() * 0.9 },
+    bush: { geo: bushGeo(), plant: 0.7, scale: () => 0.5 + rnd() * 0.9 },
+  };
+  const ROCK = rockGeo();
+  const kinds = [
+    // desde el borde del camino
+    { id: 'scrub', geo: scrubGeo(), dens: 0.0026, near: true, w: [0.35, 1, 0.2, 0.4, 0.15, 0, 0.1, 0.25, 0], plant: 0.55, scale: () => 0.6 + rnd() * 0.7 },
+    { id: 'stone', geo: ROCK, dens: 0.004, near: true, w: [0.3, 0.3, 1, 0.6, 0.5, 0, 0.05, 0.1, 0.1], stone: true, tumble: true, scale: () => 0.22 + rnd() ** 2 * 0.45 },
+    // desde los 25 m: piedras grandes (sólidas)
+    { id: 'boulder', geo: ROCK, dens: 0.0005, from: 25, w: [0.05, 0.05, 1, 0.3, 0.1, 0, 0, 0, 0], tumble: true, scale: () => 1.1 + rnd() ** 2 * 2.6, collide: (s) => [s * 0.85, s * 0.7] },
+  ];
+  if (!biomes) {
+    // la Cuesta: pajonal arriba, cardones en el medio, árboles abajo (como al costado del camino)
+    kinds.push(
+      { id: 'cactus', ...BIO.cactus, dens: 0.0005, from: 55, w: [0.6, 0.1, 0.8, 0.7, 0, 0, 0, 0.3, 0], alt: (h) => tri(h, -1000, -500, -120) },
+      { id: 'ichu', ...BIO.ichu, dens: 0.004, from: 55, w: [1, 0.2, 0.3, 0.3, 0.1, 0, 0, 0.2, 0.3], alt: (h) => smoothstep(-750, -450, h) },
+      { id: 'tree', ...BIO.tree, dens: 0.0018, from: 55, w: [0.05, 1, 0, 0, 0.05, 0, 0.2, 0, 0], alt: (h) => smoothstep(-300, -550, h) },
+      { id: 'bush', ...BIO.bush, dens: 0.002, from: 55, w: [0.25, 1, 0.15, 0.2, 0.1, 0, 0.2, 0.1, 0] },
+    );
+  }
+  const biomeAtF = (f) => { for (const [a, b, z] of biomes) if (f >= a && f <= b) return z; return biomes[biomes.length - 1][2]; };
+  const byKind = new Map();
+  const nrm = new THREE.Vector3();
+  const add = (kd, x, z, h, sc) => {
+    const k = Math.floor(x / BLOCK) * 4000 + Math.floor(z / BLOCK);
+    let bk = byKind.get(kd);
+    if (!bk) byKind.set(kd, (bk = new Map()));
+    let arr = bk.get(k);
+    if (!arr) bk.set(k, (arr = { items: [], cx: (Math.floor(x / BLOCK) + 0.5) * BLOCK, cz: (Math.floor(z / BLOCK) + 0.5) * BLOCK }));
+    arr.items.push([x, z, sc, rnd() * Math.PI * 2, rnd(), h]);
+  };
+  const L = terrain.limits;
+  for (const ch of terrain.chunks.values()) {
+    const mx = ch.x0 + CH / 2, mz = ch.z0 + CH / 2;
+    const far = ch.far; // distancia aproximada del chunk al camino
+    const dfac = far < 250 ? 1 : far < 700 ? 0.6 : 0.35;
+    let list2 = kinds;
+    if (biomes) {
+      // lejos del camino, la vegetación de la zona del camino más cercano
+      const extra = (BIOME_KINDS[biomeAtF(track.nearestAny(mx, mz).t / (track.n - 1))] || []).filter(([id]) => BIO[id]);
+      list2 = kinds.concat(extra.map(([id, d]) => ({ id, ...BIO[id], dens: d * 0.6, from: 60, w: [1, 1, 1, 1, 1, 0, 1, 1, 1] })));
+    }
+    for (const kd of list2) {
+      let cnt = kd.dens * CH * CH * dfac * Math.max(...kd.w);
+      while (cnt > 0) {
+        if (rnd() > cnt) break;
+        cnt -= 1;
+        const x = ch.x0 + rnd() * CH, z = ch.z0 + rnd() * CH;
+        if (x < L.minX || x > L.maxX || z < L.minZ || z > L.maxZ) continue;
+        const c = terrain.classAt(x, z);
+        const h = terrain.heightAt(x, z);
+        if (rnd() > (kd.w[c] ?? 0) / Math.max(...kd.w) * (kd.alt ? kd.alt(h) : 1)) continue;
+        const q = far < 140 ? track.nearest(x, z, 70) : null;
+        const d = q ? q.dist - track.half[q.i] : 99;
+        if (d < (kd.from ?? 2.5)) continue; // ni en el camino ni (para lo grande) pegado a él
+        if (patches.some((p) => (x - p.x) ** 2 + (z - p.z) ** 2 < (Math.max(p.a, p.b) + 3) ** 2)) continue;
+        const wi = terrain.waterInfo(x, z);
+        if (wi && wi.d < wi.hw + 2) continue;
+        terrain.normalAt(x, z, nrm, 1.5);
+        if (!kd.tumble && nrm.y < 0.6) continue;
+        add(kd, x, z, h, kd.scale());
+      }
+    }
+  }
+  const mat = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true });
+  const dummy = new THREE.Object3D();
+  const tint = new THREE.Color(), rockA = C(0x8f7766), rockB = C(0x9b948a);
+  for (const [kd, bk] of byKind) {
+    for (const { items, cx, cz } of bk.values()) {
+      const mesh = new THREE.InstancedMesh(kd.geo, mat, items.length);
+      items.forEach(([x, z, sc, rot, r2, h], idx) => {
+        dummy.position.set(x, h - (kd.tumble ? sc * (kd.stone ? 0.35 : 0.3) : 0.15), z);
+        if (kd.tumble) dummy.rotation.set(rot, r2 * 3, rot * 0.7); else dummy.rotation.set(0, rot, 0);
+        dummy.scale.set(sc, kd.tumble ? sc * (0.5 + r2 * 0.4) : sc * (0.85 + r2 * 0.3), sc);
+        dummy.updateMatrix();
+        mesh.setMatrixAt(idx, dummy.matrix);
+        if (kd.tumble) mesh.setColorAt(idx, tint.copy(rockA).lerp(rockB, r2).multiplyScalar(0.85 + rot * 0.04));
+        const col = kd.collide && kd.collide(sc);
+        if (col) colliders.add(x, z, col[0], col[1], { mesh, idx });
+        if (kd.plant) colliders.add(x, z, kd.plant * sc, 1.2, { mesh, idx, breakable: { kind: 'plant', harm: HARM[kd.id] ?? 1, mesh, idx, matrix: dummy.matrix.clone() } });
+        if (kd.stone) colliders.add(x, z, 0.15 + sc * 0.6, 0.9, { mesh, idx, breakable: { kind: 'stone', size: clamp(sc / 0.45, 0.5, 1.5) } });
+      });
+      mesh.castShadow = !kd.stone;
       mesh.computeBoundingSphere();
       list.push({ obj: mesh, cx, cz, range: 'decor' });
       decor.push({ mesh, total: items.length });
@@ -1470,6 +1608,7 @@ export function buildCuesta(data) {
   if (data.extras?.bridge) buildBridge(track, terrain, data.extras.bridge, group);
   if (data.biomes) buildBiomeScatter(track, terrain, colliders, lod, decor, data.biomes);
   else buildScatter(track, terrain, colliders, lod, decor);
+  buildOffroadScatter(track, terrain, colliders, lod, decor, data.biomes, patches);
   const flow = buildRibbons(terrain, track, data.features || {}, lod);
   buildSettlements(track, terrain, data, patches, colliders, group);
   buildFords(track, patches, group, flow);
@@ -1497,12 +1636,14 @@ export function buildCuesta(data) {
     open: true, laps: 1, repairZones,
     fullStart: startIndex, fullFinish: finishIndex,
     weather: data.weather || null,
+    // la Cuesta: arriba (cerca de la cumbre, ~3000 m y más) suele estar metida en las nubes
+    fogAlt: data.fogAlt || (data.name === 'Cuesta del Obispo' ? { from: -480, full: -200, max: 1 } : null),
     biomes: data.biomes || null,
     emitters,
     theme: {
       horizon: data.theme?.horizon ?? 0xdde3e8, zenith: data.theme?.zenith ?? 0x3f78c2, hemiSky: 0xd8e6ff, hemiGround: 0x6f6650,
       sun: 0xfff3e0, fogScale: 1.35,
-      mist: data.clouds ? { belowY: data.clouds.maxAlt - 3350, color: 0xc9ced3 } : null,
+      mist: data.clouds && data.name !== 'Cuesta del Obispo' ? { belowY: data.clouds.maxAlt - 3350, color: 0xc9ced3 } : null,
     },
     setDensity(d) {
       for (const { mesh, total } of decor) mesh.count = Math.floor(total * d);
