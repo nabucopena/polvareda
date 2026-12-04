@@ -14,6 +14,7 @@ import { Race, fmt } from './race.js';
 import { collideCars } from './collide.js';
 import { Bot } from './bot.js';
 import { buildPuddles } from './puddles.js';
+import { Crowd } from './crowd.js';
 import { Quality } from './quality.js';
 import { Session, RemoteCar, COLORS, LOCAL_TEST, transport } from './mp.js';
 import { RELAY_URL } from './netconfig.js';
@@ -517,6 +518,7 @@ function prepareRace(slot, count, state = 'countdown', goAt = null) {
   const g = gridSpot(slot, count);
   sim.reset(g.x, g.z, g.yaw);
   race.lastT = g.i;
+  crowd.setup(W.track, W.terrain, raceSeed, W.track.open ? W.startIndex : 0, W.track.open ? W.checkpoints[W.checkpoints.length - 1] : W.track.n);
   animals.setup(W.track, W.terrain, raceSeed, W.animals ?? (W.id === 'desierto' ? ['guanaco'] : ['vaca', 'vaca', 'burro']), W.startIndex ?? g.i);
   view.first = true;
   cam.init = false;
@@ -929,6 +931,17 @@ function renderResults() {
   $('btnResLeave').textContent = 'Salir de la sala';
 }
 
+// ---------- Público en las curvas ----------
+const crowd = new Crowd(scene);
+const _crowdCars = [];
+function crowdCars() {
+  _crowdCars.length = 0;
+  _crowdCars.push(sim);
+  for (const r of remotes.values()) if (r.car.last) _crowdCars.push(r.car);
+  if (bot) _crowdCars.push(bot.sim);
+  return _crowdCars;
+}
+
 // ---------- Animales sueltos ----------
 const animals = new Animals(scene);
 const ANIMAL_NAMES = { vaca: 'vacas', burro: 'burros', guanaco: 'guanacos' };
@@ -1011,6 +1024,7 @@ function replayFrame(dt, now) {
   }
   if (!replay.paused) { dust.update(dt); cloud.update(dt); smoke.update(dt); splash.update(dt); }
   animals.update(dt, { t: replay.t, camera, sim: null, interact: false });
+  if (!replay.paused) crowd.update(dt, camera, replay.cars.map((c) => c.rc));
   const F = replay.cars[replay.focus] || replay.cars[0];
   const p = F.rc.pos;
   sun.position.copy(p).add(SUN_OFFSET);
@@ -1840,7 +1854,8 @@ function frame(now) {
   recordReplay(dt);
   if (bot?.done && !bot.told && finishShown && mode === 'solo') { bot.told = true; renderResults(); } // llegó después que vos
   if (bot && myPass && race.state === 'racing') { const pi = Math.round(race.lastT); if (pi >= 0 && pi < myPass.length && myPass[pi] < 0) myPass[pi] = race.time; }
-  if (race.state === 'racing' || race.state === 'finished' || race.state === 'countdown') animals.update(dt, ANIMAL_CTX());
+  if (race.state === 'racing' || race.state === 'finished' || race.state === 'countdown') { animals.update(dt, ANIMAL_CTX()); crowd.update(dt, camera, crowdCars()); }
+  else if (crowd.people.length) crowd.clear();
   else if (animals.animals.length) { animals.clearMeshes(); animals.animals = []; }
   if (finishShown && session && !$('results').hidden && (resultsTimer -= dt) <= 0) { resultsTimer = 0.5; renderResults(); }
   if (session && mode === 'mp') session.tick(dt, sim, race.progress());
@@ -2033,4 +2048,4 @@ loadWorld(prefs.track).then(() => goMenu('', true));
 requestAnimationFrame(frame);
 
 // Acceso de depuración (sólo en desarrollo, no se incluye en el build final).
-if (import.meta.env.DEV) window.__game = { THREE, HF, cloud, pace, renderer, scene, camera, sky, sim, race, remotes, get W() { return W; }, get session() { return session; }, get view() { return view; }, get wiperMode() { return wiperMode; }, get weatherPlan() { return weatherPlan; }, get bot() { return bot; }, startReplay, recorder, replay, animals };
+if (import.meta.env.DEV) window.__game = { THREE, HF, cloud, pace, renderer, scene, camera, sky, sim, race, remotes, get W() { return W; }, get session() { return session; }, get view() { return view; }, get wiperMode() { return wiperMode; }, get weatherPlan() { return weatherPlan; }, get bot() { return bot; }, crowd, startReplay, recorder, replay, animals };
