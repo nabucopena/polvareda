@@ -12,6 +12,7 @@ import { Input, ACTIONS, keyName } from './input.js';
 import { EngineAudio } from './audio.js';
 import { Race, fmt } from './race.js';
 import { collideCars } from './collide.js';
+import { Bot } from './bot.js';
 import { Quality } from './quality.js';
 import { Session, RemoteCar, COLORS, LOCAL_TEST, transport } from './mp.js';
 import { RELAY_URL } from './netconfig.js';
@@ -270,6 +271,40 @@ function removeRemote(id) {
   audio.remoteHorn(id, false, 0, 0, true);
 }
 
+// ---------- Piloto automático de referencia (sólo en práctica) ----------
+let bot = null, botView = null, myPass = null;
+function removeBot() {
+  if (botView) { scene.remove(botView.object); botView.dispose(); }
+  bot = botView = null;
+}
+function setupBot() {
+  removeBot();
+  if (!prefs.bot || mode !== 'solo' || !W) return;
+  const color = myCarColor === '#f2f2f2' ? COLORS[1] : '#f2f2f2';
+  bot = new Bot(W, sim.spec);
+  const g = gridSpot(1, 2);
+  bot.reset(g.x, g.z, g.yaw, g.i, race.laps || 1);
+  botView = new CarView(hex(color), accentFor(color), 0, sim.spec);
+  botView.setName('Automático', '#d8d8d8');
+  botView.setBlobShadow(!quality.settings.shadows);
+  scene.add(botView.object);
+  myPass = new Float32Array(W.track.n).fill(-1);
+}
+/** Diferencia con el automático para el tablero (tramos de una pasada) o en qué vuelta va. */
+function botHtml() {
+  if (!bot) return '';
+  if (bot.done && race.state !== 'finished') return `<div class="dim">Automático: llegó en ${fmt(bot.finishTime)}</div>`;
+  if (!race.open) return `<div class="dim">Automático: vuelta ${Math.min(race.laps, Math.floor(bot.prog / W.track.n) + 1)}/${race.laps}</div>`;
+  if (race.state !== 'racing') return '';
+  const pi = Math.round(race.lastT), mine = pi - bot.i0;
+  if (bot.prog >= mine) {
+    const tb = bot.passT[pi];
+    return tb >= 0 ? `<div class="dim">Automático adelante: ${(race.time - tb).toFixed(1)} s</div>` : '';
+  }
+  const tp = myPass[bot.idx];
+  return tp >= 0 ? `<div class="dim">Automático atrás: ${(race.time - tp).toFixed(1)} s</div>` : '';
+}
+
 function gridSpot(slot, count) {
   const tr = W.track;
   const row = Math.floor(slot / 2), col = slot % 2;
@@ -437,6 +472,7 @@ function prepareRace(slot, count, state = 'countdown', goAt = null) {
   cam.init = false;
   finishShown = false;
   W.resetBreakables();
+  if (state === 'countdown') setupBot(); else removeBot();
 }
 
 /** Lugar en la grilla mientras se espera en la sala (cada uno en el suyo, no todos encimados). */
@@ -460,6 +496,7 @@ function goMenu(err = '', startup = false) {
   session?.close();
   session = null;
   for (const id of [...remotes.keys()]) removeRemote(id);
+  removeBot();
   mode = 'menu';
   if (night !== prefs.night) setNight(prefs.night); // si venía de una sala de noche
   if (!view) setMyCar(prefs.color);
@@ -570,6 +607,7 @@ const prefs = {
   damage: localStorage.getItem('polvareda.damage') !== '0',
   night: localStorage.getItem('polvareda.night') === '1',
   car: vehicleById(localStorage.getItem('polvareda.car')).id,
+  bot: localStorage.getItem('polvareda.bot') === '1',
 };
 night = prefs.night;
 sim.lights = night ? 2 : 0;
@@ -583,6 +621,8 @@ for (const id of ['optNight', 'lobbyNight']) {
     if (mode !== 'mp') setNight(prefs.night);
   };
 }
+$('optBot').checked = prefs.bot;
+$('optBot').onchange = () => { prefs.bot = $('optBot').checked; localStorage.setItem('polvareda.bot', prefs.bot ? '1' : '0'); };
 for (const id of ['optDamage', 'lobbyDamage']) {
   $(id).checked = prefs.damage;
   $(id).onchange = () => {
@@ -822,6 +862,7 @@ function renderResults() {
     $('resTitle').textContent = 'Llegada — ' + fmt(race.finishTime);
     if (race.open) list.append(li('#ffd59a', W.name, fmt(race.finishTime), race.finishTime === race.best ? 'récord' : ''));
     else race.lapTimes.forEach((t, k) => list.append(li('#ffd59a', 'Vuelta ' + (k + 1), fmt(t), t === race.best ? 'mejor' : '')));
+    if (bot) list.append(li('#d8d8d8', 'Automático (referencia)', bot.done ? fmt(bot.finishTime) : 'en carrera…', bot.done && bot.finishTime > race.finishTime ? 'le ganaste' : ''));
     $('btnAgain').hidden = false;
     $('btnReplay').hidden = recorder.empty;
     $('resMsg').textContent = (race.open ? 'Récord del tramo: ' : 'Mejor vuelta histórica: ') + fmt(race.best);
@@ -1431,6 +1472,7 @@ function updateHud(dt) {
         html += gapsHtml(standings, pos - 1);
       }
       html += `<div>Tiempo ${fmt(race.state === 'finished' ? race.finishTime : race.time)}</div>`;
+      html += botHtml();
       if (race.open) html += `<div class="dim">Récord ${fmt(race.best)}</div>`;
       else html += `<div class="dim">Vuelta ${fmt(race.state === 'racing' ? race.lapTime : last)}</div>` +
         `<div class="dim">Última ${fmt(last)} · Mejor ${fmt(race.best)}</div>`;
@@ -1711,6 +1753,7 @@ function frame(now) {
   acc += dt;
   while (acc >= DT) {
     sim.step(DT, inp);
+    if (bot && (race.state === 'racing' || race.state === 'finished')) bot.step(DT, race.time);
     for (const r of remotes.values()) {
       if (!r.car.last) continue;
       const hit = collideCars(sim, r.car);
@@ -1727,6 +1770,8 @@ function frame(now) {
     setTimeout(() => { if (race.state === 'finished') { finishShown = true; renderResults(); show('results'); } }, 1500);
   }
   recordReplay(dt);
+  if (bot?.done && !bot.told && finishShown && mode === 'solo') { bot.told = true; renderResults(); } // llegó después que vos
+  if (bot && myPass && race.state === 'racing') { const pi = Math.round(race.lastT); if (pi >= 0 && pi < myPass.length && myPass[pi] < 0) myPass[pi] = race.time; }
   if (race.state === 'racing' || race.state === 'finished' || race.state === 'countdown') animals.update(dt, ANIMAL_CTX());
   else if (animals.animals.length) { animals.clearMeshes(); animals.animals = []; }
   if (finishShown && session && !$('results').hidden && (resultsTimer -= dt) <= 0) { resultsTimer = 0.5; renderResults(); }
@@ -1736,6 +1781,12 @@ function frame(now) {
   carDust(sim, view, dt);
   carSmoke(sim, view, dt);
   view.update(sim, W.terrain, dt);
+  if (bot && botView) {
+    if (botView.label) botView.label.visible = camera.position.distanceToSquared(bot.sim.pos) > 81;
+    carDust(bot.sim, botView, dt, 1);
+    botView.update(bot.sim, W.terrain, dt);
+    botView.setLamps({ lights: night ? 2 : 0, high: false, brake: !!bot.sim.braking, reverse: false, blinkL: false, blinkR: false }, night);
+  }
   for (const [id, r] of remotes) {
     if (!r.car.last) { r.view.object.visible = false; continue; }
     r.view.object.visible = true;
@@ -1913,4 +1964,4 @@ loadWorld(prefs.track).then(() => goMenu('', true));
 requestAnimationFrame(frame);
 
 // Acceso de depuración (sólo en desarrollo, no se incluye en el build final).
-if (import.meta.env.DEV) window.__game = { THREE, HF, cloud, pace, renderer, scene, camera, sky, sim, race, remotes, get W() { return W; }, get session() { return session; }, get view() { return view; }, get wiperMode() { return wiperMode; }, get weatherPlan() { return weatherPlan; }, startReplay, recorder, replay, animals };
+if (import.meta.env.DEV) window.__game = { THREE, HF, cloud, pace, renderer, scene, camera, sky, sim, race, remotes, get W() { return W; }, get session() { return session; }, get view() { return view; }, get wiperMode() { return wiperMode; }, get weatherPlan() { return weatherPlan; }, get bot() { return bot; }, startReplay, recorder, replay, animals };
