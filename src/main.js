@@ -4,7 +4,7 @@ import { CarSim } from './carSim.js';
 import { CarView } from './carView.js';
 import { HF, hfDensityAt } from './heightFog.js';
 import { VEHICLES, vehicleById } from './vehicles.js';
-import { makeSky, Dust } from './effects.js';
+import { makeSky, Dust, DustCloud } from './effects.js';
 import { Input, ACTIONS, keyName } from './input.js';
 import { EngineAudio } from './audio.js';
 import { Race, fmt } from './race.js';
@@ -180,6 +180,8 @@ function cycleLights(high) {
 
 const dust = new Dust();
 scene.add(dust.points);
+const cloud = new DustCloud(700); // nubes de polvo que quedan colgadas detrás de los autos
+scene.add(cloud.points);
 const smoke = new Dust(500, 0x3b3a39); // humo del motor dañado
 scene.add(smoke.points);
 const splash = new Dust(500, 0xe4f1f7); // salpicaduras al cruzar agua
@@ -351,6 +353,7 @@ function applyTheme() {
   _skyGray.set(night ? NIGHT.skyGray : 0x9aa3aa);
   const P = night ? NIGHT : DAY_DUST;
   dust.mat.uniforms.color.value.set(P.dust);
+  cloud.mat.uniforms.color.value.set(P.dust);
   smoke.mat.uniforms.color.value.set(P.smoke);
   splash.mat.uniforms.color.value.set(P.splash);
   stars.visible = night;
@@ -613,12 +616,23 @@ function renderKeys() {
 }
 /** Ayuda de abajo a la izquierda, con las teclas elegidas. */
 function renderHelp() {
-  const k = (id) => input.bindings[id].map(keyName).join(' / ') || '—';
-  $('help').innerHTML = `<div><b>${k('throttle')}</b> acelerar &nbsp; <b>${k('reverse')}</b> frenar / reversa &nbsp; <b>${k('brake')}</b> freno de pedal &nbsp; <b>${k('handbrake')}</b> freno de mano</div>` +
-    `<div><b>${k('left')}</b> · <b>${k('right')}</b> doblar &nbsp; <b>${k('lights')}</b> luces &nbsp; <b>${k('high')}</b> altas &nbsp; <b>${k('signalL')}</b> · <b>${k('signalR')}</b> guiños &nbsp; <b>${k('hazard')}</b> balizas</div>` +
-    `<div><b>${k('gearbox')}</b> caja automática/manual &nbsp; <b>${k('shiftUp')}</b> · <b>${k('shiftDown')}</b> subir/bajar cambio &nbsp; <b>${k('ignition')}</b> llave &nbsp; <b>${k('horn')}</b> bocina &nbsp; <b>${k('spare')}</b> auxilio &nbsp; <b>${k('wipers')}</b> limpiaparabrisas</div>` +
-    `<div><b>${k('reset')}</b> volver a la pista &nbsp; <b>${k('camera')}</b> cámara &nbsp; <b>${k('mirror')}</b> espejo &nbsp; <b>${k('sound')}</b> sonido &nbsp; <b>${k('quality')}</b> calidad &nbsp; <b>${k('assist')}</b> autocorrección &nbsp; <b>Esc</b> menú</div>` +
-    `<div>Joystick: gatillos aceleran/frenan, A freno de mano, Y reubicar, X cámara</div>`;
+  const k = (id) => `<b>${input.bindings[id].map(keyName).join('/') || '—'}</b>`;
+  const rows = [
+    `${k('throttle')} acelerar`,
+    `${k('reverse')} frenar / reversa`,
+    `${k('brake')} freno · ${k('handbrake')} de mano`,
+    `${k('left')} ${k('right')} doblar`,
+    `${k('gearbox')} caja · ${k('shiftUp')} ${k('shiftDown')} cambios`,
+    `${k('lights')} luces · ${k('high')} altas`,
+    `${k('signalL')} ${k('signalR')} guiños · ${k('hazard')} balizas`,
+    `${k('ignition')} llave · ${k('horn')} bocina`,
+    `${k('spare')} auxilio · ${k('wipers')} limpia`,
+    `${k('reset')} a la pista · ${k('camera')} cámara`,
+    `${k('mirror')} espejo · ${k('assist')} autocorr.`,
+    `${k('sound')} sonido · ${k('quality')} calidad`,
+    `<b>Esc</b> menú`,
+  ];
+  $('help').innerHTML = rows.map((r) => `<div>${r}</div>`).join('');
 }
 $('btnKeys').onclick = () => { renderKeys(); show('controls'); };
 $('btnKeysBack').onclick = () => { input.capture = null; show('menu'); };
@@ -796,7 +810,7 @@ function applyQuality(s) {
   camera.updateProjectionMatrix();
   sky.scale.setScalar((camera.far * 0.85) / 1200);
   dust.mat.uniforms.uScale.value = (innerHeight / 2) * renderer.getPixelRatio();
-  smoke.mat.uniforms.uScale.value = splash.mat.uniforms.uScale.value = dust.mat.uniforms.uScale.value;
+  smoke.mat.uniforms.uScale.value = splash.mat.uniforms.uScale.value = cloud.mat.uniforms.uScale.value = dust.mat.uniforms.uScale.value;
   view?.setBlobShadow(!s.shadows);
   for (const r of remotes.values()) r.view.setBlobShadow(!s.shadows);
   const mw = s.pixelRatio >= 2 ? 640 : s.pixelRatio >= 1 ? 448 : 320;
@@ -1110,7 +1124,7 @@ function updateHud(dt) {
   if (toastTimer > 0 && (toastTimer -= dt) <= 0) $toast.style.opacity = '0';
   const inGame = mode !== 'menu';
   for (const el of [$race, $board, $('speed'), $('minimap')]) el.style.display = inGame ? '' : 'none';
-  $help.style.opacity = inGame && race.time < 12 && race.state !== 'free' ? '0.85' : '0';
+  $help.style.opacity = inGame ? '0.85' : '0'; // siempre a la vista mientras se juega
   if (!inGame) { $msg.textContent = ''; $sub.textContent = ''; $warn.style.display = 'none'; return; }
 
   $speed.textContent = Math.round(sim.speed * 3.6);
@@ -1202,7 +1216,7 @@ function updateHud(dt) {
 
 // ---------- Polvo ----------
 const rear = [new THREE.Vector3(), new THREE.Vector3()];
-function carDust(car, v, dt) {
+function carDust(car, v, dt, owner = 0) {
   if (car.landImpact > 7) {
     v.rearWheelPositions(rear);
     const nBurst = Math.round(25 * quality.settings.dust);
@@ -1221,14 +1235,54 @@ function carDust(car, v, dt) {
     for (let k = 0; k < n; k++) splash.emit(rear[k % 2], (Math.random() - 0.5) * (2 + sp * 0.5), 2.5 + sp * 0.25 + Math.random() * 1.5, (Math.random() - 0.5) * (2 + sp * 0.5), 0.8 + Math.random() * 0.6, 1.0);
     return;
   }
-  const road = sf ? sf.grip : W.terrain.roadAt(car.pos.x, car.pos.z);
-  if (road >= 0.99) return; // en asfalto no se levanta polvo
+  // (en mundos sin superficies, roadAt dice cuánto camino hay: 1 en el centro del camino de tierra)
+  const onRoad = sf ? 0 : W.terrain.roadAt(car.pos.x, car.pos.z);
+  if (sf && (sf.kind === 'asfalto' || sf.grip >= 0.99)) return; // en asfalto no se levanta polvo
+  const road = sf ? sf.grip : onRoad;
   v.rearWheelPositions(rear);
   const rate = sp * (0.35 + (1 - road) * 0.5) * dt * 4 * quality.settings.dust;
   const count = Math.floor(rate) + (Math.random() < rate % 1 ? 1 : 0);
   for (let k = 0; k < count; k++) {
     dust.emit(rear[k % 2], -car.vel.x * 0.15, 0.5, -car.vel.z * 0.15, 1.2 + sp * 0.03, 1.6);
   }
+  // la nube que queda colgada: más cuanto más rápido y más suelta la tierra
+  // (sólo en superficies secas que largan polvo; con lluvia casi nada)
+  const kind = sf?.kind ?? (onRoad > 0.5 ? 'camino' : 'arena');
+  const loose = { arena: 1.3, tierra: 1.2, camino: 1, ripio: 0.8, monte: 0.8, pasto: 0.4, roca: 0.3 }[kind] || 0;
+  const cr = clamp((sp - 4) / 18, 0, 1) * 9 * loose * (1 - 0.85 * weatherNow.rain) * dt * quality.settings.dust;
+  const cn = Math.floor(cr) + (Math.random() < cr % 1 ? 1 : 0);
+  for (let k = 0; k < cn; k++) {
+    _cv.copy(rear[k % 2]); _cv.y += 0.6;
+    cloud.emitCloud(_cv, car.vel.x * 0.25, 0.6, car.vel.z * 0.25, 2.5 + Math.random() * 1.5, (8 + Math.random() * 5) * Math.min(1.2, 0.6 + loose * 0.5), owner);
+  }
+}
+const _cv = new THREE.Vector3();
+
+/**
+ * Visibilidad dentro del polvo: si la cámara está metida en la nube de otro auto, la niebla se
+ * acerca a pocos metros y toma el color del polvo. Se aplica sobre lo que dejó el clima en este
+ * cuadro (y se deshace en el siguiente si nadie lo recalculó).
+ */
+const dustFog = { d: 0, set: null, base: null };
+const breezeSeed = Math.random() * Math.PI * 2;
+function applyDustFog(dt) {
+  const F = scene.fog, S = dustFog.set;
+  if (S && F.near === S.near && F.far === S.far && F.color.equals(S.color)) { // nadie la tocó: volver a la base
+    F.near = dustFog.base.near; F.far = dustFog.base.far; F.color.copy(dustFog.base.color);
+  }
+  // brisa que gira despacio (a veces saca el polvo del camino, a veces lo deja colgado) + viento
+  const tw = performance.now() / 1000, ang = breezeSeed + tw * 0.012 + Math.sin(tw * 0.05) * 0.8;
+  const bs = 0.9 + 0.8 * Math.sin(tw * 0.031 + breezeSeed);
+  cloud.wind.set(Math.cos(ang) * bs + weatherNow.wind * 9, Math.sin(ang) * bs + weatherNow.wind * 2);
+  const want = mode === 'menu' ? 0 : cloud.densityAt(camera.position.x, camera.position.y, camera.position.z);
+  dustFog.d += (want - dustFog.d) * (1 - Math.exp(-dt * (want > dustFog.d ? 5 : 2)));
+  const d = dustFog.d;
+  if (d < 0.01) { dustFog.set = null; return; }
+  dustFog.base = { near: F.near, far: F.far, color: F.color.clone() };
+  F.near = F.near + (2 - F.near) * d; // en lo más espeso se ven unos 28 m (los postes más cercanos)
+  F.far = F.far + (28 - F.far) * d;
+  F.color.lerp(cloud.mat.uniforms.color.value, Math.min(1, d * 1.2));
+  dustFog.set = { near: F.near, far: F.far, color: F.color.clone() };
 }
 
 const _hood = new THREE.Vector3();
@@ -1406,11 +1460,12 @@ function frame(now) {
       const p = session?.players.get(id);
       if (p) r.view.setName(stale ? p.name + ' (sin señal)' : p.name, stale ? '#aaaaaa' : p.color);
     }
-    carDust(r.car, r.view, dt);
+    carDust(r.car, r.view, dt, 1);
     carSmoke(r.car, r.view, dt);
     r.view.update(r.car, W.terrain, dt);
   }
   dust.update(dt);
+  cloud.update(dt);
   smoke.update(dt);
   splash.update(dt);
 
@@ -1420,6 +1475,7 @@ function frame(now) {
   updateCamera(dt);
   updateAtmosphere();
   updateWeather(dt, now);
+  applyDustFog(dt);
   updateRemoteBeams();
   W.update(camera.position, scene.fog.far);
   sim.ambient = night ? 10 : 22;
@@ -1485,7 +1541,7 @@ addEventListener('resize', () => {
   camera.aspect = innerWidth / innerHeight;
   camera.updateProjectionMatrix();
   dust.mat.uniforms.uScale.value = (innerHeight / 2) * renderer.getPixelRatio();
-  smoke.mat.uniforms.uScale.value = splash.mat.uniforms.uScale.value = dust.mat.uniforms.uScale.value;
+  smoke.mat.uniforms.uScale.value = splash.mat.uniforms.uScale.value = cloud.mat.uniforms.uScale.value = dust.mat.uniforms.uScale.value;
   layoutMirror();
 });
 addEventListener('beforeunload', () => session?.close());
@@ -1563,4 +1619,4 @@ loadWorld(prefs.track).then(() => goMenu('', true));
 requestAnimationFrame(frame);
 
 // Acceso de depuración (sólo en desarrollo, no se incluye en el build final).
-if (import.meta.env.DEV) window.__game = { THREE, HF, renderer, scene, camera, sky, sim, race, remotes, get W() { return W; }, get session() { return session; }, get view() { return view; }, get wiperMode() { return wiperMode; } };
+if (import.meta.env.DEV) window.__game = { THREE, HF, cloud, renderer, scene, camera, sky, sim, race, remotes, get W() { return W; }, get session() { return session; }, get view() { return view; }, get wiperMode() { return wiperMode; } };

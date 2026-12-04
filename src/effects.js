@@ -87,3 +87,61 @@ export class Dust {
     g.attributes.aSize.needsUpdate = true;
   }
 }
+
+/**
+ * Nube de polvo que queda colgada detrás de los autos en tierra (como en un rally: el de atrás
+ * maneja a ciegas si va pegado). Partículas grandes y tenues que duran 10–16 s, crecen y se corren
+ * con el viento. densityAt() dice cuánto polvo hay en un punto (para bajar la visibilidad).
+ */
+export class DustCloud extends Dust {
+  constructor(max = 500, color = 0xd9bd92) {
+    super(max, color);
+    this.owner = new Int8Array(max); // 0: mi auto · 1: otro
+    this.wind = new THREE.Vector2(0.8, 0.3);
+    this.mat.vertexShader = this.mat.vertexShader.replace('smoothstep(1.5, 6.0, -mv.z)', 'smoothstep(2.0, 12.0, -mv.z)');
+  }
+
+  emitCloud(p, vx, vy, vz, size, life, owner) {
+    const i = this.next;
+    this.emit(p, vx, vy, vz, size, life);
+    this.owner[i] = owner;
+  }
+
+  update(dt) {
+    const drag = Math.exp(-0.8 * dt), wx = this.wind.x, wz = this.wind.y;
+    for (let i = 0; i < this.max; i++) {
+      if (this.life[i] >= this.maxLife[i]) { this.alpha[i] = 0; continue; }
+      this.life[i] += dt;
+      const t = this.life[i] / this.maxLife[i];
+      const o = i * 3;
+      // se frena y termina yendo con el viento
+      this.vel[o] = wx + (this.vel[o] - wx) * drag;
+      this.vel[o + 2] = wz + (this.vel[o + 2] - wz) * drag;
+      this.vel[o + 1] *= drag;
+      this.pos[o] += this.vel[o] * dt;
+      this.pos[o + 1] += (this.vel[o + 1] + 0.15) * dt;
+      this.pos[o + 2] += this.vel[o + 2] * dt;
+      this.size[i] += dt * 0.7 * (1 - t * 0.5);
+      this.alpha[i] = 0.28 * Math.min(1, t * 6) * Math.min(1, (1 - t) * 2.5);
+    }
+    const g = this.points.geometry;
+    g.attributes.position.needsUpdate = true;
+    g.attributes.aAlpha.needsUpdate = true;
+    g.attributes.aSize.needsUpdate = true;
+  }
+
+  /** Polvo alrededor de un punto (0 limpio … ~1 no se ve nada). Mi propio polvo cuenta sólo
+   *  cuando tiene más de `ownAge` s (o sea, si me paro y me alcanza). */
+  densityAt(x, y, z, ownAge = 3) {
+    let d = 0;
+    for (let i = 0; i < this.max; i++) {
+      const a = this.alpha[i];
+      if (a <= 0.01 || (this.owner[i] === 0 && this.life[i] < ownAge)) continue;
+      const r = this.size[i] * 0.8, o = i * 3;
+      const dx = this.pos[o] - x, dy = this.pos[o + 1] - y, dz = this.pos[o + 2] - z;
+      const q = dx * dx + dy * dy + dz * dz;
+      if (q < r * r) d += a * (1 - Math.sqrt(q) / r) * 2.5;
+    }
+    return Math.min(1, d);
+  }
+}
