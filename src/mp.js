@@ -1,4 +1,5 @@
 import { Vector3 } from 'three';
+import { VEHICLES } from './vehicles.js';
 import { Host, Client, LocalHost, LocalClient, WsHost, WsClient } from './net.js';
 
 // ?local=1 -> transporte de prueba entre pestañas (sin red).
@@ -81,6 +82,14 @@ export class RemoteCar {
       this.overState = ['ok', 'tumble', 'over', 'push'][st] || 'ok';
       this.overTimer = Number.isFinite(tm) ? tm : 0;
     } else { this.rollTarget = 0; this.overState = 'ok'; }
+    if (Number.isFinite(m.li)) {
+      const li = m.li | 0;
+      this.lamps = { lights: Math.min(2, li & 3), high: !!(li & 4), brake: !!(li & 8), reverse: !!(li & 16), sigL: !!(li & 32), sigR: !!(li & 64), horn: !!(li & 128), wipers: Math.min(2, (li >> 8) & 3) };
+      this.flat = [0, 1, 2, 3].map((k) => ((li >> (10 + k)) & 1 ? 1 : 0)); // el dibujo baja esa esquina
+      // bocina: avisar apenas llega (sin esperar a que se dibuje un cuadro, que con la ventana en
+      // segundo plano no pasa)
+      if (this.lamps.horn !== !!this.hornWas) { this.hornWas = this.lamps.horn; this.onHorn?.(this.lamps.horn); }
+    }
     if (Array.isArray(m.dm) && m.dm.length === 5) {
       const [f, r, l, rt, su] = m.dm.map((v) => (Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : 0));
       Object.assign(this.damage, { front: f, rear: r, left: l, right: rt, susp: su });
@@ -118,10 +127,13 @@ export class RemoteCar {
  * Sesión de juego en red. El anfitrión mantiene la lista oficial de jugadores y reenvía
  * los estados; cada jugador simula su propio auto (sin esperar al servidor = sin lag al manejar).
  *
- * Mensajes:  hello · welcome · lobby · start · s (estado) · fin · left · full
+ * Mensajes:  hello · welcome · lobby · car (cambio de vehículo) · start · s (estado) · fin · left · full
  */
+const okCar = (c) => (VEHICLES.some((v) => v.id === c) ? c : 'truck');
+
 export class Session {
-  constructor({ isHost, name, color, track = 'desierto', damage = true, night = false }) {
+  constructor({ isHost, name, color, car = 'truck', track = 'desierto', damage = true, night = false }) {
+    this.myCar = okCar(car);
     this.track = track;
     this.damage = damage; // opción "daño por golpes" (la decide el anfitrión)
     this.night = night; // de noche (lo decide el anfitrión)
@@ -148,7 +160,7 @@ export class Session {
     h.onLost = (why) => this.onClosed?.(`Se cerró la sala: ${why}.`);
     const code = await h.open();
     this.code = code;
-    this.players.set('host', { id: 'host', name: this.myName, color: this.myColor, progress: 0, finishTime: null });
+    this.players.set('host', { id: 'host', name: this.myName, color: this.myColor, car: this.myCar, progress: 0, finishTime: null });
     h.onData = (id, m) => this.hostReceive(id, m);
     h.onLeave = (id) => {
       if (!this.players.has(id)) return;
@@ -168,7 +180,7 @@ export class Session {
       if (this.players.size >= MAX_PLAYERS) { h.send(id, { t: 'full' }); setTimeout(() => h.kick(id), 300); return; }
       const used = new Set([...this.players.values()].map((p) => p.color));
       let color = COLORS.includes(m.color) && !used.has(m.color) ? m.color : COLORS.find((c) => !used.has(c));
-      this.players.set(id, { id, name: cleanName(m.name), color, progress: 0, finishTime: null, waiting: this.phase === 'racing' });
+      this.players.set(id, { id, name: cleanName(m.name), color, car: okCar(m.car), progress: 0, finishTime: null, waiting: this.phase === 'racing' });
       h.send(id, { t: 'welcome', id, phase: this.phase });
       this.broadcastLobby();
       return;
@@ -176,8 +188,9 @@ export class Session {
     const p = this.players.get(id);
     if (!p) return;
     if (m.t === 'ping' && Number.isFinite(m.c)) { h.send(id, { t: 'pong', c: m.c, h: performance.now() }); return; }
+    if (m.t === 'car') { p.car = okCar(m.car); this.broadcastLobby(); return; }
     if (m.t === 's' && ok3(m.p) && ok3(m.v)) {
-      const out = { t: 's', id, p: m.p, v: m.v, y: num(m.y), st: num(m.st), pr: num(m.pr), dm: Array.isArray(m.dm) ? m.dm.slice(0, 5).map(num) : undefined, ro: Array.isArray(m.ro) ? m.ro.slice(0, 3).map(num) : undefined };
+      const out = { t: 's', id, p: m.p, v: m.v, y: num(m.y), st: num(m.st), pr: num(m.pr), dm: Array.isArray(m.dm) ? m.dm.slice(0, 5).map(num) : undefined, ro: Array.isArray(m.ro) ? m.ro.slice(0, 3).map(num) : undefined, li: num(m.li) };
       p.progress = out.pr;
       this.onPlayerState?.(id, out);
       h.broadcast(out, id);
@@ -188,8 +201,15 @@ export class Session {
     }
   }
 
+  /** Cambiar de vehículo (en la sala de espera). */
+  setCar(car) {
+    this.myCar = okCar(car);
+    if (this.isHost) { this.players.get('host').car = this.myCar; this.broadcastLobby(); }
+    else this.net?.send({ t: 'car', car: this.myCar });
+  }
+
   broadcastLobby() {
-    const players = [...this.players.values()].map(({ id, name, color, waiting }) => ({ id, name, color, waiting: !!waiting }));
+    const players = [...this.players.values()].map(({ id, name, color, car, waiting }) => ({ id, name, color, car, waiting: !!waiting }));
     this.net.broadcast({ t: 'lobby', players, phase: this.phase, track: this.track });
     this.net.sendInfo?.({ name: this.myName, track: this.track, phase: this.phase, visible: this.visible });
     this.onLobby?.();
@@ -230,7 +250,7 @@ export class Session {
       else this.clientReceive(m);
     };
     await c.join(code);
-    c.send({ t: 'hello', name: this.myName, color: this.myColor });
+    c.send({ t: 'hello', name: this.myName, color: this.myColor, car: this.myCar });
     await ready;
     this.startClockSync();
   }
@@ -281,7 +301,7 @@ export class Session {
       const keep = new Map();
       for (const pl of m.players) {
         const old = this.players.get(pl.id);
-        keep.set(pl.id, { ...(old || { progress: 0, finishTime: null }), id: pl.id, name: cleanName(pl.name), color: COLORS.includes(pl.color) ? pl.color : COLORS[0], waiting: pl.waiting });
+        keep.set(pl.id, { ...(old || { progress: 0, finishTime: null }), id: pl.id, name: cleanName(pl.name), color: COLORS.includes(pl.color) ? pl.color : COLORS[0], car: okCar(pl.car), waiting: pl.waiting });
       }
       for (const id of this.players.keys()) if (!keep.has(id)) this.onPlayerLeft?.(id);
       this.players = keep;
@@ -331,6 +351,10 @@ export class Session {
       y: r2(sim.yaw), st: r2(sim.steer), pr: r2(progress),
       dm: [sim.damage.front, sim.damage.rear, sim.damage.left, sim.damage.right, sim.damage.susp].map(r2),
       ro: [r2(sim.roll), ['ok', 'tumble', 'over', 'push'].indexOf(sim.overState), r2(sim.overTimer)],
+      // luces: 0 apagadas · 1 posición · 2 bajas, + 4 altas, + 8 freno, + 16 retroceso, + 32/64 guiños,
+      // + 128 bocina, + 256 × limpiaparabrisas (0–2), + 1024 × ruedas pinchadas (un bit por rueda)
+      li: (sim.lights || 0) + (sim.highBeam ? 4 : 0) + (sim.braking ? 8 : 0) + (sim.reversing ? 16 : 0) + (sim.sigBits || 0) * 32
+        + (sim.hornOn ? 128 : 0) + (sim.wiperMode || 0) * 256 + (sim.flat || []).reduce((b, f, k) => b + (f > 0.3 ? 1024 << k : 0), 0),
     };
     if (this.isHost) this.net.broadcast({ ...msg, id: 'host' });
     else this.net.send(msg);

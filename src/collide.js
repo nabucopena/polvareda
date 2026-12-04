@@ -1,8 +1,10 @@
 // Choques en 2D (vista desde arriba): el auto son dos círculos (trompa y cola),
 // los objetos del escenario son círculos con altura. Simple, barato y estable.
 
-const CAR_R = 1.15; // radio de cada círculo del auto
-const CAR_OFF = 1.35; // distancia de cada círculo al centro
+const CAR_R = 1.15; // radio máximo de cada círculo del auto (el truck; el R12 es más chico)
+const CAR_OFF = 1.35; // distancia de cada círculo al centro (si el auto no trae ficha)
+// Círculos del auto según su ficha: [adelante, atrás] y radio.
+const circles = (car) => { const S = car.spec; return S ? [S.colF, S.colR, S.carR] : [CAR_OFF, -CAR_OFF, CAR_R]; };
 
 export class Colliders {
   constructor(terrain) {
@@ -42,14 +44,16 @@ export class Colliders {
   resolve(sim) {
     const sx = Math.sin(sim.yaw), sz = Math.cos(sim.yaw);
     let hit = 0;
+    const [oF, oR, carR] = circles(sim);
     for (let s = -1; s <= 1; s += 2) {
-      const cx = sim.pos.x + sx * CAR_OFF * s, cz = sim.pos.z + sz * CAR_OFF * s;
+      const off = s > 0 ? oF : oR;
+      const cx = sim.pos.x + sx * off, cz = sim.pos.z + sz * off;
       const b = this.grid.get(this.key(Math.floor(cx / this.cell), Math.floor(cz / this.cell)));
       if (!b) continue;
       for (const c of b) {
         if (c.down || sim.pos.y > c.top || (c.mesh && c.idx >= c.mesh.count)) continue;
         const dx = cx - c.x, dz = cz - c.z;
-        const minD = c.r + CAR_R;
+        const minD = c.r + carR;
         const d2 = dx * dx + dz * dz;
         if (d2 >= minD * minD) continue;
         const d = Math.sqrt(d2) || 0.001;
@@ -94,14 +98,17 @@ export function collideCars(me, other) {
   if (dxc * dxc + dzc * dzc > 36) return 0;
   const ax = Math.sin(me.yaw), az = Math.cos(me.yaw);
   const bx = Math.sin(other.yaw), bz = Math.cos(other.yaw);
+  const [aF, aR, aRad] = circles(me), [bF, bR, bRad] = circles(other);
   let best = 0, nx = 0, nz = 0, side = 0;
   for (let i = -1; i <= 1; i += 2) {
-    const px = me.pos.x + ax * CAR_OFF * i, pz = me.pos.z + az * CAR_OFF * i;
+    const oa = i > 0 ? aF : aR;
+    const px = me.pos.x + ax * oa, pz = me.pos.z + az * oa;
     for (let j = -1; j <= 1; j += 2) {
-      const qx = other.pos.x + bx * CAR_OFF * j, qz = other.pos.z + bz * CAR_OFF * j;
+      const ob = j > 0 ? bF : bR;
+      const qx = other.pos.x + bx * ob, qz = other.pos.z + bz * ob;
       const dx = px - qx, dz = pz - qz;
       const d = Math.hypot(dx, dz);
-      const pen = 2 * CAR_R - d;
+      const pen = aRad + bRad - d;
       if (pen > best) {
         best = pen;
         nx = d > 1e-3 ? dx / d : 1;
@@ -116,7 +123,9 @@ export function collideCars(me, other) {
   const rvx = me.vel.x - other.vel.x, rvz = me.vel.z - other.vel.z;
   const vn = rvx * nx + rvz * nz;
   if (vn >= 0) return 0;
-  const j = -vn * 0.5 * (1 + 0.35); // impulso con masas iguales y restitución 0.35
+  // impulso con restitución 0.35, repartido según las masas (el truck pesa más del doble que el R12)
+  const mA = me.spec?.mass ?? 2400, mB = other.spec?.mass ?? 2400;
+  const j = -vn * (mB / (mA + mB)) * (1 + 0.35);
   me.vel.x += nx * j;
   me.vel.z += nz * j;
   me.yawRate += (ax * nz - az * nx) * j * 0.08 * side;

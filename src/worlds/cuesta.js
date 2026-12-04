@@ -825,10 +825,10 @@ function buildScatter(track, terrain, colliders, list, decor) {
   // pesos por tipo de terreno: [pasto, monte, roca, tierra, ripio, agua]
   const tri = (h, a, peak, b) => (h <= a || h >= b ? 0 : h < peak ? (h - a) / (peak - a) : (b - h) / (b - peak));
   const kinds = [
-    { geo: cactusGeo(), dens: 0.0012, w: [0.6, 0.1, 0.8, 0.7, 0, 0], alt: (h) => tri(h, -1000, -500, -120), scale: () => 0.7 + rnd() * 0.9, collide: (sc) => [0.45 * sc, 5 * sc] },
-    { geo: ichuGeo(), dens: 0.008, w: [1, 0.2, 0.3, 0.3, 0.1, 0], alt: (h) => smoothstep(-750, -450, h), scale: () => 0.6 + rnd() * 0.8, plant: 0.4 },
-    { geo: bushGeo(), dens: 0.006, w: [0.25, 1, 0.15, 0.2, 0.1, 0], alt: () => 1, scale: () => 0.5 + rnd() * 0.9, plant: 0.7 },
-    { geo: treeGeo(), dens: 0.0045, w: [0.05, 1, 0, 0, 0.05, 0], alt: (h) => smoothstep(-300, -550, h), scale: () => 0.8 + rnd() * 0.7, collide: (sc) => [0.45 * sc, 6 * sc] },
+    { geo: cactusGeo(), dens: 0.002, w: [0.6, 0.1, 0.8, 0.7, 0, 0], alt: (h) => tri(h, -1000, -500, -120), scale: () => 0.7 + rnd() * 0.9, collide: (sc) => [0.45 * sc, 5 * sc] },
+    { geo: ichuGeo(), dens: 0.018, w: [1, 0.2, 0.3, 0.3, 0.1, 0], alt: (h) => smoothstep(-750, -450, h), scale: () => 0.6 + rnd() * 0.8, plant: 0.4 },
+    { geo: bushGeo(), dens: 0.013, w: [0.25, 1, 0.15, 0.2, 0.1, 0], alt: () => 1, scale: () => 0.5 + rnd() * 0.9, plant: 0.7 },
+    { geo: treeGeo(), dens: 0.008, w: [0.05, 1, 0, 0, 0.05, 0], alt: (h) => smoothstep(-300, -550, h), scale: () => 0.8 + rnd() * 0.7, collide: (sc) => [0.45 * sc, 6 * sc] },
     { geo: rockGeo(), dens: 0.005, w: [0.12, 0.1, 1, 0.5, 0.4, 0], alt: () => 1, scale: () => 0.4 + rnd() ** 3 * 3.5, collide: (sc) => (sc > 1 ? [sc * 0.85, sc * 0.7] : null), tumble: true },
   ];
   const MIN = 2.5, MAX = 55, band = MAX - MIN;
@@ -1028,7 +1028,7 @@ function buildOffroadScatter(track, terrain, colliders, list, decor, biomes, pat
   const ROCK = rockGeo();
   const kinds = [
     // desde el borde del camino
-    { id: 'scrub', geo: scrubGeo(), dens: 0.0026, near: true, w: [0.35, 1, 0.2, 0.4, 0.15, 0, 0.1, 0.25, 0], plant: 0.55, scale: () => 0.6 + rnd() * 0.7 },
+    { id: 'scrub', geo: scrubGeo(), dens: 0.0055, near: true, w: [0.35, 1, 0.2, 0.4, 0.15, 0, 0.1, 0.25, 0], plant: 0.55, scale: () => 0.6 + rnd() * 0.7 },
     { id: 'stone', geo: ROCK, dens: 0.004, near: true, w: [0.3, 0.3, 1, 0.6, 0.5, 0, 0.05, 0.1, 0.1], stone: true, tumble: true, scale: () => 0.22 + rnd() ** 2 * 0.45 },
     // desde los 25 m: piedras grandes (sólidas)
     { id: 'boulder', geo: ROCK, dens: 0.0005, from: 25, w: [0.05, 0.05, 1, 0.3, 0.1, 0, 0, 0, 0], tumble: true, scale: () => 1.1 + rnd() ** 2 * 2.6, collide: (s) => [s * 0.85, s * 0.7] },
@@ -1036,10 +1036,10 @@ function buildOffroadScatter(track, terrain, colliders, list, decor, biomes, pat
   if (!biomes) {
     // la Cuesta: pajonal arriba, cardones en el medio, árboles abajo (como al costado del camino)
     kinds.push(
-      { id: 'cactus', ...BIO.cactus, dens: 0.0005, from: 55, w: [0.6, 0.1, 0.8, 0.7, 0, 0, 0, 0.3, 0], alt: (h) => tri(h, -1000, -500, -120) },
-      { id: 'ichu', ...BIO.ichu, dens: 0.004, from: 55, w: [1, 0.2, 0.3, 0.3, 0.1, 0, 0, 0.2, 0.3], alt: (h) => smoothstep(-750, -450, h) },
-      { id: 'tree', ...BIO.tree, dens: 0.0018, from: 55, w: [0.05, 1, 0, 0, 0.05, 0, 0.2, 0, 0], alt: (h) => smoothstep(-300, -550, h) },
-      { id: 'bush', ...BIO.bush, dens: 0.002, from: 55, w: [0.25, 1, 0.15, 0.2, 0.1, 0, 0.2, 0.1, 0] },
+      { id: 'cactus', ...BIO.cactus, dens: 0.001, from: 55, w: [0.6, 0.1, 0.8, 0.7, 0, 0, 0, 0.3, 0], alt: (h) => tri(h, -1000, -500, -120) },
+      { id: 'ichu', ...BIO.ichu, dens: 0.009, from: 55, w: [1, 0.2, 0.3, 0.3, 0.1, 0, 0, 0.2, 0.3], alt: (h) => smoothstep(-750, -450, h) },
+      { id: 'tree', ...BIO.tree, dens: 0.004, from: 55, w: [0.05, 1, 0, 0, 0.05, 0, 0.2, 0, 0], alt: (h) => smoothstep(-300, -550, h) },
+      { id: 'bush', ...BIO.bush, dens: 0.0045, from: 55, w: [0.25, 1, 0.15, 0.2, 0.1, 0, 0.2, 0.1, 0] },
     );
   }
   const biomeAtF = (f) => { for (const [a, b, z] of biomes) if (f >= a && f <= b) return z; return biomes[biomes.length - 1][2]; };
@@ -1057,7 +1057,7 @@ function buildOffroadScatter(track, terrain, colliders, list, decor, biomes, pat
   for (const ch of terrain.chunks.values()) {
     const mx = ch.x0 + CH / 2, mz = ch.z0 + CH / 2;
     const far = ch.far; // distancia aproximada del chunk al camino
-    const dfac = far < 250 ? 1 : far < 700 ? 0.6 : 0.35;
+    const dfac = far < 250 ? 1 : far < 700 ? 0.75 : 0.45;
     let list2 = kinds;
     if (biomes) {
       // lejos del camino, la vegetación de la zona del camino más cercano

@@ -3,6 +3,42 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { clamp } from './noise.js';
 import { part, B } from './geom.js';
 import { roughAt } from './carSim.js';
+import { TRUCK } from './vehicles.js';
+import { r12Body, r12Glass, r12Lights, r12Wheel, r12SteeringWheel, R12_WHEEL_HUB, R12_COLUMN_TILT, R12_GAUGES, R12_GAUGE_TILT, R12_TELLTALES, R12_TELL_POS, r12GaugeTexture, r12GearLever, R12_LEVER_BASE, r12Arm, r12Hand } from './r12Model.js';
+
+const clampN = (v, a, b) => Math.min(b, Math.max(a, v));
+// Halos de luces por modelo: [x, y, z] (x + = izquierda). Los giros van por lado.
+const mirrorX = (list) => list.flatMap(([x, y, z]) => [[x, y, z], [-x, y, z]]);
+const GLOWS = {
+  r12: {
+    head: mirrorX([[0.52, 0.63, 1.915]]), tail: mirrorX([[0.6, 0.75, -2.59]]), rev: mirrorX([[0.315, 0.75, -2.588]]),
+    amberL: [[0.64, 0.37, 1.9], [0.4, 0.75, -2.59], [0.82, 0.62, 1.55]], amberR: [[-0.64, 0.37, 1.9], [-0.4, 0.75, -2.59], [-0.82, 0.62, 1.55]],
+  },
+  truck: {
+    head: mirrorX([[0.72, 1.22, 2.73]]), tail: mirrorX([[0.82, 1.3, -2.69]]), rev: [[0, 1.3, -2.69]],
+    amberL: [[1.0, 1.3, -2.69], [1.02, 1.12, 2.62]], amberR: [[-1.0, 1.3, -2.69], [-1.02, 1.12, 2.62]],
+  },
+};
+// Parabrisas del R12 ([z, y] abajo y arriba, ancho) y escobillas: [x del eje, largo].
+export const R12_WINDSHIELD = { bottom: [0.435, 0.91], top: [-0.225, 1.39], width: 1.36, wipers: [[-0.04, 0.64], [-0.6, 0.58]], sweep: 1.72 };
+// Espejos del R12: centro, tamaño del vidrio (m) y a qué punto apunta (para lo que refleja).
+export const R12_MIRRORS = [
+  { name: 'inner', pos: [0, 1.295, -0.14], size: [0.2, 0.058], aim: [0, 1.36, -3.2], straight: true },
+  { name: 'side', pos: [0.9, 1.0, 0.24], size: [0.12, 0.08], aim: [1.6, 1.05, -12], chrome: true },
+];
+const GLOW_COLOR = { head: 0xfff0d0, tail: 0xff2a14, rev: 0xffffff, amberL: 0xffa020, amberR: 0xffa020 };
+let glowTex = null;
+function makeGlowTex() {
+  const c = document.createElement('canvas');
+  c.width = c.height = 64;
+  const x = c.getContext('2d');
+  const g = x.createRadialGradient(32, 32, 0, 32, 32, 32);
+  g.addColorStop(0, 'rgba(255,255,255,1)'); g.addColorStop(0.25, 'rgba(255,255,255,0.55)'); g.addColorStop(1, 'rgba(255,255,255,0)');
+  x.fillStyle = g; x.fillRect(0, 0, 64, 64);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
 
 // Camioneta de desierto tipo "trophy truck" (diseño propio), low-poly.
 // Carrocería = 1 malla (colores por vértice) + 1 malla de luces + calcomanías + 4 ruedas + 4 amortiguadores.
@@ -233,8 +269,20 @@ function makeDriver(suit) {
   return g;
 }
 
+// Medidas de cada modelo para el dibujo: ruedas, abolladuras, vuelco y el piloto que empuja.
+const MODELS = {
+  truck: { wheelR: WHEEL_R, halfW: 1.3, top: 2.6, roof: 2.35, pushY: 2.45, wheelMin: -0.6, wheelMax: 0.3, blob: [3.4, 5.9],
+    dent: { f0: 0.9, fl: 1.7, r0: -0.9, rl: 1.5, s0: 0.35, sl: 0.7, k: 1 }, decal: [W / 2 + 0.06, 1.42, 0.25, 0.55] },
+  r12: { wheelR: 0.285, halfW: 0.82, top: 1.45, roof: 1.42, pushY: 1.4, wheelMin: -0.22, wheelMax: 0.16, blob: [2.0, 4.8],
+    dent: { f0: 0.7, fl: 1.2, r0: -1.3, rl: 1.25, s0: 0.3, sl: 0.5, k: 0.55 }, decal: [0.82, 0.68, -0.38, 0.36] },
+};
+const r12Shared = {};
+
 export class CarView {
-  constructor(color = 0xe8622c, accent = 0xf2efe8, number = 7) {
+  constructor(color = 0xe8622c, accent = 0xf2efe8, number = 7, spec = TRUCK) {
+    this.spec = spec;
+    const M = (this.M = MODELS[spec.model] || MODELS.truck);
+    const isR12 = spec.model === 'r12';
     this.suitColor = color;
     this.object = new THREE.Group(); // contenedor: auto + sombra + nombre
     this.root = new THREE.Group();
@@ -244,7 +292,7 @@ export class CarView {
 
     const mat = new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.55, metalness: 0.15 });
     this.mat = mat;
-    const bodyMesh = new THREE.Mesh(bodyGeometry(color, accent), mat);
+    const bodyMesh = new THREE.Mesh(isR12 ? r12Body(color) : bodyGeometry(color, accent), mat);
     bodyMesh.castShadow = true;
     this.body.add(bodyMesh);
     // Para las abolladuras: posiciones originales de la carrocería.
@@ -256,15 +304,166 @@ export class CarView {
     this._leanE = new THREE.Euler();
 
     lightMat ??= new THREE.MeshBasicMaterial({ vertexColors: true });
-    sharedLights ??= lightsGeometry();
-    this.body.add(new THREE.Mesh(sharedLights, lightMat));
+    if (isR12) {
+      r12Shared.lights ??= r12Lights();
+      r12Shared.glass ??= r12Glass();
+      r12Shared.glassMat ??= new THREE.MeshStandardMaterial({ vertexColors: true, transparent: true, opacity: 0.38, roughness: 0.1, metalness: 0.3, depthWrite: false });
+      // ópticas con material propio (cada auto prende las suyas)
+      const L = r12Shared.lights;
+      this.lamps = {};
+      for (const k of ['head', 'tail', 'rev', 'amberL', 'amberR']) {
+        const m = new THREE.Mesh(L[k], new THREE.MeshBasicMaterial({ vertexColors: true }));
+        this.lamps[k] = m; this.body.add(m);
+      }
+      // relojes del tablero: caras con material propio (de noche se iluminan) y agujas que se mueven
+      r12Shared.gaugeTex ??= R12_GAUGES.map((g) => r12GaugeTexture(g));
+      // (geometría de radio 1: cada reloj se escala a su tamaño)
+      r12Shared.gaugeGeo ??= new THREE.CircleGeometry(1, 24);
+      r12Shared.needleGeo ??= (() => { const g = new THREE.BoxGeometry(0.08, 0.9, 0.05); g.translate(0, 0.35, 0.05); return g; })();
+      this.dashMats = [];
+      this.needles = {};
+      this.needleMat = new THREE.MeshLambertMaterial({ color: 0xff7a2a, emissive: 0x000000 });
+      R12_GAUGES.forEach((g, k) => {
+        const face = new THREE.Group();
+        face.position.set(...g.pos);
+        face.rotation.set(R12_GAUGE_TILT, Math.PI, 0);
+        face.scale.set(g.r, g.r, g.r);
+        const fm = new THREE.MeshLambertMaterial({ map: r12Shared.gaugeTex[k], emissiveMap: r12Shared.gaugeTex[k], emissive: 0x000000 });
+        this.dashMats.push(fm);
+        face.add(new THREE.Mesh(r12Shared.gaugeGeo, fm));
+        const nd = new THREE.Mesh(r12Shared.needleGeo, this.needleMat);
+        face.add(nd);
+        this.needles[g.kind] = { mesh: nd, g, v: g.min };
+        this.body.add(face);
+      });
+      // testigos: cuadraditos que se prenden (guiños, altas, aceite, carga, temperatura, freno de mano)
+      r12Shared.tellGeo ??= new THREE.PlaneGeometry(R12_TELL_POS.size, R12_TELL_POS.size * 0.75);
+      this.tells = {};
+      R12_TELLTALES.forEach(([kind, color], k) => {
+        const m = new THREE.Mesh(r12Shared.tellGeo, new THREE.MeshBasicMaterial({ color: 0x151515 }));
+        m.position.set(R12_TELL_POS.x0 + k * R12_TELL_POS.dx, R12_TELL_POS.y, R12_TELL_POS.z);
+        m.rotation.set(R12_GAUGE_TILT, Math.PI, 0);
+        m.userData.on = new THREE.Color(color);
+        m.userData.off = new THREE.Color(color).multiplyScalar(0.025);
+        m.material.color.copy(m.userData.off);
+        this.tells[kind] = m;
+        this.body.add(m);
+      });
+      this.tellKey = '';
+      // palanca de cambios (se mueve con la marcha)
+      r12Shared.lever ??= r12GearLever();
+      this.lever = new THREE.Mesh(r12Shared.lever, mat);
+      this.lever.position.set(...R12_LEVER_BASE);
+      this.lever.rotation.order = 'ZXY';
+      this.leverAng = { x: 0, z: 0 };
+      this.body.add(this.lever);
+      // volante que gira con la dirección (3,5 vueltas de tope a tope)
+      r12Shared.sw ??= r12SteeringWheel();
+      const col = new THREE.Group();
+      col.position.set(...R12_WHEEL_HUB);
+      col.rotation.x = R12_COLUMN_TILT;
+      this.steeringWheel = new THREE.Mesh(r12Shared.sw, mat);
+      col.add(this.steeringWheel);
+      this.body.add(col);
+      // manos del piloto sobre el aro (a las 10 y 2) y brazos hasta los hombros. Las manos acompañan
+      // al volante y, cuando giró mucho, se vuelven a agarrar más arriba (como se maneja de verdad).
+      r12Shared.hand ??= r12Hand();
+      r12Shared.arm ??= r12Arm();
+      this.handGroup = new THREE.Group();
+      col.add(this.handGroup);
+      this.hands = [1, -1].map((s) => {
+        const h = new THREE.Mesh(r12Shared.hand, mat);
+        h.position.set(s * 0.165, 0.075, -0.012);
+        h.rotation.z = s * 0.95;
+        this.handGroup.add(h);
+        const arm = new THREE.Mesh(r12Shared.arm, mat);
+        arm.userData.shoulder = new THREE.Vector3(0.36 + s * 0.19, 0.98, -0.82);
+        this.body.add(arm);
+        return { h, arm };
+      });
+      this._hw = new THREE.Vector3();
+      const gl = new THREE.Mesh(r12Shared.glass, r12Shared.glassMat);
+      gl.renderOrder = 2;
+      this.body.add(gl);
+      // Limpiaparabrisas: dos escobillas en tándem, apoyadas en el parabrisas (marco del vidrio:
+      // x = costado del auto, y = subiendo por el vidrio desde abajo, z = hacia afuera).
+      const WS = R12_WINDSHIELD;
+      const d = new THREE.Vector3(0, WS.top[1] - WS.bottom[1], WS.top[0] - WS.bottom[0]).normalize();
+      const out = new THREE.Vector3(1, 0, 0).cross(d);
+      this.wsFrame = new THREE.Group();
+      this.wsFrame.position.set(0, WS.bottom[1], WS.bottom[0]);
+      this.wsFrame.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(new THREE.Vector3(1, 0, 0), d, out));
+      this.body.add(this.wsFrame);
+      r12Shared.wiperGeo ??= (() => {
+        const p = [];
+        part(p, B(1, 0.006, 0.008).translate(0.5, 0, 0.012), 0x111112); // brazo
+        part(p, B(0.94, 0.014, 0.018).translate(0.53, 0.012, 0.008), 0x0b0b0c); // escobilla de goma
+        return mergeGeometries(p);
+      })();
+      this.wipers = WS.wipers.map(([sx, len]) => {
+        const w = new THREE.Mesh(r12Shared.wiperGeo, mat);
+        w.position.set(sx, 0.045, 0.006);
+        w.scale.set(len, 1, 1);
+        this.wsFrame.add(w);
+        return w;
+      });
+      this.wiperT = 0; this.wiperAng = 0;
+      // Espejos: interior (arriba al centro del parabrisas) y exterior del lado del piloto. Acá van la
+      // carcasa y un vidrio oscuro; en el auto propio main.js le pone al vidrio lo que refleja.
+      r12Shared.mirrorBox ??= new THREE.BoxGeometry(1, 1, 1);
+      r12Shared.mirrorGlass ??= (() => { const g = new THREE.PlaneGeometry(1, 1); const uv = g.attributes.uv; for (let i = 0; i < uv.count; i++) uv.setX(i, 1 - uv.getX(i)); return g; })();
+      const eye = new THREE.Vector3(...spec.eye);
+      this.mirrors = R12_MIRRORS.map((cfg) => {
+        const M = new THREE.Vector3(...cfg.pos), [w, h] = cfg.size;
+        const toEye = eye.clone().sub(M).normalize();
+        // el interior se ve derecho (sin girarlo de costado); el exterior mira al piloto
+        const face = cfg.straight ? new THREE.Vector3(0, toEye.y, toEye.z).normalize() : toEye.clone();
+        const g = new THREE.Group();
+        g.position.copy(M);
+        g.quaternion.setFromRotationMatrix(new THREE.Matrix4().lookAt(face, new THREE.Vector3(), new THREE.Vector3(0, 1, 0)));
+        r12Shared.chromeMat ??= new THREE.MeshStandardMaterial({ color: 0xc9ced3, roughness: 0.25, metalness: 0.8 });
+        r12Shared.shellMat ??= new THREE.MeshLambertMaterial({ color: 0x18181a });
+        const shell = new THREE.Mesh(r12Shared.mirrorBox, cfg.chrome ? r12Shared.chromeMat : r12Shared.shellMat);
+        shell.scale.set(w + 0.016, h + 0.016, 0.03);
+        shell.position.z = -0.0155;
+        const glass = new THREE.Mesh(r12Shared.mirrorGlass, new THREE.MeshBasicMaterial({ color: 0x3a4148 }));
+        glass.scale.set(w, h, 1);
+        glass.position.z = 0.001;
+        g.add(shell, glass);
+        this.body.add(g);
+        return { ...cfg, group: g, glass, shell };
+      });
+    } else {
+      sharedLights ??= lightsGeometry();
+      this.body.add(new THREE.Mesh(sharedLights, lightMat));
+    }
+
+    // Halos de las luces (sprites aditivos): se notan de noche y, más chicos, de día.
+    const G = GLOWS[spec.model] || GLOWS.truck;
+    glowTex ??= makeGlowTex();
+    this.glow = {};
+    for (const k of Object.keys(G)) {
+      const m = new THREE.SpriteMaterial({ map: glowTex, color: GLOW_COLOR[k], blending: THREE.AdditiveBlending, depthWrite: false, transparent: true });
+      const list = [];
+      for (const [x, y, z, side] of G[k]) {
+        const sp = new THREE.Sprite(m);
+        sp.position.set(x, y, z);
+        sp.visible = false;
+        sp.userData.sharedMap = true;
+        this.body.add(sp);
+        list.push(sp);
+      }
+      this.glow[k] = { m, list };
+    }
+    this.setLamps({ lights: 0, high: false, brake: false, reverse: false, blinkL: false, blinkR: false }, false);
 
     // Número en las puertas.
     this.numTex = numberTexture(number);
     const decal = new THREE.MeshLambertMaterial({ map: this.numTex, transparent: true, alphaTest: 0.5 });
+    const [dx, dy, dz, ds] = M.decal;
     for (const s of [-1, 1]) {
-      const d = new THREE.Mesh(new THREE.PlaneGeometry(0.55, 0.55), decal);
-      d.position.set(s * (W / 2 + 0.06), 1.42, 0.25);
+      const d = new THREE.Mesh(new THREE.PlaneGeometry(ds, ds), decal);
+      d.position.set(s * dx, dy, dz);
       d.rotation.y = (s * Math.PI) / 2;
       this.body.add(d);
     }
@@ -273,24 +472,35 @@ export class CarView {
     shockGeo ??= (() => { const g = new THREE.CylinderGeometry(0.07, 0.07, 1, 6); g.translate(0, 0.5, 0); return g; })();
     shockMat ??= new THREE.MeshLambertMaterial({ color: 0xd9a21b });
     this.wheels = [];
-    const wg = getWheelGeo();
-    for (const [x, z, front] of [[WX, WZ, true], [-WX, WZ, true], [WX, -WZ, false], [-WX, -WZ, false]]) {
+    const wg = isR12 ? (r12Shared.wheel ??= r12Wheel()) : getWheelGeo();
+    const wx = isR12 ? spec.track : WX, wzF = isR12 ? spec.axleF : WZ, wzR = isR12 ? spec.axleR : WZ, wr = M.wheelR;
+    for (const [x, z, front] of [[wx, wzF, true], [-wx, wzF, true], [wx, -wzR, false], [-wx, -wzR, false]]) {
       const pivot = new THREE.Group();
-      pivot.position.set(x, WHEEL_R, z);
+      pivot.position.set(x, wr, z);
       const spinner = new THREE.Mesh(wg, mat);
       spinner.castShadow = true;
       pivot.add(spinner);
       this.root.add(pivot);
       const shock = new THREE.Mesh(shockGeo, shockMat);
+      shock.visible = !isR12; // en el 12 los amortiguadores quedan escondidos en los pasaruedas
       this.root.add(shock);
       this.wheels.push({
         pivot, spinner, front, shock, offset: 0,
-        attach: V(x, WHEEL_R, z),
+        attach: V(x, wr, z),
         top: V(Math.sign(x) * 0.62, 1.78, z - Math.sign(z) * 0.25),
       });
     }
 
-    const blobGeo = new THREE.PlaneGeometry(3.4, 5.9);
+    // R12: eje rígido trasero (se ve abajo, une las dos ruedas de atrás)
+    if (isR12 && spec.rigidRear) {
+      this.axle = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, wx * 2 - 0.1, 6), new THREE.MeshLambertMaterial({ color: 0x222224 }));
+      this.axle.rotation.order = 'ZXY';
+      this.axle.position.set(0, wr, -wzR);
+      this.root.add(this.axle);
+    }
+
+    const blobGeo = new THREE.PlaneGeometry(M.blob[0], M.blob[1]);
+    if (isR12) blobGeo.translate(0, 0.3, 0); // el 12 sobresale más atrás que adelante
     blobGeo.rotateX(-Math.PI / 2);
     this.blob = new THREE.Mesh(blobGeo, new THREE.MeshBasicMaterial({ map: getBlobTex(), transparent: true, depthWrite: false }));
     this.blob.renderOrder = 1;
@@ -321,6 +531,140 @@ export class CarView {
     this.first = true;
   }
 
+  /**
+   * Prende las ópticas (sólo el R12 las tiene separadas). st: { lights: 0 apagadas · 1 posición ·
+   * 2 bajas, high: altas, brake: frenando, reverse: en reversa }.
+   */
+  /**
+   * Luces del auto: st = { lights 0 apagadas · 1 posición · 2 bajas, high, brake, reverse, blinkL,
+   * blinkR (guiño prendido en este instante) }. night: de noche los halos son grandes y el tablero se ilumina.
+   */
+  setLamps(st, night = true) {
+    const key = st.lights * 8 + (st.high ? 4 : 0) + (st.brake ? 2 : 0) + (st.reverse ? 1 : 0) + (st.blinkL ? 32 : 0) + (st.blinkR ? 64 : 0) + (night ? 128 : 0) + (this.inCabin ? 256 : 0);
+    if (key === this.lampKey) return;
+    this.lampKey = key;
+    const n = night ? 1 : 0.45;
+    const glow = (k, side, on, size, op) => {
+      const g = this.glow[k];
+      if (!g) return;
+      g.m.opacity = op * (night ? 1 : 0.6);
+      for (const sp of g.list) {
+        const vis = on && (side == null || Math.sign(sp.position.x) === side);
+        sp.visible = vis;
+        if (vis) sp.scale.setScalar(size * n);
+      }
+    };
+    glow('head', null, st.lights >= 1 && !this.inCabin, // desde adentro no se ven (asomarían por el capó)
+      st.lights >= 2 ? (st.high ? 1.1 : 0.75) : 0.22, st.lights >= 2 ? 0.9 : 0.5);
+    glow('tail', null, st.brake || st.lights >= 1, st.brake ? 0.62 : 0.34, st.brake ? 1 : 0.55);
+    glow('rev', null, st.reverse, 0.45, 0.8);
+    glow('amberL', null, st.blinkL, 0.5, 1);
+    glow('amberR', null, st.blinkR, 0.5, 1);
+    // tablero: se ilumina con las luces prendidas (posición o bajas), sólo se nota de noche
+    if (this.dashMats) {
+      const lit = night && st.lights >= 1;
+      for (const m of this.dashMats) m.emissive.set(lit ? 0xa8d8b8 : 0x000000);
+      this.needleMat.emissive.set(lit ? 0xff6a1a : 0x000000);
+    }
+    const L = this.lamps;
+    if (!L) return;
+    L.amberL.material.color.set(st.blinkL ? 0xffb030 : 0x7a4a14);
+    L.amberR.material.color.set(st.blinkR ? 0xffb030 : 0x7a4a14);
+    // faros: vidrio apagado · posición (lamparita tenue) · bajas · altas (más blanco y brillante)
+    L.head.material.color.set(st.lights >= 2 ? (st.high ? 0xffffff : 0xfff1cc) : st.lights === 1 ? 0xb9ae8e : 0x8e9399);
+    // traseros: rojo oscuro apagado · posición · freno (más fuerte, con o sin luces)
+    L.tail.material.color.set(st.brake ? 0xff3a26 : st.lights >= 1 ? 0xb01c14 : 0x4a1210);
+    L.rev.material.color.set(st.reverse ? 0xffffff : 0x8a8a8a);
+  }
+
+  /**
+   * Limpiaparabrisas y vidrio (sólo el auto propio). mode 0 apagado · 1 lento · 2 rápido. rain 0–1,
+   * dirt: cuánta tierra le llega al vidrio por segundo (0–1), splash: agua y barro de un vado (0–1).
+   */
+  updateGlass(dt, mode, rain, dirt, splash, night, speed = 0) {
+    if (!this.wipers) return;
+    const WS = R12_WINDSHIELD;
+    const prevAng = this.wiperAng;
+    this.animateWipers(dt, mode);
+    // vidrio: una textura con las gotas y la tierra, por dentro del parabrisas
+    if (!this.glassFx) {
+      const c = document.createElement('canvas');
+      c.width = 512; c.height = 300;
+      const len = Math.hypot(WS.top[0] - WS.bottom[0], WS.top[1] - WS.bottom[1]);
+      const tex = new THREE.CanvasTexture(c);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      const m = new THREE.Mesh(new THREE.PlaneGeometry(WS.width, len), new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false, side: THREE.DoubleSide }));
+      m.position.set(0, len / 2, -0.009);
+      m.renderOrder = 3;
+      this.wsFrame.add(m);
+      this.glassFx = { c, g: c.getContext('2d'), tex, m, len, fade: 0 };
+    }
+    const F = this.glassFx, g = F.g, W = F.c.width, H = F.c.height;
+    const px = (sx) => ((sx + WS.width / 2) / WS.width) * W, py = (sy) => (1 - sy / F.len) * H, k = W / WS.width;
+    let dirty = false;
+    // gotas de lluvia (más cuanto más rápido se va) y salpicaduras de barro en los vados
+    const drops = rain * (25 + Math.min(40, Math.abs(speed) * 1.5)) * dt + splash * 160 * dt;
+    for (let n = Math.floor(drops) + (Math.random() < drops % 1 ? 1 : 0); n > 0; n--) {
+      const mud = splash > 0 && Math.random() < 0.6;
+      const r = (mud ? 3 + Math.random() * 7 : 1.5 + Math.random() * 3.5);
+      const x = Math.random() * W, y = Math.random() * H;
+      g.fillStyle = mud ? 'rgba(110,88,62,0.55)' : 'rgba(205,220,232,0.32)';
+      g.beginPath(); g.arc(x, y, r, 0, Math.PI * 2); g.fill();
+      if (!mud) { g.fillStyle = 'rgba(255,255,255,0.35)'; g.beginPath(); g.arc(x - r * 0.3, y - r * 0.3, r * 0.35, 0, Math.PI * 2); g.fill(); }
+      dirty = true;
+    }
+    // polvo: se va asentando de a poco andando por tierra
+    if (dirt > 0) {
+      F.dust = (F.dust || 0) + dirt * dt;
+      if (F.dust > 0.15) { g.fillStyle = `rgba(160,132,98,${Math.min(0.05, F.dust * 0.08)})`; g.fillRect(0, 0, W, H); F.dust = 0; dirty = true; }
+    }
+    // sin lluvia las gotas se secan despacio
+    F.fade += dt;
+    if (F.fade > 0.5) {
+      F.fade = 0;
+      if (rain < 0.05) { g.globalCompositeOperation = 'destination-out'; g.fillStyle = 'rgba(0,0,0,0.035)'; g.fillRect(0, 0, W, H); g.globalCompositeOperation = 'source-over'; dirty = true; }
+    }
+    // lo que barrieron las escobillas desde el cuadro anterior queda limpio
+    if (this.wiperAng !== prevAng) {
+      const a0 = Math.min(prevAng, this.wiperAng) - 0.02, a1 = Math.max(prevAng, this.wiperAng) + 0.02;
+      g.globalCompositeOperation = 'destination-out';
+      g.fillStyle = 'rgba(0,0,0,0.92)';
+      for (const [sx, len] of WS.wipers) {
+        const cx = px(sx), cy = py(0.045);
+        g.beginPath();
+        g.arc(cx, cy, (len + 0.02) * k, -a1, -a0);
+        g.arc(cx, cy, 0.12 * k, -a0, -a1, true);
+        g.closePath(); g.fill();
+      }
+      g.globalCompositeOperation = 'source-over';
+      dirty = true;
+    }
+    if (dirty) F.tex.needsUpdate = true;
+    F.m.material.color.setScalar(night ? 0.35 : 1);
+  }
+
+  /** Escobillas: van y vuelven (lento ~45 por minuto, rápido ~65); al apagarlas terminan la pasada. */
+  animateWipers(dt, mode) {
+    if (!this.wipers) return;
+    if (mode > 0 || this.wiperT > 0) {
+      this.wiperT += dt / (mode === 2 ? 0.92 : 1.35);
+      if (mode === 0 && this.wiperT >= 1) this.wiperT = 0;
+      else this.wiperT %= 1;
+    }
+    this.wiperAng = R12_WINDSHIELD.sweep * (0.5 - 0.5 * Math.cos(this.wiperT * Math.PI * 2));
+    for (const w of this.wipers) w.rotation.z = this.wiperAng;
+  }
+
+  /** Testigos del tablero: st = { turnL, turnR, high, oil, batt, temp, hand } (booleanos). */
+  setTells(st) {
+    if (!this.tells) return;
+    let key = '';
+    for (const k in this.tells) key += st[k] ? '1' : '0';
+    if (key === this.tellKey) return;
+    this.tellKey = key;
+    for (const k in this.tells) { const m = this.tells[k]; m.material.color.copy(st[k] ? m.userData.on : m.userData.off); }
+  }
+
   setName(name, cssColor) {
     if (this.label) this.object.remove(this.label);
     this.label = makeLabel(name, cssColor);
@@ -341,16 +685,17 @@ export class CarView {
     Object.assign(A, { front: d.front, rear: d.rear, left: d.left, right: d.right });
     const P = this.bodyGeo.attributes.position.array, Bp = this.basePos;
     const Ca = this.bodyGeo.attributes.color, Cb = this.baseCol;
+    const Dz = this.M.dent, K = Dz.k;
     for (let i = 0; i < P.length; i += 3) {
       let x = Bp[i], y = Bp[i + 1], z = Bp[i + 2];
       // "ruido" según la posición: vértices repetidos se mueven igual (no se abren grietas)
       const h = Math.abs(Math.sin(x * 12.9898 + y * 78.233 + z * 37.719) * 43758.5453) % 1;
       const h2 = Math.abs(Math.sin(x * 4.1 + y * 9.7 + z * 3.3) * 9631.17) % 1;
       let hit = 0; // cuánto le pegaron a este vértice (para la pintura)
-      if (d.front > 0 && z > 0.9) { const t = Math.min(1, (z - 0.9) / 1.7); z -= d.front * 0.75 * t * (0.5 + 0.9 * h); y -= d.front * 0.3 * t * h2; x *= 1 + d.front * 0.12 * t * (h - 0.5); hit = Math.max(hit, d.front * t); }
-      if (d.rear > 0 && z < -0.9) { const t = Math.min(1, (-0.9 - z) / 1.5); z += d.rear * 0.65 * t * (0.5 + 0.9 * h); y -= d.rear * 0.22 * t * h2; hit = Math.max(hit, d.rear * t); }
-      if (d.left > 0 && x > 0.35) { const t = Math.min(1, (x - 0.35) / 0.7); x -= d.left * 0.55 * t * (0.4 + 1.0 * h); y -= d.left * 0.12 * t * h2; hit = Math.max(hit, d.left * t); }
-      if (d.right > 0 && x < -0.35) { const t = Math.min(1, (-0.35 - x) / 0.7); x += d.right * 0.55 * t * (0.4 + 1.0 * h); y -= d.right * 0.12 * t * h2; hit = Math.max(hit, d.right * t); }
+      if (d.front > 0 && z > Dz.f0) { const t = Math.min(1, (z - Dz.f0) / Dz.fl); z -= d.front * 0.75 * K * t * (0.5 + 0.9 * h); y -= d.front * 0.3 * K * t * h2; x *= 1 + d.front * 0.12 * t * (h - 0.5); hit = Math.max(hit, d.front * t); }
+      if (d.rear > 0 && z < Dz.r0) { const t = Math.min(1, (Dz.r0 - z) / Dz.rl); z += d.rear * 0.65 * K * t * (0.5 + 0.9 * h); y -= d.rear * 0.22 * K * t * h2; hit = Math.max(hit, d.rear * t); }
+      if (d.left > 0 && x > Dz.s0) { const t = Math.min(1, (x - Dz.s0) / Dz.sl); x -= d.left * 0.55 * K * t * (0.4 + 1.0 * h); y -= d.left * 0.12 * K * t * h2; hit = Math.max(hit, d.left * t); }
+      if (d.right > 0 && x < -Dz.s0) { const t = Math.min(1, (-Dz.s0 - x) / Dz.sl); x += d.right * 0.55 * K * t * (0.4 + 1.0 * h); y -= d.right * 0.12 * K * t * h2; hit = Math.max(hit, d.right * t); }
       P[i] = x; P[i + 1] = y; P[i + 2] = z;
       if (Cb) {
         // pintura: raspones grises y golpes oscuros donde pegó
@@ -429,22 +774,64 @@ export class CarView {
       root.quaternion.multiply(this._qr);
       const sn = Math.sin(roll), cs = Math.cos(roll);
       let low = Infinity;
-      for (const x of [-1.3, 1.3]) for (const y of [0, 2.6]) low = Math.min(low, x * sn + y * cs);
+      for (const x of [-this.M.halfW, this.M.halfW]) for (const y of [0, this.M.top]) low = Math.min(low, x * sn + y * cs);
       root.position.y += Math.max(0, -low);
     }
+    if (this.needles) { // agujas, con algo de inercia (sin contacto, la de temperatura cae)
+      const ign = sim.ignition !== false;
+      const vals = { speed: Math.abs(sim.speed || 0) * 3.6, rpm: (sim.rpm || 0) / 1000, temp: ign ? sim.temp ?? 85 : 40 };
+      for (const k in this.needles) {
+        const nd = this.needles[k], g = nd.g;
+        nd.v += (clampN(vals[k], g.min, g.max + (g.max - g.min) * 0.03) - nd.v) * Math.min(1, dt * (k === 'temp' ? 2 : 8));
+        nd.mesh.rotation.z = g.sweep / 2 - ((nd.v - g.min) / (g.max - g.min)) * g.sweep;
+      }
+    }
+    if (this.steeringWheel) {
+      const a = (sim.steer || 0) * (this.spec.steerWheel?.turns || 3.5) * Math.PI;
+      this.steeringWheel.rotation.z = a;
+      // las manos siguen al aro hasta ~70° y después se vuelven a agarrar
+      const step = 1.2;
+      this.handGroup.rotation.z = a - Math.round(a / step) * step;
+    }
+    if (this.lever) { // palanca: R · 1 · 2 (izquierda) — 3 · 4 (derecha), adelante/atrás
+      const gear = sim.gear ?? 1;
+      // (rotation.z negativo inclina el pomo hacia la izquierda del auto, donde están 1ª y 2ª)
+      const pos = { '-1': [-0.24, 0.22], 0: [0, 0], 1: [-0.12, 0.22], 2: [-0.12, -0.22], 3: [0.12, 0.22], 4: [0.12, -0.22] }[gear] || [0, 0];
+      const k = Math.min(1, dt * 14);
+      // primero va al centro (punto muerto) y después a la marcha, como se pasa un cambio
+      const sideOk = Math.abs(this.leverAng.z - pos[0]) < 0.02;
+      const wantX = sideOk ? pos[1] : 0;
+      if (Math.abs(this.leverAng.x) < 0.04) this.leverAng.z += (pos[0] - this.leverAng.z) * k;
+      this.leverAng.x += (wantX - this.leverAng.x) * k;
+      this.lever.rotation.set(this.leverAng.x, 0, this.leverAng.z);
+    }
     root.updateMatrixWorld(true);
+    // brazos y manos: sólo desde afuera (desde la cabina tapan la vista, sobre todo girando a fondo)
+    if (this.hands) { this.handGroup.visible = !this.inCabin; for (const { arm } of this.hands) arm.visible = !this.inCabin; }
+    if (this.hands && !this.inCabin) for (const { h, arm } of this.hands) { // brazo: del hombro a la mano
+      h.getWorldPosition(this._hw);
+      this.body.worldToLocal(this._hw);
+      arm.position.copy(arm.userData.shoulder);
+      arm.scale.set(1, 1, Math.max(0.05, arm.position.distanceTo(this._hw) - 0.03));
+      arm.lookAt(this._hw.applyMatrix4(this.body.matrixWorld));
+      arm.updateMatrixWorld();
+    }
     this.updateDriver(sim, terrain, dt);
 
     // --- Ruedas: buscan el suelo; los amortiguadores se estiran entre rueda y chasis.
-    for (const w of this.wheels) {
+    this.wheels.forEach((w, i) => {
       const p = this._w.copy(w.attach).applyMatrix4(root.matrixWorld);
-      const ground = terrain.heightAt(p.x, p.z) + roughAt(p.x, p.z, sim.roughAmp) + WHEEL_R;
-      const target = Math.abs(roll) > 0.3 ? -0.6 : clamp((ground - p.y) / Math.max(up.y, 0.5), -0.6, 0.3); // volcado: ruedas colgando
+      const flat = sim.flat ? sim.flat[i ^ 1] : 0; // (la física numera derecha/izquierda al revés)
+      const ground = terrain.heightAt(p.x, p.z) + roughAt(p.x, p.z, sim.roughAmp) + this.M.wheelR - flat * (this.spec.flatDrop ?? 0.07);
+      const target = Math.abs(roll) > 0.3 ? this.M.wheelMin : clamp((ground - p.y) / Math.max(up.y, 0.5), this.M.wheelMin, this.M.wheelMax); // volcado: ruedas colgando
       w.offset += (target - w.offset) * Math.min(1, dt * 22);
       w.pivot.position.y = w.attach.y + w.offset;
-      if (w.front) w.pivot.rotation.y = -sim.steer * 0.45;
+      if (w.front) w.pivot.rotation.y = -sim.steer * (this.spec.steerMaxAngle || 0.45);
       // suspensión dañada: ruedas torcidas (comba)
       w.pivot.rotation.z = sim.damage ? Math.sign(w.attach.x) * sim.damage.susp * (w.front ? 0.32 : 0.18) : 0;
+      if (!w.front && this.axle) w.pivot.rotation.z += sim.axlePhi || 0; // eje rígido: las dos se inclinan juntas
+      // pinchada: la cubierta se aplasta abajo
+      w.pivot.scale.y = 1 - 0.18 * flat;
       w.spinner.rotation.x = sim.wheelRot;
       const bot = this._a.set(w.attach.x * 0.8, w.pivot.position.y, w.attach.z);
       const dir = this._w.subVectors(w.top, bot);
@@ -452,6 +839,11 @@ export class CarView {
       w.shock.position.copy(bot);
       w.shock.quaternion.setFromUnitVectors(_up0, dir.divideScalar(len));
       w.shock.scale.set(1, len, 1);
+    });
+    if (this.axle) {
+      const a = this.wheels[2].pivot.position.y, b = this.wheels[3].pivot.position.y;
+      this.axle.position.y = (a + b) / 2;
+      this.axle.rotation.set(0, 0, Math.PI / 2 + Math.atan2(a - b, this.spec.track * 2));
     }
 
     // --- Cabeceo al acelerar/frenar y rolido al doblar (más marcados: suspensión blanda).
@@ -485,14 +877,14 @@ export class CarView {
     const d = this.driver, U = d.userData;
     d.visible = true;
     // lado desde el que empuja: hacia donde apunta el techo (aplanado)
-    const roofP = this._a.set(0, 2.35, 0).applyMatrix4(this.root.matrixWorld);
+    const roofP = this._a.set(0, this.M.roof, 0).applyMatrix4(this.root.matrixWorld);
     const dir = this._w.set(roofP.x - sim.pos.x, 0, roofP.z - sim.pos.z);
     if (dir.lengthSq() < 0.25) dir.set(-Math.cos(sim.yaw), 0, Math.sin(sim.yaw)); // patas arriba: de costado
     dir.normalize();
     // borde del auto que más sobresale hacia ese lado: ahí apoya las manos, parado justo afuera
     let best = -Infinity;
     const P = this._dp ||= new THREE.Vector3();
-    for (const cx of [-1.25, 1.25]) for (const cy of [0.3, 2.45]) {
+    for (const cx of [-this.M.halfW + 0.05, this.M.halfW - 0.05]) for (const cy of [0.3, this.M.pushY]) {
       const c = this._dc.set(cx, cy, 0).applyMatrix4(this.root.matrixWorld);
       const proj = (c.x - sim.pos.x) * dir.x + (c.z - sim.pos.z) * dir.z;
       if (proj > best) { best = proj; P.copy(c); }
@@ -543,10 +935,18 @@ export class CarView {
 
   dispose() {
     this.object.traverse((o) => {
-      if (o.isMesh && ![wheelGeo, sharedLights, shockGeo].includes(o.geometry) && o !== this.blob) o.geometry.dispose();
-      if (o.isSprite) o.material.map.dispose();
+      const shared = [wheelGeo, sharedLights, shockGeo, r12Shared.wheel, r12Shared.glass, r12Shared.sw, r12Shared.gaugeGeo, r12Shared.needleGeo, r12Shared.tellGeo, r12Shared.lever, r12Shared.hand, r12Shared.arm, r12Shared.mirrorBox, r12Shared.mirrorGlass, r12Shared.wiperGeo, ...Object.values(r12Shared.lights || {})];
+      if (o.isMesh && !shared.includes(o.geometry) && o !== this.blob) o.geometry.dispose();
+      if (o.isMesh && this.lamps && Object.values(this.lamps).includes(o)) o.material.dispose();
+      if (o.isSprite && !o.userData.sharedMap) o.material.map.dispose();
     });
     this.numTex.dispose();
     this.mat.dispose();
+    for (const g of Object.values(this.glow)) g.m.dispose();
+    for (const m of this.dashMats || []) m.dispose();
+    this.needleMat?.dispose();
+    for (const m of Object.values(this.tells || {})) m.material.dispose();
+    for (const m of this.mirrors || []) m.glass.material.dispose();
+    if (this.glassFx) { this.glassFx.tex.dispose(); this.glassFx.m.material.dispose(); this.glassFx.m.geometry.dispose(); }
   }
 }

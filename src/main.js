@@ -2,8 +2,10 @@ import * as THREE from 'three';
 import { clamp, smoothstep } from './noise.js';
 import { CarSim } from './carSim.js';
 import { CarView } from './carView.js';
+import { HF, hfDensityAt } from './heightFog.js';
+import { VEHICLES, vehicleById } from './vehicles.js';
 import { makeSky, Dust } from './effects.js';
-import { Input } from './input.js';
+import { Input, ACTIONS, keyName } from './input.js';
 import { EngineAudio } from './audio.js';
 import { Race, fmt } from './race.js';
 import { collideCars } from './collide.js';
@@ -58,18 +60,59 @@ const stars = (() => {
   return pts;
 })();
 scene.add(stars);
-// faros: por óptica, un cono abierto hacia su lado y una luz larga sin borde (penumbra total: se
-// desvanece en gradiente desde el centro), así se ven dos manchas separadas que se estiran lejos
-const headlights = [];
-for (const x of [-0.72, 0.72]) {
-  for (const [ang, pen, spread, dist, ty, I] of [[0.5, 0.45, 16, 30, -1.75, 6], [0.3, 1, 10, 70, -2.1, 24]]) {
-    const l = new THREE.SpotLight(0xfff1d6, 0, 260, ang, pen, 0.5);
-    l.position.set(x, 1.22, 2.6);
-    l.target.position.set(x * spread, ty, dist);
-    l.userData.I = I;
-    l.visible = false;
-    headlights.push(l);
+// Faros con el reparto de luz de un faro real (reglamento europeo ECE R112, para manejar por la
+// derecha). Cada foco proyecta una "máscara" con la intensidad en cada dirección:
+// - Bajas: corte nítido 0,57° por debajo del horizonte (apuntado al 1 %) del lado de los que vienen de
+//   frente; del lado derecho el corte sube a 15° (alumbra la banquina y los carteles más lejos). El
+//   punto más fuerte (~18.000 cd por faro) queda 1–2° abajo y a la derecha, y un abanico ancho y débil
+//   alumbra los costados cerca del auto. Arriba del corte, casi nada (≤ 300 cd: no encandila).
+// - Altas: haz centrado, sin corte, ~45.000 cd por faro (halógenas), angosto: alcanza 150–200 m.
+//   Se suman a las bajas (las bajas quedan prendidas).
+// La luz cae con el cuadrado de la distancia, como la real.
+const DEG = 180 / Math.PI;
+function beamCookie(fn, half, N = 256) {
+  const data = new Uint8Array(N * N * 4), vals = new Float32Array(N * N);
+  const t = Math.tan(half);
+  let max = 0;
+  for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
+    const th = ((2 * (i + 0.5)) / N - 1) * t, tv = ((2 * (j + 0.5)) / N - 1) * t;
+    const v = fn(Math.atan(th) * DEG, Math.atan(tv / Math.sqrt(1 + th * th)) * DEG); // grados: h + derecha, v + arriba
+    vals[j * N + i] = v;
+    max = Math.max(max, v);
   }
+  for (let k = 0; k < N * N; k++) {
+    const c = Math.round(255 * Math.sqrt(vals[k] / max)); // raíz: más resolución en lo débil
+    data[k * 4] = data[k * 4 + 1] = data[k * 4 + 2] = c; data[k * 4 + 3] = 255;
+  }
+  const tex = new THREE.DataTexture(data, N, N);
+  tex.magFilter = tex.minFilter = THREE.LinearFilter;
+  tex.needsUpdate = true;
+  // en el shader se usa lineal: la raíz se deshace con un color "sRGB" aproximado (γ 2)
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+const g2 = (x, s) => Math.exp(-((x / s) ** 2));
+const LOW_PATTERN = (h, v) => {
+  const cut = h <= 0 ? -0.57 : Math.min(-0.57 + h * 0.268, 1.0); // tan 15° = 0,268
+  const below = g2(h - 1.5, 4.5) * g2(v + 1.4, 1.1) + 0.4 * g2(h, 11) * g2(v + 2.2, 2.2) + 0.16 * g2(h, 28) * g2(v + 5, 5);
+  const k = Math.min(1, Math.max(0, (cut + 0.2 - v) / 0.5)), e = k * k * (3 - 2 * k);
+  return below * e + 0.015 * g2(h, 20) * (1 - e) * (v < 8 ? 1 : 0);
+};
+const HIGH_PATTERN = (h, v) => g2(h, 4.5) * g2(v, 2) + 0.25 * g2(h, 13) * g2(v + 1, 4);
+const LOW_HALF = 0.72, HIGH_HALF = 0.36; // medio ángulo de cada máscara (rad)
+const lowCookie = beamCookie(LOW_PATTERN, LOW_HALF, 512), highCookie = beamCookie(HIGH_PATTERN, HIGH_HALF, 256);
+// Intensidad máxima por faro (candelas) de cada auto. El trophy truck lleva además una barra de luces.
+const BEAM_CD = { r12: { low: 18000, high: 45000 }, truck: { low: 26000, high: 160000 } };
+const CD_TO_GAME = 0.18; // de candelas a la escala de luz del juego (calibrado a ojo con la noche)
+// Luces: L recorre apagadas → posición → bajas; K prende/apaga las altas. Los focos existen siempre
+// (cantidad fija: no se recompilan los materiales); sólo cambia su intensidad.
+const headlights = [];
+for (const x of [-1, 1]) for (const kind of ['low', 'high']) {
+  const l = new THREE.SpotLight(0xfff3dc, 0, 0, kind === 'low' ? LOW_HALF : HIGH_HALF, 0.08, 2);
+  l.map = kind === 'low' ? lowCookie : highCookie;
+  Object.assign(l.userData, { x, kind });
+  l.visible = false;
+  headlights.push(l);
 }
 // faros de los demás: tres focos que se reparten entre los autos más cercanos (cantidad fija de
 // luces: no se recompilan los materiales cuando alguien entra o sale de la sala)
@@ -95,22 +138,44 @@ function updateRemoteBeams() {
     if (!r) { l.intensity = 0; return; }
     r.view.root.updateWorldMatrix(true, false); // posición de este cuadro (no la del anterior)
     const m = r.view.root.matrixWorld;
-    l.position.set(0, 1.22, 2.6).applyMatrix4(m);
-    l.target.position.set(0, -1.0, 60).applyMatrix4(m);
+    const [, ly, lz] = LAMPS[r.view.spec.model] || LAMPS.truck;
+    const st = r.car.lamps || { lights: 2, high: false };
+    l.position.set(0, ly, lz).applyMatrix4(m);
+    l.target.position.set(0, st.high ? ly - 0.6 : ly - 2.2, st.high ? 140 : 60).applyMatrix4(m);
     l.target.updateMatrixWorld();
-    l.intensity = 8;
+    l.intensity = st.lights >= 2 ? (st.high ? 14 : 8) : 0;
   });
 }
-// luz de relleno al ras del piso: baja, ancha y suave, ilumina desde el paragolpes hasta donde
-// empiezan los faros (si no, queda un hueco negro justo adelante del capot)
-const groundFill = new THREE.SpotLight(0xffeccc, 0, 22, 1.0, 1, 1);
-groundFill.position.set(0, 0.8, 2.7);
-groundFill.target.position.set(0, -1.6, 7);
-groundFill.visible = false;
+// posición de los faros en cada auto: [x, y, z]
+const LAMPS = { truck: [0.72, 1.22, 2.6], r12: [0.52, 0.63, 1.9] };
 function attachHeadlights() {
   if (!view) return;
-  for (const l of headlights) { view.body.add(l, l.target); }
-  view.body.add(groundFill, groundFill.target);
+  for (const l of headlights) view.body.add(l, l.target);
+  beamKey = null;
+}
+/** Apunta y prende los faros propios según el auto y las luces elegidas (sólo de noche alumbran). */
+let beamKey = null;
+function updateMyBeams() {
+  if (!view) return;
+  const key = view.spec.model + sim.lights + sim.highBeam + night;
+  if (key === beamKey) return;
+  beamKey = key;
+  const [lx, ly, lz] = LAMPS[view.spec.model] || LAMPS.truck;
+  const cd = BEAM_CD[view.spec.model] || BEAM_CD.truck;
+  const on = night && sim.lights >= 2;
+  for (const l of headlights) {
+    const x = l.userData.x * lx; // + izquierda, − derecha
+    l.position.set(x, ly, lz);
+    l.target.position.set(x, ly, lz + 50); // derecho y horizontal: la máscara ya trae el apuntado
+    const high = l.userData.kind === 'high';
+    l.intensity = on && (!high || sim.highBeam) ? cd[l.userData.kind] * CD_TO_GAME : 0;
+  }
+}
+/** Luces del auto propio: L recorre apagadas → posición → bajas; K altas. */
+function cycleLights(high) {
+  if (high) { sim.highBeam = !sim.highBeam; if (sim.highBeam && sim.lights < 2) sim.lights = 2; }
+  else { sim.lights = (sim.lights + 1) % 3; if (sim.lights < 2) sim.highBeam = false; }
+  toast(sim.lights === 0 ? 'Luces apagadas' : sim.lights === 1 ? 'Luces de posición' : sim.highBeam ? 'Luces altas' : 'Luces bajas');
 }
 
 const dust = new Dust();
@@ -138,6 +203,8 @@ const weatherNow = { fog: 0, rain: 0, wind: 0 };
 
 // ---------- Autos ----------
 const sim = new CarSim(null);
+sim.manual = localStorage.getItem('polvareda.manual') === '1';
+sim.signal = 0; sim.hazard = false;
 sim.assist = localStorage.getItem('polvareda.assist') !== '0';
 let view = null;
 const remotes = new Map(); // id -> { car: RemoteCar, view: CarView }
@@ -145,31 +212,49 @@ const hex = (css) => parseInt(css.slice(1), 16);
 const accentFor = (css) => (css === '#f2f2f2' ? 0x2a2a2e : 0xf2efe8);
 const numberFor = (css) => [7, 21, 3, 88, 12, 44, 9, 1][Math.max(0, COLORS.indexOf(css))];
 
-let myCarColor = null;
-function setMyCar(color) {
-  if (view && color === myCarColor) return;
+let myCarColor = null, myCarId = null;
+function setMyCar(color, carId = prefs.car) {
+  if (view && color === myCarColor && carId === myCarId) return;
   myCarColor = color;
+  if (carId !== myCarId) { myCarId = carId; sim.setSpec(vehicleById(carId)); }
   const old = view;
   if (old) { scene.remove(old.object); old.dispose(); }
-  view = new CarView(hex(color), accentFor(color), numberFor(color));
+  view = new CarView(hex(color), accentFor(color), numberFor(color), sim.spec);
   attachHeadlights();
+  attachInnerMirror();
   view.setBlobShadow(!quality.settings.shadows);
   scene.add(view.object);
 }
 
 function ensureRemote(id) {
   let r = remotes.get(id);
-  if (r) return r;
   const p = session?.players.get(id);
+  if (r && p && r.carId !== (p.car || 'truck')) { removeRemote(id); r = null; } // cambió de auto
+  if (r) return r;
   if (!p || !W) return null;
-  const v = new CarView(hex(p.color), accentFor(p.color), numberFor(p.color));
+  const spec = vehicleById(p.car);
+  const v = new CarView(hex(p.color), accentFor(p.color), numberFor(p.color), spec);
   v.setName(p.name, p.color);
   v.setBlobShadow(!quality.settings.shadows);
   scene.add(v.object);
-  r = { car: new RemoteCar(W.terrain), view: v };
+  r = { car: new RemoteCar(W.terrain), view: v, carId: spec.id };
+  r.car.onHorn = (on) => remoteHornAt(id, on);
+  r.car.spec = spec; // medidas y peso para los choques
   remotes.set(id, r);
   return r;
 }
+
+/** Bocina de otro auto: volumen según la distancia y paneo según de qué lado está. */
+function remoteHornAt(id, on) {
+  const r = remotes.get(id);
+  if (!r) return;
+  const p = r.view.root.position;
+  const dx = p.x - camera.position.x, dz = p.z - camera.position.z, d = Math.hypot(dx, dz);
+  camera.getWorldDirection(_hv);
+  const pan = d > 0.1 ? (-_hv.z * dx + _hv.x * dz) / d : 0; // + a la derecha de la cámara
+  audio.remoteHorn(id, on && mode !== 'menu', Math.min(1, 14 / (d + 4)), pan);
+}
+const _hv = new THREE.Vector3();
 
 function removeRemote(id) {
   const r = remotes.get(id);
@@ -177,6 +262,7 @@ function removeRemote(id) {
   scene.remove(r.view.object);
   r.view.dispose();
   remotes.delete(id);
+  audio.remoteHorn(id, false, 0, 0, true);
 }
 
 function gridSpot(slot, count) {
@@ -268,12 +354,13 @@ function applyTheme() {
   smoke.mat.uniforms.color.value.set(P.smoke);
   splash.mat.uniforms.color.value.set(P.splash);
   stars.visible = night;
-  for (const l of headlights) { l.visible = night; l.intensity = night ? l.userData.I : 0; }
+  for (const l of headlights) l.visible = night;
   for (const l of remoteBeams) { l.visible = night; l.intensity = 0; }
-  groundFill.visible = night; groundFill.intensity = night ? 8 : 0;
+  beamKey = null;
 }
 function setNight(on) {
   night = !!on;
+  sim.lights = night ? 2 : 0; sim.highBeam = false; // de noche se larga con las bajas
   applyTheme();
 }
 
@@ -288,7 +375,7 @@ const audio = new EngineAudio();
 input.onFirstInput = () => audio.start();
 
 function show(panel) {
-  for (const id of ['menu', 'lobby', 'results']) $(id).hidden = id !== panel;
+  for (const id of ['menu', 'lobby', 'results', 'controls']) $(id).hidden = id !== panel;
   // Sacar el foco del botón: si no, Espacio/Enter (freno de mano) lo volverían a "apretar".
   if (!panel || document.activeElement?.tagName === 'BUTTON') document.activeElement?.blur?.();
 }
@@ -296,6 +383,7 @@ function show(panel) {
 function prepareRace(slot, count, state = 'countdown', goAt = null) {
   race.reset(goAt);
   sim.resetDamage();
+  sim.initMechanics(sim.spec); // motor andando y caliente, cubiertas sanas
   repairMsg = 0;
   race.state = state;
   const g = gridSpot(slot, count);
@@ -380,7 +468,7 @@ function wireSession(s) {
 async function createRoom() {
   setBusy(true, 'Creando sala…');
   await transportReady;
-  const s = new Session({ isHost: true, name: prefs.name, color: prefs.color, track: prefs.track, damage: prefs.damage, night: prefs.night });
+  const s = new Session({ isHost: true, name: prefs.name, color: prefs.color, car: prefs.car, track: prefs.track, damage: prefs.damage, night: prefs.night });
   sim.damageOn = prefs.damage;
   setNight(prefs.night);
   wireSession(s);
@@ -404,7 +492,7 @@ async function createRoom() {
 async function joinRoom(code) {
   setBusy(true, 'Conectando con la sala ' + code + '…');
   await transportReady;
-  const s = new Session({ isHost: false, name: prefs.name, color: prefs.color });
+  const s = new Session({ isHost: false, name: prefs.name, color: prefs.color, car: prefs.car });
   wireSession(s);
   try {
     await s.join(code);
@@ -436,8 +524,10 @@ const prefs = {
   track: trackById(localStorage.getItem('polvareda.track')).id,
   damage: localStorage.getItem('polvareda.damage') !== '0',
   night: localStorage.getItem('polvareda.night') === '1',
+  car: vehicleById(localStorage.getItem('polvareda.car')).id,
 };
 night = prefs.night;
+sim.lights = night ? 2 : 0;
 for (const id of ['optNight', 'lobbyNight']) {
   $(id).checked = prefs.night;
   $(id).onchange = () => {
@@ -485,6 +575,77 @@ for (const sel of [$('trackSel'), $('lobbyTrack')]) {
   }
   sel.value = prefs.track;
 }
+// ---------- Controles configurables ----------
+function renderKeys() {
+  const ul = $('keysList');
+  ul.innerHTML = '';
+  let group = null;
+  const head = (text) => { const h = document.createElement('li'); h.className = 'khead'; h.textContent = text; ul.append(h); };
+  for (const a of ACTIONS) {
+    if (a.group !== group) head((group = a.group));
+    const li = document.createElement('li');
+    const name = document.createElement('span');
+    name.className = 'grow';
+    name.textContent = a.label;
+    li.append(name);
+    for (const slot of [0, 1]) {
+      const b = document.createElement('button');
+      b.textContent = keyName(input.bindings[a.id][slot]);
+      b.onclick = () => {
+        for (const x of ul.querySelectorAll('button.wait')) x.classList.remove('wait');
+        b.classList.add('wait');
+        b.textContent = 'apretá…';
+        input.capture = (code) => {
+          if (code !== 'Escape') input.bind(a.id, slot, code); // Esc: cancelar
+          renderKeys();
+          renderHelp();
+        };
+      };
+      li.append(b);
+    }
+    ul.append(li);
+  }
+  // fijas (no se cambian)
+  const fixed = document.createElement('li');
+  fixed.className = 'kfixed';
+  fixed.innerHTML = '<span class="grow">Menú / pausa: <b>Esc</b> &nbsp;·&nbsp; Joystick: gatillos aceleran y frenan, stick doblar, A freno de mano, Y volver a la pista, X cámara</span>';
+  ul.append(fixed);
+}
+/** Ayuda de abajo a la izquierda, con las teclas elegidas. */
+function renderHelp() {
+  const k = (id) => input.bindings[id].map(keyName).join(' / ') || '—';
+  $('help').innerHTML = `<div><b>${k('throttle')}</b> acelerar &nbsp; <b>${k('reverse')}</b> frenar / reversa &nbsp; <b>${k('brake')}</b> freno de pedal &nbsp; <b>${k('handbrake')}</b> freno de mano</div>` +
+    `<div><b>${k('left')}</b> · <b>${k('right')}</b> doblar &nbsp; <b>${k('lights')}</b> luces &nbsp; <b>${k('high')}</b> altas &nbsp; <b>${k('signalL')}</b> · <b>${k('signalR')}</b> guiños &nbsp; <b>${k('hazard')}</b> balizas</div>` +
+    `<div><b>${k('gearbox')}</b> caja automática/manual &nbsp; <b>${k('shiftUp')}</b> · <b>${k('shiftDown')}</b> subir/bajar cambio &nbsp; <b>${k('ignition')}</b> llave &nbsp; <b>${k('horn')}</b> bocina &nbsp; <b>${k('spare')}</b> auxilio &nbsp; <b>${k('wipers')}</b> limpiaparabrisas</div>` +
+    `<div><b>${k('reset')}</b> volver a la pista &nbsp; <b>${k('camera')}</b> cámara &nbsp; <b>${k('mirror')}</b> espejo &nbsp; <b>${k('sound')}</b> sonido &nbsp; <b>${k('quality')}</b> calidad &nbsp; <b>${k('assist')}</b> autocorrección &nbsp; <b>Esc</b> menú</div>` +
+    `<div>Joystick: gatillos aceleran/frenan, A freno de mano, Y reubicar, X cámara</div>`;
+}
+$('btnKeys').onclick = () => { renderKeys(); show('controls'); };
+$('btnKeysBack').onclick = () => { input.capture = null; show('menu'); };
+$('btnKeysReset').onclick = () => { input.resetBindings(); renderKeys(); renderHelp(); };
+renderHelp();
+
+// Elegir auto (en el menú y en la sala)
+const CAR_DESC = {
+  truck: 'Camioneta de desierto: 220 km/h, suspensión larguísima. Arcade.',
+  r12: 'IKA-Renault 1977, como el de verdad: 1.4 de 74 CV, 0 a 100 en 15 s, 150 km/h, tracción delantera, caja de 4 (automática en el juego). Cómodo, se va de trompa.',
+};
+for (const sel of [$('carSel'), $('lobbyCar')]) {
+  for (const v of VEHICLES) { const o = document.createElement('option'); o.value = v.id; o.textContent = v.name; sel.append(o); }
+  sel.value = prefs.car;
+  sel.onchange = () => {
+    prefs.car = sel.value;
+    localStorage.setItem('polvareda.car', prefs.car);
+    for (const o of [$('carSel'), $('lobbyCar')]) o.value = prefs.car;
+    $('carDesc').textContent = CAR_DESC[prefs.car] || '';
+    const first = view?.first;
+    setMyCar(myCarColor || prefs.color, prefs.car);
+    if (view && first === false) view.first = false;
+    session?.setCar(prefs.car);
+  };
+}
+$('carDesc').textContent = CAR_DESC[prefs.car] || '';
+
 function showTrackDesc() {
   $('trackDesc').textContent = trackById($('trackSel').value).desc;
   $('lobbyTrackDesc').textContent = trackById($('lobbyTrack').value).desc;
@@ -655,13 +816,16 @@ function updateWeather(dt, now) {
       fog = Math.max(fog, (w.fog || 0) * k); rn = Math.max(rn, (w.rain || 0) * k); wind = Math.max(wind, (w.wind || 0) * k);
     }
   }
-  // niebla de altura: en las zonas altas el auto se mete en las nubes (también fuera del camino),
-  // en bancos que van y vienen con el viento
+  // niebla de altura: una capa de nubes sobre las zonas altas (heightFog.js). Se ve desde abajo
+  // y, adentro, es espesa; acá sólo se calcula cuánta nube rodea a la cámara (cielo, luces).
   const FA = W?.fogAlt;
+  HF.a.value.set(FA ? FA.from : 0, FA ? FA.full - FA.from : 1, FA ? 0.075 * FA.max : 0, FA ? 1 : 0);
+  HF.t.value = now / 1000;
+  HF.color.value.copy(_fogGray);
+  let inCloud = 0;
   if (FA && mode !== 'menu') {
-    const px = camera.position.x, pz = camera.position.z, tt = now / 1000;
-    const bank = 0.72 + 0.32 * Math.sin(px * 0.0023 + tt * 0.03) * Math.sin(pz * 0.0019 - tt * 0.025 + 1.3);
-    fog = Math.max(fog, FA.max * smoothstep(FA.from, FA.full, camera.position.y) * clamp(bank, 0, 1));
+    inCloud = clamp(hfDensityAt(camera.position.x, camera.position.y, camera.position.z), 0, 1);
+    fog = Math.max(fog, inCloud);
   }
   const a = 1 - Math.exp(-2 * dt);
   weatherNow.fog += (fog - weatherNow.fog) * a; weatherNow.rain += (rn - weatherNow.rain) * a; weatherNow.wind += (wind - weatherNow.wind) * a;
@@ -745,8 +909,9 @@ function updateCamera(dt) {
   if (cam.mode === 2) {
     // Cámara de cabina: justo delante del parabrisas, a la altura de los ojos del piloto,
     // con el capó a la vista abajo. Sigue el chasis (no el cabeceo de la carrocería).
-    camera.position.copy(_v.set(0, 2.08, 1.32).applyMatrix4(view.root.matrixWorld));
-    camera.lookAt(_v.set(0, 1.2, 22).applyMatrix4(view.root.matrixWorld));
+    const S = view.spec;
+    camera.position.copy(_v.set(...S.eye).applyMatrix4(view.root.matrixWorld));
+    camera.lookAt(_v.set(...S.look).applyMatrix4(view.root.matrixWorld));
   } else {
     // La cámara va más alta que el techo (2,5 m) y apunta lejos: el auto queda en el tercio
     // inferior y la pista de adelante se ve por encima de él.
@@ -799,9 +964,59 @@ function layoutMirror() {
   mirror.frame.position.set(w / 2, h - 14 - mh / 2, 0);
 }
 layoutMirror();
-const mirrorVisible = () => mode !== 'menu' && (mirror.mode === 1 || (mirror.mode === 0 && cam.mode === 2));
+// En el R12, en vista de cabina, el espejo es el de verdad: arriba al centro del parabrisas, y refleja
+// desde donde está el ojo del piloto (se ve la luneta, la cola y lo que viene atrás). En las demás
+// vistas (y en el truck, que no tiene cabina cerrada) se muestra el espejo arriba de la pantalla.
+// Espejos del R12 (interior y exterior del piloto): el vidrio lo arma carView; acá se calcula lo
+// que refleja, como un espejo de verdad: una cámara en el "ojo reflejado" (el ojo del piloto
+// espejado en el plano del vidrio) mira hacia atrás a través del contorno del espejo.
+const cabinMirrors = [];
+function attachInnerMirror() {
+  for (const m of cabinMirrors) { m.target.dispose(); m.mirror.glass.material.map = null; }
+  cabinMirrors.length = 0;
+  if (!view?.mirrors) return;
+  const E = new THREE.Vector3(...view.spec.eye);
+  for (const mr of view.mirrors) {
+    const [w, h] = mr.size, M = new THREE.Vector3(...mr.pos);
+    const target = new THREE.WebGLRenderTarget(Math.round(1100 * w), Math.round(1100 * h));
+    mr.glass.material.map = target.texture;
+    mr.glass.material.color.set(0xd6d6d6);
+    mr.glass.material.needsUpdate = true;
+    // óptica: la normal del espejo real queda a mitad de camino entre el ojo y el punto al que apunta
+    const toEye = E.clone().sub(M).normalize();
+    const n = toEye.clone().add(new THREE.Vector3(...mr.aim).sub(M).normalize()).normalize();
+    const eyeV = E.clone().addScaledVector(n, -2 * E.clone().sub(M).dot(n));
+    const dir = M.clone().sub(E).normalize().reflect(n);
+    const dist = eyeV.distanceTo(M);
+    const cam = new THREE.PerspectiveCamera(2 * Math.atan(h / 2 / dist) * DEG, w / h, dist * 0.98, 600);
+    cabinMirrors.push({ mirror: mr, target, cam, eyeV, dir });
+  }
+}
+let mirrorFrame = 0;
+function renderInnerMirrors() {
+  const b = view.body.matrixWorld;
+  mirrorFrame++;
+  cabinMirrors.forEach((m, k) => {
+    if (k > 0 && mirrorFrame % 2) return; // el exterior, un cuadro sí y uno no
+    m.cam.position.copy(m.eyeV).applyMatrix4(b);
+    m.cam.up.set(0, 1, 0).transformDirection(b);
+    m.cam.lookAt(_v.copy(m.eyeV).add(m.dir).applyMatrix4(b));
+    m.cam.far = camera.far;
+    m.cam.updateProjectionMatrix();
+    m.mirror.glass.visible = false;
+    renderer.shadowMap.autoUpdate = false;
+    renderer.setRenderTarget(m.target);
+    renderer.render(scene, m.cam);
+    renderer.setRenderTarget(null);
+    renderer.shadowMap.autoUpdate = true;
+    m.mirror.glass.visible = true;
+  });
+}
+const innerMirrorOn = () => cabinMirrors.length > 0 && cam.mode === 2 && mirror.mode !== 2;
+const mirrorVisible = () => mode !== 'menu' && !innerMirrorOn() && (mirror.mode === 1 || (mirror.mode === 0 && cam.mode === 2));
 
 function renderMirror() {
+  if (mode !== 'menu' && innerMirrorOn()) renderInnerMirrors(); // queda listo para el próximo cuadro
   if (!mirrorVisible()) return;
   const m = view.root.matrixWorld;
   mirror.cam.position.copy(_v.set(0, 2.5, -3.1).applyMatrix4(m));
@@ -820,6 +1035,28 @@ function renderMirror() {
 }
 
 // ---------- HUD ----------
+const $gear = $('gearVal');
+const $signals = $('signals');
+const $carWarn = $('carWarn');
+let lastGear = null, wiperMode = 0;
+const FLAT_NAMES = ['delantera derecha', 'delantera izquierda', 'trasera derecha', 'trasera izquierda'];
+const DUSTY = new Set(['tierra', 'ripio', 'arena', 'camino', 'pasto', 'monte', 'roca']);
+/** Avisos del auto (motor, temperatura, cubiertas) abajo a la derecha, arriba de la velocidad. */
+function updateCarWarn() {
+  let t = '';
+  if (mode !== 'menu') {
+    if (sim.seized) t = '⚠ Motor recalentado: esperá que enfríe y arrancá (' + input.bindings.ignition.map(keyName).join('/') + ')';
+    else if (sim.cranking > 0) t = 'Arrancando…';
+    else if (!sim.engineOn) t = 'Motor apagado · ' + input.bindings.ignition.map(keyName).join('/') + ' para arrancar';
+    else if (sim.temp > 112) t = '⚠ Temperatura alta';
+    if (sim.leakCoolant > 0) t += (t ? ' · ' : '') + 'Pierde agua el radiador';
+    const sp = input.bindings.spare.map(keyName).join('/');
+    if (sim.changing > 0) t = `Cambiando la rueda… ${Math.ceil(sim.changing)} s`;
+    else if (sim.flat?.some((f) => f > 0.3)) t += (t ? ' · ' : '') + (sim.spare ? `Rueda pinchada · parado, ${sp} pone el auxilio` : 'Rueda pinchada y sin auxilio: andá así hasta boxes');
+  }
+  if ($carWarn.textContent !== t) { $carWarn.textContent = t; $carWarn.style.display = t ? 'block' : 'none'; }
+}
+let lastBlink = false;
 const $race = $('race'), $speed = $('speedVal'), $msg = $('msg'), $sub = $('sub');
 const $warn = $('warn'), $help = $('help'), $board = $('board'), $toast = $('toast');
 const mini = $('minimap').getContext('2d');
@@ -877,6 +1114,8 @@ function updateHud(dt) {
   if (!inGame) { $msg.textContent = ''; $sub.textContent = ''; $warn.style.display = 'none'; return; }
 
   $speed.textContent = Math.round(sim.speed * 3.6);
+  const gtxt = sim.spec.drive ? (sim.gear === -1 ? 'R' : sim.gear === 0 ? 'N' : sim.gear + 'ª') + (sim.manual ? ' man · ' : ' · ') : '';
+  if ($gear.textContent !== gtxt) $gear.textContent = gtxt;
   hudTimer -= dt;
   if (hudTimer <= 0) {
     hudTimer = 0.1;
@@ -999,7 +1238,7 @@ function carSmoke(car, v, dt) {
   const rate = (t - 0.35) * 45 * dt * quality.settings.dust;
   const count = Math.floor(rate) + (Math.random() < rate % 1 ? 1 : 0);
   if (!count) return;
-  _hood.set(0, 1.7, 1.9).applyMatrix4(v.root.matrixWorld);
+  _hood.set(...(v.spec.hood || [0, 1.7, 1.9])).applyMatrix4(v.root.matrixWorld);
   for (let k = 0; k < count; k++) smoke.emit(_hood, car.vel.x * 0.3, 1.8, car.vel.z * 0.3, 0.9, 2.2);
 }
 
@@ -1007,7 +1246,7 @@ function carSmoke(car, v, dt) {
 let repairMsg = 0;
 function updateRepair(dt) {
   if (!sim.damageOn || !W.repairZones || (race.state !== 'racing' && race.state !== 'free')) return;
-  if (sim.speed > 1.5 || sim.damageTotal <= 0) return;
+  if (sim.speed > 1.5 || (sim.damageTotal <= 0 && !sim.flat?.some((f) => f > 0) && !(sim.coolant < 1) && sim.spare !== false)) return;
   for (const zn of W.repairZones) {
     if ((sim.pos.x - zn.x) ** 2 + (sim.pos.z - zn.z) ** 2 > zn.r * zn.r) continue;
     if (sim.repair(dt)) repairMsg = 0.4;
@@ -1052,28 +1291,54 @@ function drawDamage() {
 
 // ---------- Bucle principal ----------
 const idle = { throttle: 0, brake: 0, steer: 0, handbrake: false };
-const finishedInput = { throttle: 0, brake: 0.6, steer: 0, handbrake: false };
+const finishedInput = { throttle: 0, brake: 0.6, steer: 0, handbrake: false, noReverse: true };
 let acc = 0;
 let last = performance.now();
 
 function handleKeys() {
-  if (input.wasPressed('KeyQ')) quality.cycle();
-  if (input.wasPressed('KeyM')) { audio.toggleMute(); toast(audio.muted ? 'Sonido apagado' : 'Sonido encendido'); }
+  if (input.action('quality')) quality.cycle();
+  if (input.action('sound')) { audio.toggleMute(); toast(audio.muted ? 'Sonido apagado' : 'Sonido encendido'); }
   if (mode === 'menu') return;
-  if (input.wasPressed('KeyC')) { cam.mode = (cam.mode + 1) % 3; localStorage.setItem('polvareda.cam', String(cam.mode)); }
-  if (input.wasPressed('KeyV')) {
+  if (input.action('camera')) { cam.mode = (cam.mode + 1) % 3; localStorage.setItem('polvareda.cam', String(cam.mode)); }
+  if (input.action('signalL')) { sim.signal = sim.signal === -1 ? 0 : -1; sim.sigArmed = false; }
+  if (input.action('signalR')) { sim.signal = sim.signal === 1 ? 0 : 1; sim.sigArmed = false; }
+  if (input.action('hazard')) { sim.hazard = !sim.hazard; toast(sim.hazard ? 'Balizas' : 'Balizas apagadas'); }
+  if (input.action('gearbox')) {
+    if (!sim.spec.drive) toast('El trophy truck sólo tiene caja automática');
+    else {
+      sim.manual = !sim.manual;
+      if (sim.manual && sim.gear === -1 && sim.forwardSpeed > -0.5) sim.gear = 0;
+      localStorage.setItem('polvareda.manual', sim.manual ? '1' : '0');
+      const k = (id) => input.bindings[id].map(keyName).join('/');
+      toast(sim.manual ? `Caja manual: ${k('shiftUp')} sube, ${k('shiftDown')} baja (R · N · 1 · 2 · 3 · 4)` : 'Caja automática');
+    }
+  }
+  if (sim.manual && input.action('shiftUp')) sim.shift(1);
+  if (sim.manual && input.action('shiftDown')) sim.shift(-1);
+  if (input.action('spare')) {
+    const r = sim.spareChange();
+    toast({ start: 'Cambiando la rueda…', cancel: 'Cambio de rueda cancelado', noflat: 'No tenés ninguna rueda pinchada', nospare: 'Ya usaste el auxilio: seguí así hasta boxes', moving: 'Pará el auto para cambiar la rueda' }[r]);
+  }
+  if (input.action('ignition')) { const r = sim.toggleIgnition(); toast(r === 'off' ? 'Motor apagado' : 'Arranque'); }
+  if (input.action('wipers')) {
+    wiperMode = (wiperMode + 1) % 3;
+    toast(sim.spec.model !== 'r12' ? 'El trophy truck no tiene limpiaparabrisas' : ['Limpiaparabrisas apagado', 'Limpiaparabrisas lento', 'Limpiaparabrisas rápido'][wiperMode]);
+  }
+  if (input.action('lights')) cycleLights(false);
+  if (input.action('high')) cycleLights(true);
+  if (input.action('mirror')) {
     mirror.mode = (mirror.mode + 1) % 3;
     localStorage.setItem('polvareda.mirror', String(mirror.mode));
     toast(['Espejo: sólo en vista de cabina', 'Espejo: siempre', 'Espejo: apagado'][mirror.mode]);
   }
-  if (input.wasPressed('KeyT')) {
+  if (input.action('assist')) {
     sim.assist = !sim.assist;
     localStorage.setItem('polvareda.assist', sim.assist ? '1' : '0');
     toast(sim.assist ? 'Autocorrección en rectas: activada' : 'Autocorrección en rectas: desactivada');
   }
-  if (input.wasPressed('KeyR') && sim.overState !== 'ok') {
+  if (input.action('reset') && sim.overState !== 'ok') {
     sim.startPush(); // volcado: el piloto se baja a empujar ya (dando vueltas todavía no se puede)
-  } else if (input.wasPressed('KeyR') && (race.state === 'racing' || race.state === 'free')) {
+  } else if (input.action('reset') && (race.state === 'racing' || race.state === 'free')) {
     const tr = W.track;
     const q = tr.nearestAny(sim.pos.x, sim.pos.z);
     sim.reset(tr.x[q.i], tr.z[q.i], Math.atan2(tr.tx[q.i], tr.tz[q.i]));
@@ -1157,7 +1422,58 @@ function frame(now) {
   updateWeather(dt, now);
   updateRemoteBeams();
   W.update(camera.position, scene.fog.far);
-  audio.update(sim.speed, inp.throttle, sim.contact);
+  sim.ambient = night ? 10 : 22;
+  const inGameNow = mode !== 'menu';
+  audio.update(sim.speed, inp.throttle, sim.contact, sim.spec.drive ? sim.rpm : null, { engineOn: sim.engineOn, cranking: sim.cranking > 0, squeal: inGameNow && sim.contact ? sim.squeal : 0, squealKind: sim.squealKind });
+  sim.hornOn = inGameNow && input.held('horn');
+  sim.wiperMode = sim.spec.model === 'r12' ? wiperMode : 0;
+  audio.horn(sim.hornOn);
+  if (sim.spec.drive && sim.gear !== lastGear) { if (lastGear !== null && inGameNow) audio.clunk(0.45); lastGear = sim.gear; }
+  // Luces de freno: prendidas mientras se pisa el freno (Espacio siempre, aunque esté parado). La
+  // tecla de frenar/reversa también, salvo cuando está haciendo andar el auto marcha atrás.
+  const revGear = sim.manual ? false : sim.spec.drive ? sim.gear === -1 : sim.forwardSpeed < 0.3;
+  sim.braking = input.held('brake') || (sim.manual ? inp.pedal > 0 : inp.brake > 0 && (inp.noReverse || !revGear)) || (!sim.manual && inp.throttle > 0 && sim.forwardSpeed < -0.3);
+  sim.reversing = sim.spec.drive ? sim.gear === -1 : sim.forwardSpeed < -0.5;
+  // Guiños: se cortan solos al enderezar el volante después de doblar (como el de verdad).
+  if (sim.signal) {
+    const s = sim.steer * sim.signal;
+    if (s > 0.25) sim.sigArmed = true;
+    else if (sim.sigArmed && s < 0.06) { sim.signal = 0; sim.sigArmed = false; }
+  }
+  // Relé: ~85 destellos por minuto, todos los autos al mismo compás
+  const blinkOn = (performance.now() / 1000 * 1.42) % 1 < 0.5;
+  const sigL = sim.hazard || sim.signal === -1, sigR = sim.hazard || sim.signal === 1;
+  if ((sigL || sigR) && blinkOn !== lastBlink && mode !== 'menu') audio.tick(blinkOn);
+  lastBlink = blinkOn;
+  sim.sigBits = (sigL ? 1 : 0) + (sigR ? 2 : 0);
+  if (view) view.inCabin = cam.mode === 2;
+  view?.setLamps({ lights: sim.lights, high: sim.highBeam, brake: sim.braking, reverse: sim.reversing, blinkL: sigL && blinkOn, blinkR: sigR && blinkOn }, night);
+  updateMyBeams();
+  for (const [id, r] of remotes) {
+    const L = r.car.lamps;
+    if (!L) continue;
+    r.view.setLamps({ ...L, blinkL: L.sigL && blinkOn, blinkR: L.sigR && blinkOn }, night);
+    r.view.animateWipers(dt, L.wipers || 0);
+    // bocina de los demás: se oye más fuerte de cerca y del lado en que está el auto
+    if (L.horn) remoteHornAt(id, true); // (acompaña al auto si se mueve mientras toca)
+  }
+  const sigTxt = (sigL && blinkOn ? '◀' : '\u2003') + ' ' + (sigR && blinkOn ? '▶' : '\u2003');
+  if ($signals.textContent !== sigTxt) $signals.textContent = sigTxt;
+  // tablero: testigos (aceite y carga se prenden con contacto y el motor parado, como en el real)
+  const dead = sim.ignition && !sim.engineOn;
+  view?.setTells({ turnL: sigL && blinkOn, turnR: sigR && blinkOn, high: sim.lights >= 2 && sim.highBeam, oil: dead, batt: dead, temp: sim.temp > 112, hand: !!inp.handbrake });
+  // vidrio: lluvia, polvo andando por tierra y barro al cruzar el agua
+  const soil = DUSTY.has(sim.surface) ? clamp(sim.speed / 30, 0, 1) * 0.12 * (1 - weatherNow.rain) : 0;
+  const wet = sim.surface === 'agua' || sim.surface === 'vado' || sim.surface === 'barro' ? clamp((sim.speed - 2) / 10, 0, 1) : 0;
+  view?.updateGlass(dt, wiperMode, inGameNow ? weatherNow.rain : 0, inGameNow ? soil : 0, inGameNow ? wet : 0, night, sim.speed);
+  if (sim.newFlat >= 0) { toast(`¡Pinchaste! Rueda ${FLAT_NAMES[sim.newFlat]}`); sim.newFlat = -1; }
+  if (sim.spareDone) { toast('Auxilio puesto. Si pinchás otra, vas así hasta boxes'); sim.spareDone = false; }
+  // radiador roto y caliente: sale vapor del capó
+  if (sim.leakCoolant > 0 && sim.temp > 96 && view) {
+    _hood.set(...(view.spec.hood || [0, 1.7, 1.9])).applyMatrix4(view.root.matrixWorld);
+    if (Math.random() < Math.min(1, (sim.temp - 96) / 15) * 0.8) splash.emit(_hood, sim.vel.x * 0.3, 1.4, sim.vel.z * 0.3, 0.7, 1.8);
+  }
+  updateCarWarn();
   updateHud(dt);
   drawDamage();
   renderer.render(scene, camera);
@@ -1247,4 +1563,4 @@ loadWorld(prefs.track).then(() => goMenu('', true));
 requestAnimationFrame(frame);
 
 // Acceso de depuración (sólo en desarrollo, no se incluye en el build final).
-if (import.meta.env.DEV) window.__game = { THREE, renderer, scene, camera, sky, sim, race, remotes, get W() { return W; }, get session() { return session; }, get view() { return view; } };
+if (import.meta.env.DEV) window.__game = { THREE, HF, renderer, scene, camera, sky, sim, race, remotes, get W() { return W; }, get session() { return session; }, get view() { return view; }, get wiperMode() { return wiperMode; } };
