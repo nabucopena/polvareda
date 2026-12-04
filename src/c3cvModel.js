@@ -64,8 +64,10 @@ function arch(zc, r, forward) {
 }
 
 // Techo: un arco de punta a punta (medido sobre fotos de costado, la distancia entre ejes como regla)
-const ROOF = [[0.45, 1.0], [0.21, 1.49], [-0.2, 1.57], [-0.7, 1.6], [-1.1, 1.55], [-1.45, 1.4], [-1.62, 1.28]];
-const CABIN = [[0.47, 0.95], ...ROOF, [-1.74, 1.13], [-1.74, 0.95]];
+const ROOF = [[0.45, 1.0], [0.21, 1.49], [-0.2, 1.57], [-0.7, 1.6], [-1.1, 1.55], [-1.42, 1.41], [-1.68, 1.17]];
+// Luneta: en la parte de atrás de la capota, entre el techo y la tapa del baúl
+const LUN = [[-1.42, 1.41], [-1.68, 1.17]];
+const CABIN = [[0.47, 0.95], ...ROOF, [-1.74, 1.09], [-1.74, 0.95]];
 const WIN_F = [[0.37, 1.0], [0.2, 1.38], [-0.33, 1.49], [-0.33, 1.0]];
 const WIN_R = [[-0.4, 1.0], [-0.4, 1.5], [-0.97, 1.48], [-0.97, 1.0]];
 const WIN_Q = [[-1.04, 1.0], [-1.04, 1.46], [-1.36, 1.36], [-1.5, 1.12], [-1.5, 1.0]];
@@ -109,8 +111,12 @@ export function c3cvBody(paint) {
   part(p, B(SX * 2 - 0.06, 0.04, 2.2), BLACK, 0, 0.32, -0.62); // piso
   part(p, B(SX * 2 - 0.04, 0.05, 0.5), 0x0e0e0f, 0, 0.36, 1.25); // debajo del capó (motor)
   // Cola: la tapa del baúl sigue el arco del techo hasta el paragolpes
-  extrude(p, [[-1.62, 1.28], [-1.74, 1.13], [-1.9, 0.9], [-2.0, 0.66], [-2.04, 0.48], [-2.04, 0.32], [-1.72, 0.32], [-1.72, 1.28]], SX * 2, paint, { bevel: 0.02 });
-  for (const x of [-0.5, 0.5]) slab(p, [-1.65, 1.26], [-2.0, 0.66], 0.012, 0.012, SEAM, x); // bordes de la tapa
+  // (la pared de adentro no pasa del borde de abajo de la luneta: por ahí se ve atrás y en el espejo)
+  extrude(p, [[-1.68, 1.17], [-1.76, 1.08], [-1.9, 0.88], [-2.0, 0.66], [-2.04, 0.48], [-2.04, 0.32], [-1.68, 0.32]], SX * 2, paint, { bevel: 0.02 });
+  for (const x of [-0.5, 0.5]) slab(p, [-1.7, 1.15], [-2.0, 0.66], 0.012, 0.012, SEAM, x); // bordes de la tapa
+  // marco de goma de la luneta, cosido a la lona
+  for (const x of [-0.42, 0.42]) slab(p, LUN[0], LUN[1], 0.03, 0.03, RUBBER, x);
+  slab(p, [LUN[1][0] + 0.01, LUN[1][1] + 0.012], [LUN[1][0] - 0.01, LUN[1][1] - 0.012], 0.86, 0.03, RUBBER);
   // Cabina: costados con ventanillas y la capota
   for (const s of [-1, 1]) {
     extrude(p, CABIN, 0.04, paint, { holes: [WIN_F, WIN_R, WIN_Q], x: s * (SX - 0.02) });
@@ -122,7 +128,9 @@ export function c3cvBody(paint) {
     }
   }
   // techo: chapa adelante, la capota de lona negra arrollable hasta la luneta
-  for (let i = 1; i < ROOF.length - 1; i++) slab(p, ROOF[i], ROOF[i + 1], SX * 2 + 0.01, 0.03, CANVAS);
+  for (let i = 1; i < ROOF.length - 2; i++) slab(p, ROOF[i], ROOF[i + 1], SX * 2 + 0.01, 0.03, CANVAS);
+  // a los costados de la luneta, la lona baja hasta el baúl
+  for (const s of [-1, 1]) slab(p, LUN[0], LUN[1], 0.24, 0.03, CANVAS, s * 0.53);
   slab(p, [0.21, 1.5], [0.15, 1.52], SX * 2 + 0.02, 0.035, paint); // marco de arriba del parabrisas
   // ---- Puertas y detalles de chapa
   for (const s of [-1, 1]) {
@@ -246,7 +254,7 @@ export function c3cvGlass() {
   const p = [];
   const glass = 0x2c3a44;
   slab(p, [0.45, 1.0], [0.21, 1.49], SX * 2 - 0.03, 0.012, glass); // parabrisas
-  slab(p, [-1.45, 1.4], [-1.62, 1.28], SX * 2 - 0.1, 0.012, glass); // luneta chiquita
+  slab(p, LUN[0], LUN[1], 0.84, 0.012, glass); // luneta
   for (const w of [WIN_F, WIN_R, WIN_Q]) extrude(p, w, SX * 2 - 0.02, glass);
   return taper(mergeGeometries(p));
 }

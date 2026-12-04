@@ -43,7 +43,7 @@ export const P504_MIRRORS = [
 ];
 export const C3CV_WINDSHIELD = { bottom: [0.45, 1.0], top: [0.21, 1.49], width: 1.05, wipers: [[0.02, 0.44], [-0.48, 0.42]], sweep: 1.6 };
 export const C3CV_MIRRORS = [
-  { name: 'inner', pos: [0, 1.39, 0.17], size: [0.18, 0.055], aim: [0, 1.45, -3.2], straight: true },
+  { name: 'inner', pos: [0, 1.39, 0.17], size: [0.18, 0.055], aim: [0, 1.25, -3.2], straight: true }, // mira por la luneta (más baja que el techo)
   { name: 'side', pos: [0.72, 1.07, 0.38], size: [0.1, 0.075], aim: [1.4, 1.1, -12], chrome: true },
 ];
 // Lo propio de cada auto con ficha real (carrocería, interior, tablero, vidrios, espejos).
