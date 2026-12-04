@@ -46,7 +46,9 @@ export const TRACKS = [
       const [{ cuestaSegment }, base] = await Promise.all([import('./cuesta.js'), cuestaBase()]);
       const total = ((base.fullFinish - base.fullStart) * base.track.step) / 1000;
       const kmA = a < 0 ? total + a : a; // negativo: los últimos km
-      return cuestaSegment(base, id, name, kmA, Math.min(b, total));
+      const w = cuestaSegment(base, id, name, kmA, Math.min(b, total));
+      w.altitude = 3322; // la largada de arriba (cerca de Piedra del Molino, 3.348 m), según Copernicus GLO-30
+      return w;
     },
   })),
   // Quebrada del Yaguareté: pista inventada (selva, río, bosque de niebla, pastizal, puna, cañón), en los dos sentidos

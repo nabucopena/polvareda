@@ -13,6 +13,7 @@ import { EngineAudio } from './audio.js';
 import { Race, fmt } from './race.js';
 import { collideCars } from './collide.js';
 import { Bot } from './bot.js';
+import { buildPuddles } from './puddles.js';
 import { Quality } from './quality.js';
 import { Session, RemoteCar, COLORS, LOCAL_TEST, transport } from './mp.js';
 import { RELAY_URL } from './netconfig.js';
@@ -271,6 +272,52 @@ function removeRemote(id) {
   audio.remoteHorn(id, false, 0, 0, true);
 }
 
+// ---------- Charcos (sólo en el asfalto, se ven y se notan cuando llueve) ----------
+let puddleMesh = null;
+// el agua quieta refleja el cielo: de día se ve clara y brillante, de noche negra
+const puddleMat = new THREE.MeshBasicMaterial({ color: 0xc4ccd4, vertexColors: true, transparent: true, opacity: 0, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+function setupPuddles() {
+  if (puddleMesh) { scene.remove(puddleMesh); puddleMesh.geometry.dispose(); puddleMesh = null; }
+  const tr = W.track, T = W.terrain;
+  if (!W.puddles) W.puddles = buildPuddles(tr, (i) => T.surfaceAt?.(tr.x[i], tr.z[i])?.kind === 'asfalto');
+  const P = W.puddles;
+  sim.waterFilm = P.filmAt;
+  // se ve donde hay más de ~1 mm de agua: una franja por charco, con los bordes esfumados
+  const pos = [], col = [], idx = [];
+  const VIS = 1;
+  for (let i = 0; i < tr.n - 1; i++) {
+    if (P.depth[i] <= VIS || P.depth[i + 1] <= VIS) continue;
+    const base = pos.length / 3;
+    for (const j of [i, i + 1]) {
+      const e = P.width[j] * Math.sqrt(1 - VIS / P.depth[j]);
+      for (const [k, a] of [[-1, 0], [-0.55, 1], [0.55, 1], [1, 0]]) {
+        const off = P.side[j] + k * e;
+        const x = tr.x[j] + tr.tz[j] * off, z = tr.z[j] - tr.tx[j] * off;
+        pos.push(x, T.heightAt(x, z) + 0.04, z);
+        col.push(1, 1, 1, a * Math.min(1, (P.depth[j] - VIS) / 1.5)); // las puntas, más finitas
+      }
+    }
+    for (let c = 0; c < 3; c++) idx.push(base + c, base + 4 + c, base + c + 1, base + c + 1, base + 4 + c, base + 5 + c);
+  }
+  if (!idx.length) return;
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('color', new THREE.Float32BufferAttribute(col, 4));
+  g.setIndex(idx);
+  puddleMesh = new THREE.Mesh(g, puddleMat);
+  puddleMesh.renderOrder = 1;
+  puddleMesh.visible = false;
+  scene.add(puddleMesh);
+}
+function updatePuddles() {
+  const w = sim.wet || 0;
+  if (puddleMesh) {
+    puddleMesh.visible = w > 0.08;
+    puddleMat.opacity = clamp((w - 0.08) * 1.2, 0, night ? 0.85 : 0.6);
+    puddleMat.color.setHex(night ? 0x0a0c0f : 0xc4ccd4);
+  }
+}
+
 // ---------- Piloto automático de referencia (sólo en práctica) ----------
 let bot = null, botView = null, myPass = null;
 function removeBot() {
@@ -282,6 +329,7 @@ function setupBot() {
   if (!prefs.bot || mode !== 'solo' || !W) return;
   const color = myCarColor === '#f2f2f2' ? COLORS[1] : '#f2f2f2';
   bot = new Bot(W, sim.spec);
+  bot.sim.waterFilm = W.puddles?.filmAt;
   const g = gridSpot(1, 2);
   bot.reset(g.x, g.z, g.yaw, g.i, race.laps || 1);
   botView = new CarView(hex(color), accentFor(color), 0, sim.spec);
@@ -358,7 +406,9 @@ async function doLoadWorld(def) {
   scene.add(W.group);
   sim.terrain = W.terrain;
   sim.colliders = W.colliders;
+  sim.altitude0 = W.altitude ?? 0; // metros sobre el mar donde la pista tiene altura 0
   sim.track = W.track;
+  setupPuddles();
   W.colliders.onHit = (v) => { cam.shake = Math.max(cam.shake, Math.min(0.5, v * 0.04)); };
   for (const r of remotes.values()) r.car.terrain = W.terrain;
   race.setWorld(W);
@@ -1068,6 +1118,7 @@ function updateWeather(dt, now) {
   }
   const a = 1 - Math.exp(-2 * dt);
   // el camino se moja de a poco mientras llueve y se seca más despacio
+  updatePuddles();
   sim.wet = clamp((sim.wet || 0) + (weatherNow.rain > (sim.wet || 0) ? (weatherNow.rain - sim.wet) * dt / 25 : (weatherNow.rain - sim.wet) * dt / 120), 0, 1);
   weatherNow.fog += (fog - weatherNow.fog) * a; weatherNow.rain += (rn - weatherNow.rain) * a; weatherNow.wind += (wind - weatherNow.wind) * a;
   const wf = weatherNow.fog, wr = weatherNow.rain, ww = weatherNow.wind;
@@ -1475,6 +1526,7 @@ function updateHud(dt) {
       html += `<div>Tiempo ${fmt(race.state === 'finished' ? race.finishTime : race.time)}</div>`;
       html += botHtml();
       if (race.open) html += `<div class="dim">Récord ${fmt(race.best)}</div>`;
+      if (W.altitude) html += `<div class="dim">${(Math.round((W.altitude + sim.pos.y) / 10) * 10).toLocaleString("es-AR")} m sobre el mar · motor al ${Math.round((sim.airPower ?? 1) * 100)} %</div>`;
       else html += `<div class="dim">Vuelta ${fmt(race.state === 'racing' ? race.lapTime : last)}</div>` +
         `<div class="dim">Última ${fmt(last)} · Mejor ${fmt(race.best)}</div>`;
     }
@@ -1547,6 +1599,17 @@ function carDust(car, v, dt, owner = 0) {
   if (!car.contact || sp < 1) return;
   const sf = W.terrain.surfaceAt ? W.terrain.surfaceAt(car.pos.x, car.pos.z) : null;
   if (sp < 3 && !(sf && (sf.kind === 'agua' || sf.kind === 'vado'))) return;
+  // charco en el asfalto mojado: las ruedas levantan agua de costado (más cuanto más rápido)
+  if ((sim.wet || 0) > 0.1 && W.puddles && sp > 4) {
+    v.rearWheelPositions(rear);
+    for (let k = 0; k < 2; k++) {
+      const film = W.puddles.filmAt(rear[k].x, rear[k].z) * sim.wet;
+      if (film < 1) continue;
+      const rate = Math.min(1, film / 4) * sp * 1.6 * dt * quality.settings.dust;
+      const m = Math.floor(rate) + (Math.random() < rate % 1 ? 1 : 0);
+      for (let q = 0; q < m; q++) splash.emit(rear[k], car.vel.x * 0.25 + (Math.random() - 0.5) * sp * 0.4, 1 + sp * 0.12 + Math.random(), car.vel.z * 0.25 + (Math.random() - 0.5) * sp * 0.4, 0.7 + Math.random() * 0.5, 0.9);
+    }
+  }
   if (sf && (sf.kind === 'agua' || sf.kind === 'vado')) {
     // agua: salpicaduras hacia los costados y arriba, más cuanto más rápido
     v.rearWheelPositions(rear);
@@ -1758,7 +1821,7 @@ function frame(now) {
   acc += dt;
   while (acc >= DT) {
     sim.step(DT, inp);
-    if (bot && (race.state === 'racing' || race.state === 'finished')) bot.step(DT, race.time);
+    if (bot && (race.state === 'racing' || race.state === 'finished')) { bot.sim.wet = sim.wet; bot.step(DT, race.time); }
     for (const r of remotes.values()) {
       if (!r.car.last) continue;
       const hit = collideCars(sim, r.car);

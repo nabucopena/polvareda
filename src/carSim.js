@@ -42,7 +42,21 @@ function torqueAt(curve, rpm) {
 }
 
 const BRAKE_HEAT_CAP = 4500; // J/°C de discos, tambores y pastillas
-const WATER_TIME = 8; // segundos para echarle el bidón de agua al radiador
+/**
+ * Aire según la altura sobre el mar (atmósfera estándar). Devuelve la densidad relativa a la del
+ * nivel del mar (arrastre y radiador) y la potencia relativa de un motor sin turbo, que va con la
+ * presión y un poco mejor con el aire más frío: p/√T. A 3.300 m queda en ~0,70.
+ */
+export function airAt(alt) {
+  const tr = Math.max(0.5, 1 - 2.25577e-5 * alt); // T / T0
+  const pr = tr ** 5.2559; // p / p0
+  return { rho: pr / tr, power: pr / Math.sqrt(tr) };
+}
+const WATER_TIME = 8;
+// Hidroplaneo: velocidad a la que una cubierta flota del todo sobre agua honda (fórmula de la NASA,
+// v = 6,36·√p con p en kPa; ~180 kPa de presión → ~85 km/h). Con poca agua el dibujo la saca.
+const HYDRO_V = (6.36 * Math.sqrt(180)) / 3.6;
+const TIRE_W = 0.165; // ancho de la cubierta (m) // segundos para echarle el bidón de agua al radiador
 const SPARE_TIME = 6; // segundos para poner el auxilio (en la realidad, unos minutos)
 
 export class CarSim {
@@ -231,7 +245,7 @@ export class CarSim {
     const fanOk = !(this.damageOn && d.front > 0.6);
     const air = 0.25 + Math.min(1.4, this.speed / 25) + (this.fan && fanOk && this.ignition ? 0.8 : 0);
     const open = clamp((this.temp - 82) / 10, 0.04, 1);
-    const cool = 0.43 * air * open * this.coolant ** 1.5 * (this.temp - amb) + 0.04 * (this.temp - amb);
+    const cool = (0.43 * air * open * this.coolant ** 1.5 * (this.temp - amb) + 0.04 * (this.temp - amb)) * (this.airRho ?? 1) ** 0.8; // el aire fino saca menos calor
     this.temp += ((heat - cool) / (60 * (0.4 + 0.6 * this.coolant))) * dt;
     if (this.temp > 128 && this.engineOn) { this.engineOn = false; this.seized = true; } // se planta
     if (this.seized && this.temp < 95) this.seized = false;
@@ -561,6 +575,8 @@ export class CarSim {
   step(dt, inp) {
     const T = this.terrain;
     this.simTime += dt;
+    const air = airAt((this.altitude0 ?? 0) + this.pos.y); // cuánto aire hay donde está el auto
+    this.airRho = air.rho; this.airPower = air.power;
     this.updateMechanics(dt);
     // motor apagado: el acelerador no hace nada y la tecla de reversa sólo frena
     if (!this.engineOn) inp = { ...inp, throttle: 0, noReverse: true, pedal: inp.pedal ?? inp.brake };
@@ -628,6 +644,30 @@ export class CarSim {
       // mojado (llueve): el asfalto pierde ~30 % de agarre; la tierra, menos
       const wetK = 1 - (this.wet || 0) * (this.surface === 'asfalto' ? 0.3 : 0.12);
       const mu = D ? S.latMu * Math.pow(Math.max(road, 0.05), 0.7) * wetK : 0;
+      // Hidroplaneo: cada cubierta, según el agua que tiene abajo y la velocidad. Una cubierta que
+      // flota no dobla ni frena, y el agua la frena como a un esquí: si es de un solo lado, tira.
+      let hydF = 0, hydR = 0, hydD = 0, hydYaw = 0;
+      this.hydro = 0;
+      const vAbs0 = Math.abs(vel.x * fwd.x + vel.z * fwd.z);
+      if (D && this.waterFilm && (this.wet || 0) > 0.05 && this.surface === 'asfalto' && vAbs0 > 10) {
+        const lx = Math.cos(this.yaw), lz = -Math.sin(this.yaw); // hacia la izquierda del auto
+        let dragL = 0, dragR = 0;
+        for (let k = 0; k < 4; k++) {
+          const fz = k < 2 ? S.axleF : -S.axleR, sx = k % 2 ? S.track : -S.track;
+          const film = 0.4 * this.wet + this.wet * this.waterFilm(pos.x + fwd.x * fz + lx * sx, pos.z + fwd.z * fz + lz * sx); // mm
+          const deep = clamp((film - 1) / 3, 0, 1); // hasta ~1 mm el dibujo de la cubierta la desagota
+          const x = clamp((vAbs0 / HYDRO_V - 0.62) / 0.38, 0, 1);
+          const loss = 0.92 * deep * x * x * (3 - 2 * x);
+          if (k < 2) hydF += loss / 2; else hydR += loss / 2;
+          // el agua que la cubierta tiene que correr: ½·ρ·v²·(alto × ancho)
+          const drag = 0.5 * 1000 * vAbs0 * vAbs0 * (film / 1000) * TIRE_W * 1.5; // (el rocío se lleva más que el agua corrida)
+          if (sx > 0) dragL += drag; else dragR += drag;
+        }
+        hydD = (dragL + dragR) / S.mass;
+        hydYaw = ((dragL - dragR) * S.track) / (S.mass * S.wheelbase * S.wheelbase * 0.3); // rad/s² (I ≈ m·L²·0,3)
+        this.hydro = Math.max(hydF, hydR);
+      }
+      const muD = mu * (1 - (D && D.fwd ? hydF : hydR)); // lo que pueden empujar las motrices
       vF += gF * dt; vR += gR * dt;
       let vRg = vR; // para medir todo lo que hacen las cubiertas de costado (también sostener en la ladera)
       // Fricción estática: en laderas razonables (< ~37°) las cubiertas sostienen el auto de costado,
@@ -639,9 +679,10 @@ export class CarSim {
 
       let a = 0;
       if (D) {
-        a = this.driveAccel(dt, inp, vF, mu, lf);
+        a = this.driveAccel(dt, inp, vF, muD, lf);
+        a -= Math.sign(vF) * hydD; // el agua frena
         if (n.y < 0.6) a *= Math.max(0, (n.y - 0.45) / 0.15);
-        a -= D.aero * (1 + 0.5 * this.damageTotal) * vF * Math.abs(vF);
+        a -= D.aero * (this.airRho ?? 1) * (1 + 0.5 * this.damageTotal) * vF * Math.abs(vF); // con aire fino, menos arrastre
         a -= (D.roll + (sf ? sf.drag : 2.4 * sand) * D.offroad) * Math.sign(vF) * Math.min(1, Math.abs(vF)) * lf;
         a -= visc * D.offroad * vF * lf;
         if (inp.handbrake) a -= Math.sign(vF) * 0.3 * mu * gH * Math.min(1, Math.abs(vF)) * lf; // freno de mano: traseras
@@ -681,14 +722,14 @@ export class CarSim {
         const uDrive = D.fwd ? 0 : Math.max(this.aDrive / cap, this.spin || 0, this.engBrake / cap);
         const uBrake = (this.aBrake * (D.rearBrake ?? 0.3)) / cap;
         const u = clamp(Math.max(uDrive, uBrake), 0, 1);
-        const rearCap = Math.sqrt(Math.max(0.05, 1 - u * u)); // lo que les queda para el costado
+        const rearCap = Math.sqrt(Math.max(0.05, 1 - u * u)) * (1 - hydR); // lo que les queda para el costado (flotando, nada)
         const latUse = Math.abs(this.yawRate * vF) / Math.max(0.5, mu * gH);
         const rearUse = (latUse * rf0) / rf; // lo que les toca sostener, sobre la carga que tienen
         rearOver = clamp((rearUse - rearCap) / 0.4, 0, 1) * clamp((Math.abs(vF) - 3) / 5, 0, 1);
       }
       this.rearOver += (rearOver - (this.rearOver || 0)) * Math.min(1, dt * 6); // la cola sale y vuelve de a poco
       const flatMax = Math.max(...this.flat), flatSum = this.flat[0] + this.flat[1] + this.flat[2] + this.flat[3];
-      const grip = (inp.handbrake ? (D ? 1.2 : 1.5) : S.grip) * (0.7 + 0.3 * road) * (1 - 0.3 * this.damage.susp) * (1 - 0.3 * flatMax) * wetK * lf * (1 - 0.5 * (this.rearOver || 0));
+      const grip = (1 - 0.5 * (hydF + hydR)) * (inp.handbrake ? (D ? 1.2 : 1.5) : S.grip) * (0.7 + 0.3 * road) * (1 - 0.3 * this.damage.susp) * (1 - 0.3 * flatMax) * wetK * lf * (1 - 0.5 * (this.rearOver || 0));
       // cubiertas pinchadas: frenan (se arrastran) y tiran el auto hacia su lado
       if (flatSum > 0) vF -= Math.sign(vF) * Math.min(Math.abs(vF), flatSum * 0.9 * dt);
       const vRbefore = vR;
@@ -704,7 +745,7 @@ export class CarSim {
       vR *= Math.exp(-grip * dt);
       // Autos con ficha real: las cubiertas no frenan el costado más de lo que agarra el suelo
       // (en tierra suelta un derrape dura; en asfalto se corta enseguida).
-      if (D) { const maxDv = mu * gH * n.y * lf * dt; if (Math.abs(vRbefore - vR) > maxDv) vR = vRbefore - Math.sign(vRbefore - vR) * maxDv; }
+      if (D) { const maxDv = mu * (1 - 0.5 * (hydF + hydR)) * gH * n.y * lf * dt; if (Math.abs(vRbefore - vR) > maxDv) vR = vRbefore - Math.sign(vRbefore - vR) * maxDv; }
       // Fuerza lateral real de las cubiertas (con tope según el suelo). En suelo blando, derrapando
       // de costado, la cubierta se clava: el auto "tropieza" (así vuelcan los autos de rally).
       // Tropezar sólo pasa derrapando de costado rápido; doblando normal el tope es el del camino,
@@ -764,6 +805,8 @@ export class CarSim {
         lim *= 1 + 0.9 * over;
         // Freno de mano: las traseras se traban y la cola sale; el giro ya no lo limita el agarre de adelante.
         if (inp.handbrake) lim *= 3;
+        // ruedas de adelante flotando: el volante no hace nada
+        target *= 1 - hydF; lim *= Math.max(0.08, 1 - hydF);
         target = clamp(target, -lim, lim) * (inp.handbrake ? 1.6 : 1);
       } else {
         const maxAngle = lerp(0.6, 0.13, clamp(speed / 40, 0, 1));
@@ -787,7 +830,9 @@ export class CarSim {
         }
       }
       // Sin apoyo la dirección no muerde: el giro sigue con su inercia.
-      this.yawRate += (target - this.yawRate) * Math.min(1, dt * 8.5 * lf * (1 - 0.5 * (this.rearOver || 0)));
+      // (flotando, las cubiertas casi no frenan el giro: sigue con su inercia y con lo que tira el agua)
+      this.yawRate += (target - this.yawRate) * Math.min(1, dt * 8.5 * lf * (1 - 0.5 * (this.rearOver || 0)) * (1 - 0.85 * Math.max(hydF, hydR)));
+      this.yawRate += hydYaw * dt;
     } else if (!overturned) {
       // En el aire: un poco de control para "acomodar" el auto. El rolido sigue con su inercia.
       this.airTime += dt;
@@ -885,7 +930,7 @@ export class CarSim {
     }
     if (!synced) { if (!shifting) this.rpm += (rpm - this.rpm) * Math.min(1, dt * 15); this.engBrake = 0; }
     if (this.shiftT <= 0 && pedal > 0 && rpm < D.redline + 100) {
-      const T = (Tm = torqueAt(D.torque, rpm) * pedal * (1 - 0.35 * this.damageTotal) * (this.misfire ?? 1));
+      const T = (Tm = torqueAt(D.torque, rpm) * pedal * (1 - 0.35 * this.damageTotal) * (this.misfire ?? 1) * (this.airPower ?? 1)); // en la altura entra menos aire al motor
       const rotF = 1.04 + (D.inertia ?? 0.0025) * ratio * ratio; // inercia del motor, la caja y las ruedas
       let ad = (T * ratio * D.eff) / (S.wheelR * S.mass * rotF);
       // Tracción delantera: acelerando se descarga la trompa y patina antes. Tracción trasera: al revés,

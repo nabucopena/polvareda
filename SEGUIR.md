@@ -21,6 +21,8 @@ Leé esto primero si venís a continuar el trabajo. Actualizalo al terminar cada
   - `manual-check.mjs`: caja manual y frenos.
   - `downshift-check.mjs`: rebajes y freno motor.
   - `temp-check.mjs`: temperatura del motor.
+  - `alt-check.mjs`: la altura (0–100, máxima, subida al 8 %, temperatura) a 0, 2.200 y 3.322 m.
+  - `hydro-check.mjs`: hidroplaneo con un charco de un solo lado y de lado a lado, a varias velocidades.
   - `roll-check.mjs`: vuelcos con freno de mano y derrapando de costado en cada suelo.
   - `cuesta-bot.mjs`: piloto automático con la física del juego; se usa desde la consola del navegador con la pista cargada (`(await import('/tools/cuesta-bot.mjs')).run(__game.W, 'p504')`). Tiempos en la Cuesta completa (2026-12-04): R12 ~22:50, 504 ~22:00 (descontando dos trabadas del piloto contra pircas en el km 6,9 y el 23,45).
   - `lift-check.mjs`: en curva cerca del límite (`GRIP=0.95`), qué hace la cola al seguir acelerando, levantar el pie o frenar; y rebajes a lo bruto vs con punta-taco.
@@ -53,6 +55,33 @@ Leé esto primero si venís a continuar el trabajo. Actualizalo al terminar cada
 - Hay un solo auxilio (U, 6 s parado). Si se usó, se sigue con la rueda pinchada hasta boxes.
 - La lista de controles va siempre a la izquierda mientras se juega, con las teclas configuradas.
 - Nada de servidores pagos.
+
+## Próxima tanda (pedida el 2026-12-04, para hacer ese mismo día desde la siguiente sesión de 5 horas)
+
+Ideas que el usuario eligió. Hacerlas de a una, probarlas y preguntar antes de subir cada una. Los efectos tienen que salir de la física, no de trucos.
+
+Le gustaron (hacer primero):
+
+1. ✔ (hecho, falta que lo pruebe el usuario) `airAt()` en carSim con la atmósfera estándar: `altitude0` (altura sobre el mar de la altura 0 de la pista; la Cuesta arranca a 3.322 m según Copernicus) más `pos.y`. Potencia × p/√T (69 % arriba, 78 % abajo), arrastre × densidad, radiador × densidad^0,8. Tablero: "3.320 m sobre el mar · motor al 69 %". Prueba: `tools/alt-check.mjs` (R12 0–100: 14,9 s al nivel del mar, 22,1 s arriba). Las demás pistas quedan a nivel del mar (falta la altura real de Los Colorados).
+   Pedido original — **Altura sobre el motor:** con el aire más fino el motor rinde menos (en la Cuesta, a 3.000 m, ~25 % menos). Que salga de la densidad del aire según la altura real de la pista, y que también afecte al radiador (enfría menos).
+2. ✔ (hecho, falta que lo pruebe el usuario) Charcos en `src/puddles.js`: en los bajos del perfil, adentro de las curvas y en manchas sueltas, sólo en asfalto, dentro del camino. `filmAt(x, z)` da los mm de agua; `sim.waterFilm` lo usa por rueda. Cada cubierta flota según la profundidad (desde ~1 mm) y la velocidad (fórmula de la NASA, ~85 km/h con 180 kPa): adelante flotando el volante no hace nada, atrás la cola se va, y el agua frena cada rueda (un charco de un lado tira hacia ese lado, ~2° en 20 m a 95 km/h). Se ven como un brillo claro (de noche oscuro) y las ruedas levantan agua. Prueba: `tools/hydro-check.mjs`. En la Cuesta km 0–5 hay 12 charcos.
+   Pedido original — **Hidroplaneo:** con lluvia fuerte, en asfalto, a más de ~90 km/h una rueda flota sobre el agua y el auto tira para ese lado. Que dependa de la velocidad, del agua en el camino (`sim.wet`) y de cada rueda.
+3. **Público en las curvas:** gente en las horquillas que se corre si te abrís. Que no sea macabro: siempre llegan a correrse. En multijugador, igual para todos (como los animales: semilla común).
+4. **Polvo que queda flotando:** el polvo del de adelante ya existe (`DustCloud`, ítem 2 del plan anterior). Lo nuevo: que quede suspendido más tiempo, que lo mueva el viento y que se asiente de a poco, así pasar a alguien depende de cuánto polvo levanta.
+5. **Multijugador: sincronizar lo más posible.** Revisar posiciones, choques, roturas, clima, animales y el polvo entre jugadores. Medir el desfase con dos pestañas y con el servidor de Render (RTT ~210 ms).
+6. **Fantasma de tu mejor vuelta** ("en algún momento"): como el automático, pero con la grabación de tu récord (`ReplayRecorder` ya graba).
+
+Pueden ser (después de las de arriba):
+
+7. **Embrague que se recalienta:** arrancar en subida patinándolo mucho rato lo calienta y patina solo, con olor a quemado. Ojo: el usuario no quiere embrague manual ni calado; tiene que pasar solo con la caja actual.
+8. **Barro que se pega:** después de un vado o un barrial las ruedas agarran menos hasta que se limpian andando.
+9. **Etapas de varios tramos:** encadenar los tramos de la Cuesta con un tiempo de service entre tramos; lo que no se arregla sigue roto.
+10. **Hora del día:** largar al atardecer con el sol bajo que encandila en ciertas curvas. Al usuario le parece complicada.
+11. **Presión de cubiertas en boxes:** menos presión da más agarre en tierra y más riesgo de pinchar. Al usuario le parece que complica las cosas: dejarla para el final.
+
+Descartada: largadas escalonadas en multijugador ("la idea es que los otros estén ahí").
+
+Otros pendientes de antes: animación del cambio de rueda (y del bidón), faros de los autos de los otros jugadores, mejorar la línea del automático (se traba contra pircas en el km 6,9 y el 23,45 de la Cuesta), Yaguareté y Colorados.
 
 ## Plan en curso (pedido el 2026-12-04)
 

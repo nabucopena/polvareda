@@ -35,6 +35,7 @@ export class Bot {
     this.sim.setSpec(spec);
     this.sim.manual = false;
     this.sim.damageOn = false; // fantasma: ni choca ni se rompe
+    this.sim.altitude0 = W.altitude ?? 0;
     this.passT = new Float32Array(n).fill(-1); // a qué hora pasó por cada punto (para las diferencias)
   }
 
