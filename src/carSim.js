@@ -10,7 +10,10 @@ const G_AIR = G;
 // Lo demás (suspensión, motor, dirección, vuelco) sale de la ficha del vehículo (vehicles.js).
 // spec.gH es la gravedad para lo horizontal: real en los dos (queda en la ficha por si hiciera falta).
 // Cuánto se clava el auto en el suelo derrapando de costado (R12): tierra suelta sí, asfalto no.
-const DIG = { asfalto: 0, vado: 0.2, camino: 0.45, ripio: 0.7, roca: 0.7, tierra: 1, pasto: 1, monte: 1, arena: 1, barro: 0.9, agua: 0.5, hielo: 0 };
+// Cuánto "ara" cada suelo a una cubierta que va de costado (en g, además del rozamiento): en tierra
+// compactada o asfalto nada (patina y listo); en suelo blando la rueda se hunde y empuja tierra.
+// Para volcar hace falta pasar ~1,2 g de costado (medio ancho de trocha / altura del centro de gravedad).
+const DIG = { asfalto: 0, vado: 0, camino: 0, ripio: 0.5, roca: 0.4, tierra: 1.0, pasto: 0.8, monte: 1.3, arena: 1.6, barro: 0.8, agua: 0.3, hielo: 0 };
 const PUSH_TIME = 3.0; // lo que tarda el piloto en enderezarlo (s)
 const TAU2 = Math.PI * 2;
 
@@ -680,17 +683,19 @@ export class CarSim {
       // y nunca más de lo que el suelo aguanta según la inclinación (en laderas muy empinadas patina).
       let soft = sf ? !(sf.kind === 'asfalto' || sf.kind === 'camino' || sf.kind === 'vado') : road <= 0.9;
       const slide = clamp((Math.abs(vRbefore) - 3) / 6, 0, 1);
+      let aDig = 0;
       if (S.dig) {
-        // Derrapando de costado en tierra, las ruedas (y el zócalo) se clavan: frena el costado de golpe
-        // y esa fuerza es la que lo da vuelta. En asfalto no pasa (ahí el R12 no vuelca: patina antes).
-        soft = DIG[this.surface] ?? (road <= 0.9 ? 1 : 0);
-        const dslide = clamp((Math.abs(vRbefore) - 4) / 3, 0, 1) * soft * S.dig; // desde ~15 km/h de costado
-        if (dslide > 0 && this.overState === 'ok') {
-          const dv = Math.min(Math.abs(vR), dslide * S.tripG * gH * 2.6 * dt); // ~6 g: golpe seco, como contra un borde
+        // Derrapando de costado en suelo blando las ruedas aran: frenan el costado con una fuerza que
+        // depende del suelo. Esa fuerza, sumada al rozamiento, es la que puede darlo vuelta (entra en
+        // el rolido con la gravedad en contra). En asfalto o tierra compactada no: patina antes.
+        const plow = (DIG[this.surface] ?? (road <= 0.9 ? 0.8 : 0)) * S.dig;
+        soft = Math.min(1, plow);
+        const dslide = clamp((Math.abs(vRbefore) - 3) / 3, 0, 1); // de ~11 a ~22 km/h de costado ya ara del todo
+        if (plow > 0 && dslide > 0 && this.overState === 'ok') {
+          const dv = Math.min(Math.abs(vR), dslide * plow * gH * dt);
           vR -= Math.sign(vR) * dv;
-          vRg -= Math.sign(vR) * dv; // (no se cuenta dos veces como fuerza de las cubiertas)
-          // El golpe en las ruedas hace girar al auto sobre ellas: momento angular m·dv·h = I·dω
-          this.rollRate += Math.sign(vRbefore) * dv * S.cgH / S.rollI;
+          vRg -= Math.sign(vR) * dv; // (va aparte de lo que hacen las cubiertas)
+          aDig = (Math.sign(vRbefore) * dv) / dt;
         }
       }
       const cap0 = D ? S.latMu : 0.85;
@@ -700,7 +705,7 @@ export class CarSim {
       // La gravedad a lo largo de la ladera, medida sobre el plano del suelo (no en horizontal):
       // de costado en una ladera de θ° empuja G·sen θ. Así, quieto, vuelca pasando ~46°.
       const rn = n.x * right.x + n.z * right.z;
-      const aTires = aT + gH * n.y * rn * (1 / Math.sqrt(Math.max(0.05, 1 - rn * rn)) - 1) * lf;
+      const aTires = aT + aDig + gH * n.y * rn * (1 / Math.sqrt(Math.max(0.05, 1 - rn * rn)) - 1) * lf;
       // Suavizada: un pozo o una loma sueltos no vuelcan, hace falta una fuerza sostenida.
       this.aLatF += (aTires - this.aLatF) * Math.min(1, dt / 0.1);
       this.tripF += ((soft ? slide * soft : 0) - this.tripF) * Math.min(1, dt / 0.25);

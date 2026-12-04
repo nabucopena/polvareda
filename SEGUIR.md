@@ -21,6 +21,8 @@ Leé esto primero si venís a continuar el trabajo. Actualizalo al terminar cada
   - `manual-check.mjs`: caja manual y frenos.
   - `downshift-check.mjs`: rebajes y freno motor.
   - `temp-check.mjs`: temperatura del motor.
+  - `roll-check.mjs`: vuelcos con freno de mano y derrapando de costado en cada suelo.
+  - `cuesta-bot.mjs`: piloto automático con la física del juego; se usa desde la consola del navegador con la pista cargada (`(await import('/tools/cuesta-bot.mjs')).run(__game.W, 'p504')`). Tiempos en la Cuesta completa (2026-12-04): R12 ~22:50, 504 ~22:00 (descontando dos trabadas del piloto contra pircas en el km 6,9 y el 23,45).
   - `lift-check.mjs`: en curva cerca del límite (`GRIP=0.95`), qué hace la cola al seguir acelerando, levantar el pie o frenar; y rebajes a lo bruto vs con punta-taco.
 - El servidor online es Render, plan gratis: https://polvareda.onrender.com/ (`RELAY_URL` en `src/netconfig.js`).
 
@@ -75,6 +77,7 @@ Hecho, falta que el usuario lo pruebe y diga qué le parece:
 15. Física sin trucos (sin subir): la cola se cruza cuando a las de atrás les piden más de lo que pueden (`rearOver`), por transferencia de carga (`longAccel`) y círculo de fricción (tracción, freno motor `engBrake`, frenos `aBrake`). Se sacó el truco `liftT`. Rebajes: al soltar el embrague el motor sube de vueltas con su inercia (`syncing`) y eso retiene; si pasa el agarre patinan las motrices. Con acelerador mientras se pasa el cambio, el motor sube (punta-taco).
 16. Tren desalineado y pinchadas tiran mucho menos: entran como un ángulo de dirección torcido (`pull`).
 17. Carteles: arriba al medio debajo del espejo (`#topc`): roturas fijas hasta boxes (`#breaks`), avisos del momento (`#carWarn`) y copiloto en una línea. El usuario pidió que no tapen la vista.
+19. Vuelco: el suelo blando "ara" (`DIG`, en g) y esa fuerza entra al rolido con la gravedad en contra; antes se sumaba un giro directo y volcaba igual en cualquier tierra. Camino compactado y ripio ya no vuelcan con freno de mano; tierra suelta y arena sí, cruzado y rápido.
 18. 504 de frente: cabina que se angosta hacia el techo (`taper` en p504Model), trompa del color del auto, faros más altos, giros abajo de los faros.
 
 El usuario probó el 504 y dice que se maneja muy bien (2026-12-04). Trompa alta de 1,4° (`rake` en MODELS de carView), medida en fotos.
