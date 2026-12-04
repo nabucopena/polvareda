@@ -708,7 +708,7 @@ function renderHelp() {
     `${k('lights')} luces · ${k('high')} altas`,
     `${k('signalL')} ${k('signalR')} guiños · ${k('hazard')} balizas`,
     `${k('ignition')} llave · ${k('horn')} bocina`,
-    `${k('spare')} auxilio · ${k('wipers')} limpia`,
+    `${k('spare')} auxilio · ${k('water')} agua · ${k('wipers')} limpia`,
     `${k('reset')} a la pista · ${k('camera')} cámara`,
     `${k('mirror')} espejo · ${k('assist')} autocorr.`,
     `${k('notes')} copiloto`,
@@ -1316,7 +1316,8 @@ function updatePaceNotes() {
 function updateCarWarn() {
   let t = '';
   if (mode !== 'menu') {
-    if (sim.seized) t = '⚠ Motor recalentado: esperá que enfríe y arrancá (' + input.bindings.ignition.map(keyName).join('/') + ')';
+    if (sim.watering > 0) t = `Echándole agua al motor… ${Math.ceil(sim.watering)} s`;
+    else if (sim.seized) t = '⚠ Motor recalentado: ' + (sim.water ? `parado, ${input.bindings.water.map(keyName).join('/')} le echa agua, o ` : '') + 'esperá que enfríe y arrancá (' + input.bindings.ignition.map(keyName).join('/') + ')';
     else if (sim.drowned) t = '⚠ Se mojó el distribuidor: esperá que se seque y arrancá (' + input.bindings.ignition.map(keyName).join('/') + ')';
     else if (sim.cranking > 0) t = 'Arrancando…';
     else if (!sim.engineOn) t = 'Motor apagado · ' + input.bindings.ignition.map(keyName).join('/') + ' para arrancar';
@@ -1620,7 +1621,7 @@ function carSmoke(car, v, dt) {
 let repairMsg = 0;
 function updateRepair(dt) {
   if (!sim.damageOn || !W.repairZones || (race.state !== 'racing' && race.state !== 'free')) return;
-  if (sim.speed > 1.5 || (sim.damageTotal <= 0 && !sim.flat?.some((f) => f > 0) && !(sim.coolant < 1) && sim.spare !== false)) return;
+  if (sim.speed > 1.5 || (sim.damageTotal <= 0 && !sim.flat?.some((f) => f > 0) && !(sim.coolant < 1) && sim.spare !== false && sim.water !== false)) return;
   for (const zn of W.repairZones) {
     if ((sim.pos.x - zn.x) ** 2 + (sim.pos.z - zn.z) ** 2 > zn.r * zn.r) continue;
     if (sim.repair(dt)) repairMsg = 0.4;
@@ -1692,6 +1693,10 @@ function handleKeys() {
   if (input.action('spare')) {
     const r = sim.spareChange();
     toast({ start: 'Cambiando la rueda…', cancel: 'Cambio de rueda cancelado', noflat: 'No tenés ninguna rueda pinchada', nospare: 'Ya usaste el auxilio: seguí así hasta boxes', moving: 'Pará el auto para cambiar la rueda' }[r]);
+  }
+  if (input.action('water')) {
+    const r = sim.pourWater();
+    toast({ start: 'Echándole agua al motor…', cancel: 'Dejaste de echar agua', nowater: 'Ya usaste el bidón: se recarga en boxes', cold: 'El motor no está recalentado', moving: 'Pará el auto para echarle agua' }[r]);
   }
   if (input.action('ignition')) { const r = sim.toggleIgnition(); toast(r === 'off' ? 'Motor apagado' : 'Arranque'); }
   if (input.action('notes')) {
@@ -1861,6 +1866,7 @@ function frame(now) {
   const wet = sim.surface === 'agua' || sim.surface === 'vado' || sim.surface === 'barro' ? clamp((sim.speed - 2) / 10, 0, 1) : 0;
   view?.updateGlass(dt, wiperMode, inGameNow ? weatherNow.rain : 0, inGameNow ? soil : 0, inGameNow ? wet : 0, night, sim.speed);
   if (sim.newFlat >= 0) { toast(`¡Pinchaste! Rueda ${FLAT_NAMES[sim.newFlat]}`); sim.newFlat = -1; }
+  if (sim.waterDone) { toast('Motor frío: ya podés arrancar' + (sim.leakCoolant > 0 ? ' (el radiador sigue perdiendo)' : '')); sim.waterDone = false; }
   if (sim.spareDone) { toast('Auxilio puesto. Si pinchás otra, vas así hasta boxes'); sim.spareDone = false; }
   // radiador roto y caliente: sale vapor del capó
   if (sim.leakCoolant > 0 && sim.temp > 96 && view) {

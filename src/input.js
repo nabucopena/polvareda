@@ -12,6 +12,7 @@ export const ACTIONS = [
   { id: 'ignition', group: 'Auto', label: 'Llave: apagar el motor / arrancar', keys: ['KeyI'] },
   { id: 'horn', group: 'Auto', label: 'Bocina', keys: ['KeyF'] },
   { id: 'spare', group: 'Auto', label: 'Poner el auxilio (parado, con una rueda pinchada)', keys: ['KeyU'] },
+  { id: 'water', group: 'Auto', label: 'Echarle agua al motor recalentado (parado; un bidón, se recarga en boxes)', keys: ['KeyO'] },
   { id: 'wipers', group: 'Auto', label: 'Limpiaparabrisas: apagado → lento → rápido', keys: ['KeyJ'] },
   { id: 'gearbox', group: 'Caja (Renault 12)', label: 'Cambiar entre automática y manual', keys: ['KeyG'] },
   { id: 'shiftUp', group: 'Caja (Renault 12)', label: 'Subir un cambio (R → N → 1ª … 4ª)', keys: ['KeyE'] },

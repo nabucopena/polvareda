@@ -42,6 +42,7 @@ function torqueAt(curve, rpm) {
 }
 
 const BRAKE_HEAT_CAP = 4500; // J/°C de discos, tambores y pastillas
+const WATER_TIME = 8; // segundos para echarle el bidón de agua al radiador
 const SPARE_TIME = 6; // segundos para poner el auxilio (en la realidad, unos minutos)
 
 export class CarSim {
@@ -122,6 +123,7 @@ export class CarSim {
     this.leakCoolant = 0;
     this.flat = [0, 0, 0, 0]; this.flatRate = [0, 0, 0, 0]; this.newFlat = -1;
     this.spare = true; this.changing = 0; this.changeWheel = -1; // un auxilio en el baúl
+    this.water = true; this.watering = 0; // un bidón de agua en el baúl
     this.squeal = 0; this.axlePhi = 0;
     this.wetIgn = 0; this.misfire = 1; this.drowned = false; // distribuidor mojado (cruzando agua rápido)
     this.brakeT = 40; this.brakeP = 0; this.brakeFade = 1; // frenos: °C de discos/tambores, potencia que reciben (W), cuánto frenan (0–1)
@@ -157,7 +159,32 @@ export class CarSim {
     return 'start';
   }
 
+  /**
+   * Echarle el bidón de agua al motor recalentado: sólo parado. Enfría de golpe y rellena el
+   * radiador (si está roto, igual sigue perdiendo). Un bidón por carrera; se recarga en boxes.
+   */
+  pourWater() {
+    if (this.watering > 0) { this.watering = 0; return 'cancel'; }
+    if (!this.water) return 'nowater';
+    if (this.temp < 100 && this.coolant > 0.95) return 'cold';
+    if (Math.abs(this.forwardSpeed) > 1 || this.overState !== 'ok') return 'moving';
+    this.watering = WATER_TIME;
+    return 'start';
+  }
+
   updateMechanics(dt) {
+    if (this.watering > 0) {
+      this.watering -= dt;
+      this.vel.x = 0; this.vel.z = 0;
+      this.temp -= ((this.temp - 80) / 4) * dt; // el agua fría saca el calor del block
+      if (this.watering <= 0) {
+        this.watering = 0;
+        this.temp = Math.min(this.temp, 86);
+        this.coolant = 1;
+        this.water = false;
+        this.waterDone = true;
+      }
+    }
     if (this.changing > 0) {
       this.changing -= dt;
       this.vel.x = 0; this.vel.z = 0;
@@ -429,6 +456,7 @@ export class CarSim {
     for (const k in this.damage) if (this.damage[k] > 0) { this.damage[k] = Math.max(0, this.damage[k] - rate * dt); any = true; }
     // cambio de rueda y radiador: se arreglan con todo lo demás
     if (this.flat.some((f) => f > 0) || this.coolant < 1 || !this.spare) { any = true; this.flat = [0, 0, 0, 0]; this.flatRate = [0, 0, 0, 0]; this.spare = true; this.coolant = Math.min(1, this.coolant + 0.3 * dt); }
+    if (!this.water) { any = true; this.water = true; }
     return any;
   }
 
@@ -536,7 +564,7 @@ export class CarSim {
     this.updateMechanics(dt);
     // motor apagado: el acelerador no hace nada y la tecla de reversa sólo frena
     if (!this.engineOn) inp = { ...inp, throttle: 0, noReverse: true, pedal: inp.pedal ?? inp.brake };
-    if (this.changing > 0) inp = { ...inp, throttle: 0, brake: 1, pedal: 1, noReverse: true, steer: 0 }; // cambiando la rueda: quieto
+    if (this.changing > 0 || this.watering > 0) inp = { ...inp, throttle: 0, brake: 1, pedal: 1, noReverse: true, steer: 0 }; // cambiando la rueda o echando agua: quieto
     const pos = this.pos, vel = this.vel;
     const load = this.suspension(dt);
     this.load = load;

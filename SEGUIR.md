@@ -79,6 +79,8 @@ Hecho, falta que el usuario lo pruebe y diga qué le parece:
 17. Carteles: arriba al medio debajo del espejo (`#topc`): roturas fijas hasta boxes (`#breaks`), avisos del momento (`#carWarn`) y copiloto en una línea. El usuario pidió que no tapen la vista.
 19. Vuelco: el suelo blando "ara" (`DIG`, en g) y esa fuerza entra al rolido con la gravedad en contra; antes se sumaba un giro directo y volcaba igual en cualquier tierra. Camino compactado y ripio ya no vuelcan con freno de mano; tierra suelta y arena sí, cruzado y rápido.
 20. Correr contra el automático (opción del menú, sólo práctica): `src/bot.js` maneja el mismo auto con la misma física, como fantasma (no choca). Tablero: "Automático adelante/atrás: x s" en tramos; en circuitos, en qué vuelta va. Su tiempo sale en los resultados.
+21. Bidón de agua (tecla O, parado): en 8 s baja el motor recalentado a ~86 °C y rellena el radiador. Uno por carrera, se recarga en boxes. Sin bidón, enfriar solo tarda ~45 s (~3 min con el radiador roto).
+    - Pendiente: animación del cambio de rueda (y quizás la del bidón).
 18. 504 de frente: cabina que se angosta hacia el techo (`taper` en p504Model), trompa del color del auto, faros más altos, giros abajo de los faros.
 
 El usuario probó el 504 y dice que se maneja muy bien (2026-12-04). Trompa alta de 1,4° (`rake` en MODELS de carView), medida en fotos.
