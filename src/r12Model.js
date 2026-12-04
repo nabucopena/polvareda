@@ -155,14 +155,30 @@ export function r12Body(paint) {
   return mergeGeometries(p);
 }
 
-/** Volante de dos rayos (pieza aparte: gira). Plano XY, eje z hacia adelante; el centro es la maza. */
+/**
+ * Volante del R12 TS (pieza aparte: gira): cuatro rayos, como en las fotos del auto. Maza rectangular
+ * con el rombo de Renault; de arriba de la maza salen dos rayos casi horizontales y de abajo dos en
+ * diagonal hacia las 4 y las 8. Plano XY, eje z hacia adelante (el piloto mira desde z negativo).
+ */
 export function r12SteeringWheel() {
-  const p = [];
-  part(p, new THREE.TorusGeometry(0.185, 0.017, 5, 18), 0x1a1817);
-  for (const s of [-1, 1]) { const g = B(0.17, 0.028, 0.018); g.rotateZ(s * -0.18); part(p, g, 0x1a1817, s * 0.095, -0.015, 0); }
-  part(p, new THREE.CylinderGeometry(0.045, 0.05, 0.04, 8).rotateX(Math.PI / 2), 0x242120);
+  const p = [], DARK = 0x1a1817, R = 0.185;
+  part(p, new THREE.TorusGeometry(R, 0.017, 5, 22), DARK);
+  const spoke = (x1, y1, x2, y2, w) => {
+    const L = Math.hypot(x2 - x1, y2 - y1), g = B(L, w, 0.016);
+    g.rotateZ(Math.atan2(y2 - y1, x2 - x1));
+    part(p, g, DARK, (x1 + x2) / 2, (y1 + y2) / 2, 0);
+  };
+  for (const s of [-1, 1]) {
+    const up = 0.17; // ángulo de los de arriba sobre la horizontal
+    spoke(s * 0.06, 0.022, s * (R - 0.004) * Math.cos(up), (R - 0.004) * Math.sin(up), 0.026);
+    const dn = -0.92; // los de abajo, hacia las 4 y las 8
+    spoke(s * 0.045, -0.055, s * (R - 0.004) * Math.cos(dn), (R - 0.004) * Math.sin(dn), 0.024);
+  }
+  part(p, B(0.135, 0.1, 0.045), 0x242120, 0, -0.012, 0); // maza
+  const logo = B(0.024, 0.024, 0.004); logo.rotateZ(Math.PI / 4); logo.scale(0.75, 1.15, 1);
+  part(p, logo, 0xa8aaad, 0, -0.008, -0.024); // rombo
   // columna de dirección: sale de atrás de la maza, en el mismo eje, hasta abajo del tablero (gira con el volante, pero es redonda)
-  part(p, new THREE.CylinderGeometry(0.03, 0.036, 0.34, 12).rotateX(Math.PI / 2), 0x1a1817, 0, 0, 0.19);
+  part(p, new THREE.CylinderGeometry(0.03, 0.036, 0.34, 12).rotateX(Math.PI / 2), DARK, 0, 0, 0.19);
   return mergeGeometries(p);
 }
 /**
