@@ -5,6 +5,9 @@ import { CarView } from './carView.js';
 import { HF, hfDensityAt } from './heightFog.js';
 import { VEHICLES, vehicleById } from './vehicles.js';
 import { makeSky, Dust, DustCloud } from './effects.js';
+import { buildNotes, noteHtml, gapText } from './pacenotes.js';
+import { ReplayRecorder, sampleCar, placeTvCameras } from './replay.js';
+import { Animals } from './animals.js';
 import { Input, ACTIONS, keyName } from './input.js';
 import { EngineAudio } from './audio.js';
 import { Race, fmt } from './race.js';
@@ -383,8 +386,43 @@ function show(panel) {
   if (!panel || document.activeElement?.tagName === 'BUTTON') document.activeElement?.blur?.();
 }
 
+/**
+ * Clima que cambia en medio de la etapa: una o dos cosas que empiezan en algún momento (llovizna,
+ * niebla que baja, viento con polvo), crecen de a poco, duran un rato y se van. En multijugador
+ * todos tienen el mismo (la semilla sale de la pista y la hora de largada).
+ */
+let weatherPlan = [];
+function planWeather(seed) {
+  let x = seed >>> 0 || 1;
+  const rnd = () => ((x = (x * 1664525 + 1013904223) >>> 0) / 4294967296);
+  const dur = (W.track.length * (race.open ? 1 : race.laps)) / 17; // duración estimada (s)
+  const desert = W.id === 'desierto';
+  const kinds = desert ? [['wind', 0.6], ['rain', 0.25], ['fog', 0.15]] : [['rain', 0.45], ['fog', 0.4], ['wind', 0.15]];
+  const pick = () => { let r = rnd(); for (const [k, w] of kinds) if ((r -= w) <= 0) return k; return kinds[0][0]; };
+  const n = rnd() < 0.3 ? 2 : 1;
+  weatherPlan = [];
+  for (let k = 0; k < n; k++) {
+    const kind = pick();
+    const t0 = dur * (0.12 + rnd() * 0.55);
+    weatherPlan.push({ kind, t0, ramp: 25 + rnd() * 35, hold: dur * (0.15 + rnd() * 0.35), amount: { rain: 0.6 + rnd() * 0.4, fog: 0.5 + rnd() * 0.45, wind: 0.5 + rnd() * 0.5 }[kind], told: false });
+  }
+}
+function weatherAt(t) {
+  const out = { rain: 0, fog: 0, wind: 0 };
+  for (const e of weatherPlan) {
+    const k = smoothstep(e.t0, e.t0 + e.ramp, t) * (1 - smoothstep(e.t0 + e.ramp + e.hold, e.t0 + 2 * e.ramp + e.hold, t));
+    out[e.kind] = Math.max(out[e.kind], e.amount * k);
+    if (!e.told && t > e.t0 + 3) { e.told = true; toast({ rain: 'Empieza a lloviznar: el camino se pone resbaloso', fog: 'Entra niebla', wind: 'Se levanta viento' }[e.kind]); }
+  }
+  return out;
+}
+
 function prepareRace(slot, count, state = 'countdown', goAt = null) {
+  if (replay.on) stopReplay(false);
+  recorder.clear(); recTail = 0;
   race.reset(goAt);
+  sim.wet = 0;
+  planWeather(goAt ? Math.floor(goAt / 1000) * 31 + W.track.n : Math.random() * 4294967296);
   sim.resetDamage();
   sim.initMechanics(sim.spec); // motor andando y caliente, cubiertas sanas
   repairMsg = 0;
@@ -392,6 +430,7 @@ function prepareRace(slot, count, state = 'countdown', goAt = null) {
   const g = gridSpot(slot, count);
   sim.reset(g.x, g.z, g.yaw);
   race.lastT = g.i;
+  animals.reset(g.i, W.track.step);
   view.first = true;
   cam.init = false;
   finishShown = false;
@@ -629,6 +668,7 @@ function renderHelp() {
     `${k('spare')} auxilio · ${k('wipers')} limpia`,
     `${k('reset')} a la pista · ${k('camera')} cámara`,
     `${k('mirror')} espejo · ${k('assist')} autocorr.`,
+    `${k('notes')} copiloto`,
     `${k('sound')} sonido · ${k('quality')} calidad`,
     `<b>Esc</b> menú`,
   ];
@@ -697,6 +737,7 @@ $('btnHost').onclick = createRoom;
 $('btnLeave').onclick = () => goMenu();
 $('btnResLeave').onclick = () => goMenu();
 $('btnStart').onclick = () => session?.isHost && session.startRace();
+$('btnReplay').onclick = () => startReplay();
 $('btnAgain').onclick = () => {
   if (mode === 'solo') { prepareRace(0, 1); show(null); }
   else if (session?.isHost) session.startRace();
@@ -778,6 +819,7 @@ function renderResults() {
     if (race.open) list.append(li('#ffd59a', W.name, fmt(race.finishTime), race.finishTime === race.best ? 'récord' : ''));
     else race.lapTimes.forEach((t, k) => list.append(li('#ffd59a', 'Vuelta ' + (k + 1), fmt(t), t === race.best ? 'mejor' : '')));
     $('btnAgain').hidden = false;
+    $('btnReplay').hidden = recorder.empty;
     $('resMsg').textContent = (race.open ? 'Récord del tramo: ' : 'Mejor vuelta histórica: ') + fmt(race.best);
     $('btnResLeave').textContent = 'Salir al menú';
     return;
@@ -787,8 +829,140 @@ function renderResults() {
     list.append(li(p.color, `${k + 1}. ${p.name}`, p.finishTime != null ? fmt(p.finishTime) : 'en carrera…', '', p.id === session.selfId));
   });
   $('btnAgain').hidden = !session.isHost;
+  $('btnReplay').hidden = recorder.empty;
   $('resMsg').textContent = session.isHost ? 'Podés relargar cuando quieras (Enter).' : 'El anfitrión puede largar otra carrera.';
   $('btnResLeave').textContent = 'Salir de la sala';
+}
+
+// ---------- Animales sueltos ----------
+const animals = new Animals(scene);
+const ANIMAL_NAMES = { vaca: 'vacas', burro: 'burros', guanaco: 'guanacos' };
+const ANIMAL_CTX = () => ({
+  track: W.track, terrain: W.terrain, t: race.lastT, sim, horn: sim.hornOn,
+  kinds: W.id === 'desierto' ? ['guanaco'] : ['vaca', 'vaca', 'burro'],
+  onSee: (kind) => toast(`¡Cuidado: ${ANIMAL_NAMES[kind]} en el camino! (la bocina los apura)`),
+  onHit: (rel, nx, nz, mass) => {
+    sim.applyImpact(nx, nz, rel * (0.5 + mass * 0.7));
+    cam.shake = Math.max(cam.shake, Math.min(0.6, rel * 0.05));
+    audio.clunk(0.9);
+  },
+});
+
+// ---------- Repetición ----------
+const recorder = new ReplayRecorder();
+let recTail = 0;
+function recordReplay(dt) {
+  if (race.state === 'racing') recTail = 0;
+  else if (race.state === 'finished' && recTail < 4) recTail += dt; // unos segundos después de la llegada
+  else return;
+  const list = [{ id: 'me', car: sim, spec: sim.spec, name: session?.players.get(session.selfId)?.name || 'Vos',
+    lamps: { lights: sim.lights, high: sim.highBeam, brake: sim.braking, reverse: sim.reversing, sigL: !!(sim.sigBits & 1), sigR: !!(sim.sigBits & 2) }, flat: sim.flat }];
+  for (const [id, r] of remotes) if (r.car.last) list.push({ id, car: r.car, spec: r.view.spec, name: session?.players.get(id)?.name || '', lamps: r.car.lamps, flat: r.car.flat });
+  recorder.record(dt, race.time, list);
+}
+
+const replay = { on: false, t: 0, paused: false, focus: 0, camKind: 0, cars: [], cams: null, camsTrack: null, fov: 65, shot: null };
+const CAM_KINDS = ['TV', 'helicóptero', 'atrás'];
+function startReplay() {
+  if (recorder.empty) return;
+  replay.cars = [];
+  for (const [id, e] of recorder.cars) {
+    const v = id === 'me' ? view : remotes.get(id)?.view;
+    if (!v) continue;
+    replay.cars.push({ id, e, v, rc: new RemoteCar(W.terrain), cur: {} });
+  }
+  if (!replay.cars.length) return;
+  if (replay.camsTrack !== W.track) { replay.cams = placeTvCameras(W.track, W.terrain); replay.camsTrack = W.track; }
+  replay.on = true; replay.t = recorder.t0; replay.paused = false; replay.focus = 0; replay.camKind = 0; replay.fov = camera.fov;
+  view.inCabin = false;
+  document.body.classList.add('replaying');
+  $('replayBar').style.display = 'block';
+  show(null);
+}
+function stopReplay(backToResults = true) {
+  replay.on = false;
+  camera.fov = replay.fov; camera.updateProjectionMatrix();
+  for (const c of replay.cars) if (c.id !== 'me') c.v.object.visible = !!remotes.get(c.id)?.car.last;
+  view.object.visible = true;
+  view.first = true; cam.init = false;
+  document.body.classList.remove('replaying');
+  $('replayBar').style.display = 'none';
+  if (backToResults && race.state === 'finished') { renderResults(); show('results'); }
+}
+function replayKeys() {
+  if (input.wasPressed('Escape') || input.wasPressed('Enter')) { stopReplay(); return; }
+  const n = replay.cars.length;
+  if (input.action('left')) replay.focus = (replay.focus + n - 1) % n;
+  if (input.action('right')) replay.focus = (replay.focus + 1) % n;
+  if (input.action('camera')) replay.camKind = (replay.camKind + 1) % (CAM_KINDS.length + 1); // 0 = automática
+  if (input.action('brake') || input.action('handbrake')) replay.paused = !replay.paused;
+  if (input.action('throttle')) replay.t = Math.min(recorder.t1, replay.t + 5);
+  if (input.action('reverse')) replay.t = Math.max(recorder.t0, replay.t - 5);
+}
+const _rpLook = new THREE.Vector3(), _rpBack = new THREE.Vector3();
+function replayFrame(dt, now) {
+  if (!replay.on) return;
+  if (!replay.paused) replay.t += dt;
+  if (replay.t > recorder.t1 + 1) replay.t = recorder.t0; // vuelve a empezar
+  const blinkOn = (performance.now() / 1000 * 1.42) % 1 < 0.5;
+  for (const c of replay.cars) {
+    const ok = sampleCar(c.e, replay.t, c.rc, c.cur, replay.paused ? 0 : dt);
+    c.v.object.visible = ok;
+    if (!ok) continue;
+    c.v.update(c.rc, W.terrain, replay.paused ? 0 : dt);
+    const L = c.rc.lamps || {};
+    c.v.setLamps({ ...L, blinkL: L.sigL && blinkOn, blinkR: L.sigR && blinkOn }, night);
+    if (!replay.paused) carDust(c.rc, c.v, dt, 1);
+  }
+  if (!replay.paused) { dust.update(dt); cloud.update(dt); smoke.update(dt); splash.update(dt); }
+  const F = replay.cars[replay.focus] || replay.cars[0];
+  const p = F.rc.pos;
+  sun.position.copy(p).add(SUN_OFFSET);
+  sun.target.position.copy(p);
+  // cámara: automática = la de TV que viene (o el helicóptero de vez en cuando)
+  const tr = W.track;
+  const near = tr.nearest(p.x, p.z, 80);
+  const ci = near ? near.t : 0;
+  let kind = replay.camKind ? replay.camKind - 1 : 0;
+  let tv = null;
+  if (kind === 0) {
+    tv = replay.cams.find((c) => c.i > ci - 4) || replay.cams[0];
+    if (tv && tv.heli) kind = 1;
+    if (tv && tv.pos.distanceTo(p) > 170) kind = 1; // lejos de toda cámara: helicóptero
+  }
+  _rpLook.set(p.x, p.y + 0.9, p.z);
+  let fov = 50;
+  if (kind === 0 && tv) {
+    camera.position.copy(tv.pos);
+    const d = tv.pos.distanceTo(_rpLook);
+    fov = THREE.MathUtils.clamp((2 * Math.atan(5.5 / d) * 180) / Math.PI, 7, 55); // zoom que sigue al auto
+  } else if (kind === 1) {
+    _rpBack.set(Math.sin(F.rc.yaw), 0, Math.cos(F.rc.yaw));
+    camera.position.set(p.x - _rpBack.x * 32 + 14, p.y + 24, p.z - _rpBack.z * 32 + 6);
+    fov = 40;
+  } else {
+    _rpBack.set(Math.sin(F.rc.yaw), 0, Math.cos(F.rc.yaw));
+    camera.position.set(p.x - _rpBack.x * 9, p.y + 3.2, p.z - _rpBack.z * 9);
+    const g = W.terrain.heightAt(camera.position.x, camera.position.z) + 1;
+    if (camera.position.y < g) camera.position.y = g;
+    fov = 60;
+  }
+  if (Math.abs(camera.fov - fov) > 0.05) { camera.fov += (fov - camera.fov) * Math.min(1, dt * 6); camera.updateProjectionMatrix(); }
+  camera.lookAt(_rpLook);
+  updateAtmosphere();
+  updateWeather(dt, now);
+  applyDustFog(dt);
+  updateRemoteBeams();
+  W.update(camera.position, scene.fog.far);
+  audio.update(F.rc.speed, 0.6, true, null, { engineOn: true, cranking: false, squeal: 0 });
+  audio.horn(false);
+  const el = recorder.t1 - recorder.t0, at = Math.max(0, replay.t - recorder.t0);
+  const name = F.e.name || (F.id === 'me' ? 'Vos' : '');
+  const camTxt = replay.camKind ? CAM_KINDS[replay.camKind - 1] : 'automática';
+  const txt = `<span class="rec">● REPETICIÓN</span> &nbsp; ${escapeHtml(name)} &nbsp; ${fmt(at).slice(0, -2)} / ${fmt(el).slice(0, -2)}${replay.paused ? ' &nbsp; <b>PAUSA</b>' : ''}<br>` +
+    `<b>←/→</b> otro auto &nbsp; <b>C</b> cámara: ${camTxt} &nbsp; <b>Espacio</b> pausa &nbsp; <b>W/S</b> ±5 s &nbsp; <b>Esc</b> salir`;
+  if (replay.shot !== txt) { replay.shot = txt; $('replayBar').innerHTML = txt; }
+  renderer.render(scene, camera);
 }
 
 // ---------- Calidad ----------
@@ -841,10 +1015,17 @@ function updateWeather(dt, now) {
     inCloud = clamp(hfDensityAt(camera.position.x, camera.position.y, camera.position.z), 0, 1);
     fog = Math.max(fog, inCloud);
   }
+  // clima que cambia en la etapa (ver planWeather)
+  if (mode !== 'menu' && race.state === 'racing') {
+    const dyn = weatherAt(race.time);
+    fog = Math.max(fog, dyn.fog); rn = Math.max(rn, dyn.rain); wind = Math.max(wind, dyn.wind);
+  }
   const a = 1 - Math.exp(-2 * dt);
+  // el camino se moja de a poco mientras llueve y se seca más despacio
+  sim.wet = clamp((sim.wet || 0) + (weatherNow.rain > (sim.wet || 0) ? (weatherNow.rain - sim.wet) * dt / 25 : (weatherNow.rain - sim.wet) * dt / 120), 0, 1);
   weatherNow.fog += (fog - weatherNow.fog) * a; weatherNow.rain += (rn - weatherNow.rain) * a; weatherNow.wind += (wind - weatherNow.wind) * a;
   const wf = weatherNow.fog, wr = weatherNow.rain, ww = weatherNow.wind;
-  if (Wz || FA) { // se recalcula desde los valores base en cada cuadro (no se acumula)
+  if (Wz || FA || weatherPlan.length) { // se recalcula desde los valores base en cada cuadro (no se acumula)
     const cloud = Math.max(wf, wr * 0.7);
     scene.fog.far = baseFogFar * (1 - 0.92 * wf);
     scene.fog.near = Math.min(150, baseFogFar * 0.25) * (1 - 0.95 * wf);
@@ -1056,14 +1237,48 @@ let lastGear = null, wiperMode = 0;
 const FLAT_NAMES = ['delantera derecha', 'delantera izquierda', 'trasera derecha', 'trasera izquierda'];
 const DUSTY = new Set(['tierra', 'ripio', 'arena', 'camino', 'pasto', 'monte', 'roca']);
 /** Avisos del auto (motor, temperatura, cubiertas) abajo a la derecha, arriba de la velocidad. */
+/**
+ * Copiloto: muestra la próxima curva (sentido, grado, si es larga, si se cierra) con los metros
+ * que faltan, y la que viene después si está cerca. Las notas se arman de la forma de la pista.
+ */
+const pace = { on: localStorage.getItem('polvareda.notes') !== '0', track: null, notes: [], html: '' };
+const $notes = $('notes');
+function updatePaceNotes() {
+  let html = '';
+  if (pace.on && W && mode !== 'menu' && (race.state === 'racing' || race.state === 'free' || race.state === 'countdown')) {
+    if (pace.track !== W.track) { pace.track = W.track; pace.notes = buildNotes(W.track); }
+    const N = pace.notes, tr = W.track, n = tr.n, t = race.lastT;
+    // la primera nota cuyo final está adelante del auto
+    let k = N.findIndex((o) => o.i1 >= t - 1);
+    if (k < 0 && !tr.open) k = 0;
+    if (k >= 0 && N.length) {
+      const o = N[k];
+      let d = (o.i0 - t) * tr.step;
+      if (!tr.open && d < -n * tr.step / 2) d += n * tr.step;
+      const look = 70 + sim.speed * 5; // se canta con ~5 s de anticipación
+      if (d < look) {
+        const dist = d > 8 ? `<span class="pn-dist">en ${Math.round(d / 10) * 10} m</span>` : '<span class="pn-dist">ahora</span>';
+        html = `<div class="pn-card">${noteHtml(o)}<br>${dist}</div>`;
+        const nx = N[k + 1] || (tr.open ? null : N[0]);
+        if (nx && o.gap != null && o.gap < 150) html += `<div class="pn-card pn-next"><span class="pn-dist">${gapText(o.gap)}</span> ${noteHtml(nx)}</div>`;
+      }
+    }
+  }
+  if (html !== pace.html) { pace.html = html; $notes.innerHTML = html; $notes.style.display = html ? 'block' : 'none'; }
+}
+
 function updateCarWarn() {
   let t = '';
   if (mode !== 'menu') {
     if (sim.seized) t = '⚠ Motor recalentado: esperá que enfríe y arrancá (' + input.bindings.ignition.map(keyName).join('/') + ')';
+    else if (sim.drowned) t = '⚠ Se mojó el distribuidor: esperá que se seque y arrancá (' + input.bindings.ignition.map(keyName).join('/') + ')';
     else if (sim.cranking > 0) t = 'Arrancando…';
     else if (!sim.engineOn) t = 'Motor apagado · ' + input.bindings.ignition.map(keyName).join('/') + ' para arrancar';
     else if (sim.temp > 112) t = '⚠ Temperatura alta';
+    else if (sim.wetIgn > 0.2) t = 'El motor falla: entró agua (se seca andando)';
     if (sim.leakCoolant > 0) t += (t ? ' · ' : '') + 'Pierde agua el radiador';
+    if (sim.brakeFade < 0.92) t += (t ? ' · ' : '') + '⚠ Frenos recalentados: frenan menos (usá el freno motor)';
+    else if (sim.brakeT > 260) t += (t ? ' · ' : '') + 'Frenos calientes';
     const sp = input.bindings.spare.map(keyName).join('/');
     if (sim.changing > 0) t = `Cambiando la rueda… ${Math.ceil(sim.changing)} s`;
     else if (sim.flat?.some((f) => f > 0.3)) t += (t ? ' · ' : '') + (sim.spare ? `Rueda pinchada · parado, ${sp} pone el auxilio` : 'Rueda pinchada y sin auxilio: andá así hasta boxes');
@@ -1119,6 +1334,47 @@ function toast(text) {
   toastTimer = 2.2;
 }
 
+// ---------- Distancia a los de adelante y atrás ----------
+// Se guarda cuándo pasó cada uno por cada punto de la pista (avance y hora de carrera), así la
+// diferencia en segundos es "hace cuánto pasó por acá el de adelante" (como en un rally real).
+const passLog = new Map(); // id -> [[avance, tiempo], ...]
+function logPass(id, prog, t) {
+  let L = passLog.get(id);
+  if (!L) passLog.set(id, (L = []));
+  const last = L[L.length - 1];
+  if (last && prog <= last[0]) return; // sólo hacia adelante
+  if (last && t - last[1] < 0.2) return;
+  L.push([prog, t]);
+  if (L.length > 4000) L.splice(0, 1000);
+}
+/** Hora en que `id` pasó por el avance `prog` (null si no se sabe). */
+function passTime(id, prog) {
+  const L = passLog.get(id);
+  if (!L || !L.length || prog < L[0][0] || prog > L[L.length - 1][0]) return null;
+  let lo = 0, hi = L.length - 1;
+  while (hi - lo > 1) { const m = (lo + hi) >> 1; if (L[m][0] <= prog) lo = m; else hi = m; }
+  const [p0, t0] = L[lo], [p1, t1] = L[hi];
+  return p1 > p0 ? t0 + ((prog - p0) / (p1 - p0)) * (t1 - t0) : t0;
+}
+const escapeHtml = (t) => String(t).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+function gapsHtml(standings, me) {
+  if (race.state !== 'racing' || !W) return '';
+  const step = W.track.step, myP = standings[me]?.progress ?? 0;
+  const line = (p, ahead) => {
+    if (!p || p.finishTime != null) return '';
+    const m = Math.abs(p.progress - myP) * step;
+    const t = ahead ? passTime(p.id, myP) : passTime(session.selfId, p.progress);
+    const secs = t != null ? ` · ${(race.time - t).toFixed(1).replace('.', ',')} s` : '';
+    const dist = m < 1000 ? `${Math.round(m / 5) * 5} m` : `${(m / 1000).toFixed(1).replace('.', ',')} km`;
+    return `<div class="dim">${ahead ? '▲' : '▼'} ${escapeHtml(p.name)} · ${dist}${secs}</div>`;
+  };
+  return line(standings[me - 1], true) + line(standings[me + 1], false);
+}
+function updatePassLog() {
+  if (!session || race.state !== 'racing') { if (passLog.size) passLog.clear(); return; }
+  for (const p of session.players.values()) if (!p.waiting && p.finishTime == null) logPass(p.id, p.progress, race.time);
+}
+
 let hudTimer = 0;
 function updateHud(dt) {
   if (toastTimer > 0 && (toastTimer -= dt) <= 0) $toast.style.opacity = '0';
@@ -1151,6 +1407,7 @@ function updateHud(dt) {
       if (standings) {
         const pos = standings.findIndex((p) => p.id === session.selfId) + 1;
         html += `<div class="pos">POSICIÓN ${pos}/${standings.length}</div>`;
+        html += gapsHtml(standings, pos - 1);
       }
       html += `<div>Tiempo ${fmt(race.state === 'finished' ? race.finishTime : race.time)}</div>`;
       if (race.open) html += `<div class="dim">Récord ${fmt(race.best)}</div>`;
@@ -1374,6 +1631,11 @@ function handleKeys() {
     toast({ start: 'Cambiando la rueda…', cancel: 'Cambio de rueda cancelado', noflat: 'No tenés ninguna rueda pinchada', nospare: 'Ya usaste el auxilio: seguí así hasta boxes', moving: 'Pará el auto para cambiar la rueda' }[r]);
   }
   if (input.action('ignition')) { const r = sim.toggleIgnition(); toast(r === 'off' ? 'Motor apagado' : 'Arranque'); }
+  if (input.action('notes')) {
+    pace.on = !pace.on;
+    localStorage.setItem('polvareda.notes', pace.on ? '1' : '0');
+    toast(pace.on ? 'Copiloto: carteles prendidos' : 'Copiloto: carteles apagados');
+  }
   if (input.action('wipers')) {
     wiperMode = (wiperMode + 1) % 3;
     toast(sim.spec.model !== 'r12' ? 'El trophy truck no tiene limpiaparabrisas' : ['Limpiaparabrisas apagado', 'Limpiaparabrisas lento', 'Limpiaparabrisas rápido'][wiperMode]);
@@ -1416,6 +1678,7 @@ function frame(now) {
   quality.measure(dt);
 
   const raw = input.poll();
+  if (replay.on) { replayKeys(); input.endFrame(); replayFrame(dt, now); return; }
   handleKeys();
   input.endFrame();
 
@@ -1442,6 +1705,9 @@ function frame(now) {
     if (session) session.finish(race.finishTime);
     setTimeout(() => { if (race.state === 'finished') { finishShown = true; renderResults(); show('results'); } }, 1500);
   }
+  recordReplay(dt);
+  if (race.state === 'racing') animals.update(dt, ANIMAL_CTX());
+  else if (race.state !== 'finished' && animals.list.length) animals.clear();
   if (finishShown && session && !$('results').hidden && (resultsTimer -= dt) <= 0) { resultsTimer = 0.5; renderResults(); }
   if (session && mode === 'mp') session.tick(dt, sim, race.progress());
 
@@ -1480,7 +1746,7 @@ function frame(now) {
   W.update(camera.position, scene.fog.far);
   sim.ambient = night ? 10 : 22;
   const inGameNow = mode !== 'menu';
-  audio.update(sim.speed, inp.throttle, sim.contact, sim.spec.drive ? sim.rpm : null, { engineOn: sim.engineOn, cranking: sim.cranking > 0, squeal: inGameNow && sim.contact ? sim.squeal : 0, squealKind: sim.squealKind });
+  audio.update(sim.speed, inp.throttle, sim.contact, sim.spec.drive ? sim.rpm : null, { engineOn: sim.engineOn, cranking: sim.cranking > 0, squeal: inGameNow && sim.contact ? sim.squeal : 0, squealKind: sim.squealKind, cough: sim.missT > 0 });
   sim.hornOn = inGameNow && input.held('horn');
   sim.wiperMode = sim.spec.model === 'r12' ? wiperMode : 0;
   audio.horn(sim.hornOn);
@@ -1529,7 +1795,14 @@ function frame(now) {
     _hood.set(...(view.spec.hood || [0, 1.7, 1.9])).applyMatrix4(view.root.matrixWorld);
     if (Math.random() < Math.min(1, (sim.temp - 96) / 15) * 0.8) splash.emit(_hood, sim.vel.x * 0.3, 1.4, sim.vel.z * 0.3, 0.7, 1.8);
   }
+  // frenos recalentados: humo de las ruedas de adelante (discos) frenando, y olor a pastilla
+  if (sim.brakeT > 420 && view?.frontWheelPositions) {
+    const k = Math.min(1, (sim.brakeT - 420) / 200) * (sim.brakeP > 0 ? 1 : 0.3);
+    if (Math.random() < k * 0.7) { view.frontWheelPositions(rear); splash.emit(rear[Math.random() < 0.5 ? 0 : 1], sim.vel.x * 0.4, 0.8, sim.vel.z * 0.4, 0.6, 1.4); }
+  }
   updateCarWarn();
+  updatePaceNotes();
+  updatePassLog();
   updateHud(dt);
   drawDamage();
   renderer.render(scene, camera);
@@ -1619,4 +1892,4 @@ loadWorld(prefs.track).then(() => goMenu('', true));
 requestAnimationFrame(frame);
 
 // Acceso de depuración (sólo en desarrollo, no se incluye en el build final).
-if (import.meta.env.DEV) window.__game = { THREE, HF, cloud, renderer, scene, camera, sky, sim, race, remotes, get W() { return W; }, get session() { return session; }, get view() { return view; }, get wiperMode() { return wiperMode; } };
+if (import.meta.env.DEV) window.__game = { THREE, HF, cloud, pace, renderer, scene, camera, sky, sim, race, remotes, get W() { return W; }, get session() { return session; }, get view() { return view; }, get wiperMode() { return wiperMode; }, get weatherPlan() { return weatherPlan; }, startReplay, recorder, replay, animals };

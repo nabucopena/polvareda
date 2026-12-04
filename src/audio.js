@@ -237,7 +237,9 @@ export class EngineAudio {
       this.intake.frequency.setTargetAtTime(300 + r * 1500, t, 0.05);
       this.intakeGain.gain.setTargetAtTime(on ? 0.15 * throttle * (0.3 + r) : 0, t, 0.05);
       // al soltar el acelerador con el motor alto suena más apagado (sólo el escape)
-      this.gain.gain.setTargetAtTime(on ? 0.024 + throttle * 0.032 + r * 0.012 : 0, t, on ? 0.06 : 0.25);
+      // tosiendo (distribuidor mojado): el sonido se corta de golpe
+      const cough = x.cough ? 0.25 : 1;
+      this.gain.gain.setTargetAtTime(on ? (0.024 + throttle * 0.032 + r * 0.012) * cough : 0, t, x.cough ? 0.01 : on ? 0.06 : 0.25);
       return;
     }
     let g = 0;

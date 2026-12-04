@@ -38,6 +38,7 @@ function torqueAt(curve, rpm) {
   return 0; // pasado el corte
 }
 
+const BRAKE_HEAT_CAP = 4500; // J/°C de discos, tambores y pastillas
 const SPARE_TIME = 6; // segundos para poner el auxilio (en la realidad, unos minutos)
 
 export class CarSim {
@@ -119,6 +120,8 @@ export class CarSim {
     this.flat = [0, 0, 0, 0]; this.flatRate = [0, 0, 0, 0]; this.newFlat = -1;
     this.spare = true; this.changing = 0; this.changeWheel = -1; // un auxilio en el baúl
     this.squeal = 0; this.axlePhi = 0;
+    this.wetIgn = 0; this.misfire = 1; this.drowned = false; // distribuidor mojado (cruzando agua rápido)
+    this.brakeT = 40; this.brakeP = 0; this.brakeFade = 1; // frenos: °C de discos/tambores, potencia que reciben (W), cuánto frenan (0–1)
   }
 
   /** Llave: con el motor andando lo apaga; apagado (o muerto), le da arranque. Devuelve qué hizo. */
@@ -168,11 +171,25 @@ export class CarSim {
     if (this.cranking > 0) {
       this.crankT += dt;
       this.rpm = 200 + 60 * Math.sin(this.crankT * 38);
-      const canRun = !this.seized;
+      const canRun = !this.seized && this.wetIgn < 0.55; // con el distribuidor mojado no arranca
       if (this.crankT >= this.cranking && canRun) { this.cranking = 0; this.engineOn = true; this.rpm = D ? D.idle + 500 : 0; }
       else if (this.crankT > 2.5) { this.cranking = 0; this.rpm = 0; } // no arranca: recalentado
     } else if (!this.engineOn && D) this.rpm = Math.max(0, this.rpm - 2500 * dt);
     if (!D) return;
+    // Agua: cruzando un vado rápido el agua salta al motor y moja el distribuidor (clásico de los
+    // autos de carburador): primero tose y falla, y si se moja mucho se para y no arranca hasta que
+    // se seca (más rápido con el motor caliente).
+    const water = this.contact && (this.surface === 'agua' || this.surface === 'vado') ? (this.surface === 'agua' ? 1 : 0.6) : 0;
+    const splashIn = water * Math.max(0, this.speed - 6) / 10; // a más de ~20 km/h entra agua
+    this.wetIgn = clamp(this.wetIgn + splashIn * 0.6 * dt - (0.02 + (this.engineOn ? 0.02 * clamp((this.temp - 60) / 30, 0, 1) : 0)) * dt * (water ? 0.2 : 1), 0, 1);
+    if (this.engineOn) {
+      // falla: cortes al azar, más seguidos cuanto más mojado
+      if (this.wetIgn > 0.2 && Math.random() < (this.wetIgn - 0.2) * 6 * dt) this.missT = 0.08 + Math.random() * 0.25 * this.wetIgn;
+      this.missT = Math.max(0, (this.missT || 0) - dt);
+      this.misfire = this.missT > 0 ? 0.15 : 1 - 0.4 * clamp((this.wetIgn - 0.2) / 0.5, 0, 1);
+      if (this.wetIgn > 0.8) { this.engineOn = false; this.drowned = true; this.misfire = 1; }
+    } else this.misfire = 1;
+    if (this.drowned && this.wetIgn < 0.55) this.drowned = false;
     // radiador: con la trompa golpeada pierde agua (y con un golpe fuerte se rompe el electroventilador)
     this.leakCoolant = this.damageOn ? clamp((d.front - 0.2) / 0.8, 0, 1) * 0.012 : 0;
     this.coolant = Math.max(0.05, this.coolant - this.leakCoolant * dt);
@@ -188,6 +205,13 @@ export class CarSim {
     this.temp += ((heat - cool) / (60 * (0.4 + 0.6 * this.coolant))) * dt;
     if (this.temp > 128 && this.engineOn) { this.engineOn = false; this.seized = true; } // se planta
     if (this.seized && this.temp < 95) this.seized = false;
+    // Frenos: ~7 kJ/°C entre discos y tambores; el aire los enfría más cuanto más rápido se va.
+    // En una bajada larga frenando todo el tiempo pasan los 300 °C en un par de minutos; usando
+    // el freno motor (una marcha más corta) casi no se calientan.
+    const bCool = (4 + 0.7 * this.speed) * (this.brakeT - amb);
+    this.brakeT += ((this.brakeP - bCool) / BRAKE_HEAT_CAP) * dt;
+    this.brakeFade = 1 - 0.6 * clamp((this.brakeT - 300) / 350, 0, 1);
+    this.brakeP = 0; // (lo vuelve a poner la próxima frenada)
   }
 
   /**
@@ -552,7 +576,9 @@ export class CarSim {
       // La pendiente empuja cuesta abajo (la parte de la gravedad a lo largo del suelo).
       const gF = gH * n.y * (n.x * fwd.x + n.z * fwd.z) * lf, gR = gH * n.y * (n.x * right.x + n.z * right.z) * lf;
       // agarre de las cubiertas en este suelo (en g), para los autos con ficha real
-      const mu = D ? S.latMu * Math.pow(Math.max(road, 0.05), 0.7) : 0;
+      // mojado (llueve): el asfalto pierde ~30 % de agarre; la tierra, menos
+      const wetK = 1 - (this.wet || 0) * (this.surface === 'asfalto' ? 0.3 : 0.12);
+      const mu = D ? S.latMu * Math.pow(Math.max(road, 0.05), 0.7) * wetK : 0;
       vF += gF * dt; vR += gR * dt;
       let vRg = vR; // para medir todo lo que hacen las cubiertas de costado (también sostener en la ladera)
       // Fricción estática: en laderas razonables (< ~37°) las cubiertas sostienen el auto de costado,
@@ -600,7 +626,7 @@ export class CarSim {
       }
       this.prevThrottle = inp.throttle;
       const flatMax = Math.max(...this.flat), flatSum = this.flat[0] + this.flat[1] + this.flat[2] + this.flat[3];
-      const grip = (inp.handbrake ? (D ? 1.2 : 1.5) : S.grip * (D && this.liftT > 0 ? 0.5 : 1)) * (0.7 + 0.3 * road) * (1 - 0.3 * this.damage.susp) * (1 - 0.3 * flatMax) * lf;
+      const grip = (inp.handbrake ? (D ? 1.2 : 1.5) : S.grip * (D && this.liftT > 0 ? 0.5 : 1)) * (0.7 + 0.3 * road) * (1 - 0.3 * this.damage.susp) * (1 - 0.3 * flatMax) * wetK * lf;
       // cubiertas pinchadas: frenan (se arrastran) y tiran el auto hacia su lado
       if (flatSum > 0) vF -= Math.sign(vF) * Math.min(Math.abs(vF), flatSum * 0.9 * dt);
       const vRbefore = vR;
@@ -736,7 +762,9 @@ export class CarSim {
       this.fuelFlow = this.engineOn ? 0.9 * (this.rpm / D.idle) ** 0.7 * (inp.throttle > 0 ? 2 : 1) : 0;
       this.aDrive = 0;
       const bk = this.manual ? (inp.pedal ?? inp.brake) : inp.brake;
-      return bk > 0 && Math.abs(vF) > 0.3 ? -Math.sign(vF) * bk * D.brakeMu * (mu / S.latMu) * gH * lf : 0;
+      const aN = bk > 0 && Math.abs(vF) > 0.3 ? bk * D.brakeMu * (mu / S.latMu) * gH * lf * this.brakeFade : 0;
+      this.brakeP = S.mass * aN * Math.abs(vF);
+      return -Math.sign(vF) * aN;
     }
     if (this.gear >= 1 && !this.manual) {
       const gr = D.gears, rpmAt = (g) => wheelRpm * gr[g - 1] * D.final;
@@ -757,7 +785,7 @@ export class CarSim {
     let a = 0, Tm = 0;
     this.spin = 0;
     if (this.shiftT <= 0 && pedal > 0 && rpm < D.redline + 100) {
-      const T = (Tm = torqueAt(D.torque, rpm) * pedal * (1 - 0.35 * this.damageTotal));
+      const T = (Tm = torqueAt(D.torque, rpm) * pedal * (1 - 0.35 * this.damageTotal) * (this.misfire ?? 1));
       const rotF = 1.04 + 0.0025 * ratio * ratio; // inercia del motor, la caja y las ruedas
       let ad = (T * ratio * D.eff) / (S.wheelR * S.mass * rotF);
       // Tracción delantera: acelerando se descarga la trompa y patina antes.
@@ -779,8 +807,14 @@ export class CarSim {
       a -= Math.sign(vF) * (Tb * ratio * D.eff) / (S.wheelR * S.mass * (1.04 + 0.0025 * ratio * ratio)) * lf;
     }
     // Frenos (discos adelante, tambores atrás, sin ABS): todo el agarre del suelo
+    // Recalentados (más de ~300 °C) las pastillas pierden rozamiento: frenan cada vez menos.
     const brakeIn = this.manual ? (inp.pedal ?? inp.brake) : this.gear === -1 ? Math.max(inp.throttle, inp.noReverse ? inp.brake : 0) : inp.brake;
-    if (brakeIn > 0 && Math.abs(vF) > 0.3) a -= Math.sign(vF) * brakeIn * D.brakeMu * (mu / S.latMu) * gH * lf;
+    this.brakeP = 0;
+    if (brakeIn > 0 && Math.abs(vF) > 0.3) {
+      const aB = brakeIn * D.brakeMu * (mu / S.latMu) * gH * lf * this.brakeFade;
+      a -= Math.sign(vF) * aB;
+      this.brakeP = S.mass * aB * Math.abs(vF); // lo que se vuelve calor en los frenos
+    }
     return a;
   }
 

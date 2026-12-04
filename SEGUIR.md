@@ -49,20 +49,21 @@ Leé esto primero si venís a continuar el trabajo. Actualizalo al terminar cada
 - La lista de controles va siempre a la izquierda mientras se juega, con las teclas configuradas.
 - Nada de servidores pagos.
 
-## Plan en curso (pedido el 2026-12-04, hacerlo de a uno)
+## Plan en curso (pedido el 2026-12-04)
+
+Hecho, falta que el usuario lo pruebe y diga qué le parece:
 
 1. ~~Subir todo~~ ✔
-2. ~~Polvo del auto de adelante que tapa la vista~~ ✔ (`DustCloud` + `applyDustFog`; en lo más espeso se ven unos 28 m). Falta probarlo en multijugador real.
-3. **Frenos que se recalientan** (siguiente): en bajadas largas frenan menos y obligan a usar el freno motor.
-4. Copiloto con **carteles** que cantan las curvas (sin voz).
-5. Repetición de la carrera con cámaras de TV al costado del camino.
-6. Clima que cambia en medio de la etapa (empieza a llover, entra niebla).
-7. Indicador de a qué distancia está el auto siguiente (y quizás el anterior).
+2. ~~Polvo del auto de adelante~~ ✔ (`DustCloud` + `applyDustFog`; en lo más espeso se ven unos 28 m). Falta probarlo en multijugador real.
+3. ~~Frenos que se recalientan (R12)~~ ✔ (`brakeT`, `brakeFade` en carSim; aviso y humo en main; prueba: `tools/brake-check.mjs`).
+4. ~~Copiloto con carteles~~ ✔ (`src/pacenotes.js` arma las notas a partir de la forma de la pista; tecla N; cartel a la derecha).
+5. ~~Repetición con cámaras de TV~~ ✔ (`src/replay.js`; botón "Ver repetición" en resultados; ←/→ auto, C cámara, Espacio pausa, W/S ±5 s, Esc salir).
+6. ~~Clima que cambia en la etapa~~ ✔ (`planWeather`/`weatherAt` en main; misma semilla en la sala; la lluvia moja el camino: `sim.wet` baja el agarre).
+7. ~~Distancia al de adelante y al de atrás~~ ✔ (multijugador, debajo de la posición; segundos = hace cuánto pasó el de adelante por ahí). Falta probarlo con dos personas.
+8. ~~Motor que se ahoga en los vados~~ ✔ (`wetIgn`: tose, y a ~60 km/h en agua se para hasta que se seca; prueba: `tools/water-check.mjs`).
+9. ~~Animales cruzando~~ ✔ (`src/animals.js`: vacas y burros en la Cuesta, guanacos en el desierto; la bocina los apura; son locales a cada jugador).
 
-Anotado para algún momento:
-
-- Motor que se ahoga al cruzar vados rápido (agua o barro).
-- Animales cruzando (vacas, guanacos).
+Nota: el modo automático no dejó hacer commit desde la sesión, así que esto quedó sin commit. Preguntar antes de subir.
 
 Otros pendientes viejos:
 

@@ -924,6 +924,15 @@ export class CarView {
     U.arms.rotation.x += (target - U.arms.rotation.x) * Math.min(1, dt * 10);
   }
 
+  /** Posición mundial de las ruedas delanteras (humo de los frenos recalentados). */
+  frontWheelPositions(out) {
+    for (let i = 0; i < 2; i++) {
+      const w = this.wheels[i];
+      out[i].set(w.attach.x, 0.3, w.attach.z).applyMatrix4(this.root.matrixWorld);
+    }
+    return out;
+  }
+
   /** Posición mundial de las ruedas traseras (para el polvo). */
   rearWheelPositions(out) {
     for (let i = 0; i < 2; i++) {
