@@ -97,14 +97,18 @@ export class DustCloud extends Dust {
   constructor(max = 500, color = 0xd9bd92) {
     super(max, color);
     this.owner = new Int8Array(max); // 0: mi auto · 1: otro
+    this.size0 = new Float32Array(max); // tamaño al nacer (para repartir el polvo al agrandarse)
+    this.floor = new Float32Array(max); // altura del piso donde nació (no baja de ahí)
     this.wind = new THREE.Vector2(0.8, 0.3);
     this.mat.vertexShader = this.mat.vertexShader.replace('smoothstep(1.5, 6.0, -mv.z)', 'smoothstep(2.0, 12.0, -mv.z)');
   }
 
-  emitCloud(p, vx, vy, vz, size, life, owner) {
+  emitCloud(p, vx, vy, vz, size, life, owner, floorY = p.y - 0.6) {
     const i = this.next;
     this.emit(p, vx, vy, vz, size, life);
     this.owner[i] = owner;
+    this.size0[i] = size;
+    this.floor[i] = floorY;
   }
 
   update(dt) {
@@ -112,17 +116,20 @@ export class DustCloud extends Dust {
     for (let i = 0; i < this.max; i++) {
       if (this.life[i] >= this.maxLife[i]) { this.alpha[i] = 0; continue; }
       this.life[i] += dt;
-      const t = this.life[i] / this.maxLife[i];
+      const L = this.life[i], t = L / this.maxLife[i];
       const o = i * 3;
       // se frena y termina yendo con el viento
       this.vel[o] = wx + (this.vel[o] - wx) * drag;
       this.vel[o + 2] = wz + (this.vel[o + 2] - wz) * drag;
-      this.vel[o + 1] *= drag;
+      // primero sube con el remolino del auto y después se va asentando despacio
+      this.vel[o + 1] = this.vel[o + 1] * drag + (L < 2 ? 0.15 : -0.05) * (1 - drag);
       this.pos[o] += this.vel[o] * dt;
-      this.pos[o + 1] += (this.vel[o + 1] + 0.15) * dt;
+      this.pos[o + 1] = Math.max(this.floor[i] + this.size[i] * 0.25, this.pos[o + 1] + this.vel[o + 1] * dt);
       this.pos[o + 2] += this.vel[o + 2] * dt;
-      this.size[i] += dt * 0.7 * (1 - t * 0.5);
-      this.alpha[i] = 0.28 * Math.min(1, t * 6) * Math.min(1, (1 - t) * 2.5);
+      // se abre (más rápido al principio) y el mismo polvo queda repartido en más aire
+      this.size[i] += dt * 0.9 / Math.sqrt(1 + L * 0.4);
+      const spread = (this.size0[i] / this.size[i]) ** 1.5;
+      this.alpha[i] = 0.32 * Math.min(1, L * 1.5) * spread * Math.min(1, (1 - t) * 4);
     }
     const g = this.points.geometry;
     g.attributes.position.needsUpdate = true;

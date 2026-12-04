@@ -186,7 +186,7 @@ function cycleLights(high) {
 
 const dust = new Dust();
 scene.add(dust.points);
-const cloud = new DustCloud(700); // nubes de polvo que quedan colgadas detrás de los autos
+const cloud = new DustCloud(1400); // nubes de polvo que quedan colgadas detrás de los autos
 scene.add(cloud.points);
 const smoke = new Dust(500, 0x3b3a39); // humo del motor dañado
 scene.add(smoke.points);
@@ -1651,7 +1651,8 @@ function carDust(car, v, dt, owner = 0) {
   const cn = Math.floor(cr) + (Math.random() < cr % 1 ? 1 : 0);
   for (let k = 0; k < cn; k++) {
     _cv.copy(rear[k % 2]); _cv.y += 0.6;
-    cloud.emitCloud(_cv, car.vel.x * 0.25, 0.6, car.vel.z * 0.25, 2.5 + Math.random() * 1.5, (8 + Math.random() * 5) * Math.min(1.2, 0.6 + loose * 0.5), owner);
+    // la tierra fina queda colgada mucho rato (en arena o tierra suelta, más de medio minuto)
+    cloud.emitCloud(_cv, car.vel.x * 0.25, 0.6, car.vel.z * 0.25, 2.5 + Math.random() * 1.5, (14 + Math.random() * 8) * Math.min(1.5, 0.5 + loose * 0.8), owner, rear[k % 2].y - 0.3);
   }
 }
 const _cv = new THREE.Vector3();
@@ -1669,8 +1670,11 @@ function applyDustFog(dt) {
     F.near = dustFog.base.near; F.far = dustFog.base.far; F.color.copy(dustFog.base.color);
   }
   // brisa que gira despacio (a veces saca el polvo del camino, a veces lo deja colgado) + viento
-  const tw = performance.now() / 1000, ang = breezeSeed + tw * 0.012 + Math.sin(tw * 0.05) * 0.8;
-  const bs = 0.9 + 0.8 * Math.sin(tw * 0.031 + breezeSeed);
+  // (con la hora de carrera y la semilla de la sala: el mismo viento para todos)
+  const seedAng = ((raceSeed ?? 0) % 6283) / 1000 + breezeSeed * (session ? 0 : 1);
+  const tw = race.state === 'racing' || race.state === 'finished' ? race.time : performance.now() / 1000;
+  const ang = seedAng + tw * 0.012 + Math.sin(tw * 0.05) * 0.8;
+  const bs = 0.9 + 0.8 * Math.sin(tw * 0.031 + seedAng);
   cloud.wind.set(Math.cos(ang) * bs + weatherNow.wind * 9, Math.sin(ang) * bs + weatherNow.wind * 2);
   const want = mode === 'menu' ? 0 : cloud.densityAt(camera.position.x, camera.position.y, camera.position.z);
   dustFog.d += (want - dustFog.d) * (1 - Math.exp(-dt * (want > dustFog.d ? 5 : 2)));

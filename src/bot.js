@@ -8,7 +8,7 @@ export class Bot {
     this.W = W; this.spec = spec;
     const tr = W.track, n = tr.n, ds = tr.step, g = spec.gH ?? 9.81, T = W.terrain;
     const latMu = spec.latMu ?? 0.85, brakeMu = spec.drive?.brakeMu ?? 0.8;
-    const grip = (i) => { const s = T.surfaceAt(tr.x[i], tr.z[i]); return Math.max(0.05, s?.grip ?? T.roadAt(tr.x[i], tr.z[i]) ?? 1); };
+    const grip = (i) => { const s = T.surfaceAt?.(tr.x[i], tr.z[i]); return Math.max(0.05, s?.grip ?? T.roadAt?.(tr.x[i], tr.z[i]) ?? 1); };
     const k = Math.max(2, Math.round(10 / ds));
     const at = (i) => (tr.open ? Math.max(0, Math.min(n - 1, i)) : ((i % n) + n) % n);
     this.vmax = new Float32Array(n);
