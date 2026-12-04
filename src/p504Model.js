@@ -52,15 +52,19 @@ function arch(zc, forward) {
   return out;
 }
 
-// Cintura: casi recta, sube apenas hacia atrás
-const belt = (z) => 0.93 + ((0.56 - z) / 2.48) * 0.045;
-const CABIN = [[0.6, 0.905], [0.56, 0.935], [-0.19, 1.445], [-1.18, 1.452], [-1.88, 1.0], [-1.88, 0.965]];
-const WIN_F = [[0.42, 0.968], [-0.165, 1.39], [-0.68, 1.4], [-0.68, 0.985]];
-const WIN_R = [[-0.78, 0.99], [-0.78, 1.4], [-1.13, 1.405], [-1.43, 1.17], [-1.53, 1.0]];
+// Cintura: sube suave hasta el pie de la luneta; de ahí el baúl y los guardabarros caen hasta la
+// cola (la "cola caída" del 504, que lo distingue del 505 de cola recta).
+const belt = (z) => 0.93 + ((0.62 - z) / 2.34) * 0.1;
+const TZ = -1.72; // pie de la luneta
+const trunkY = (z) => 1.0 + (z - TZ) * 0.3; // 1,0 m al pie de la luneta, ~0,82 al final de la tapa
+// Medido sobre una foto de costado (distancia entre ejes como regla): parabrisas de ~45°, techo largo de 1,5 m.
+const CABIN = [[0.66, 0.905], [0.62, 0.935], [0.2, 1.43], [-1.3, 1.45], [-1.72, 1.0], [-1.72, 0.97]];
+const WIN_F = [[0.49, 0.968], [0.17, 1.375], [-0.45, 1.385], [-0.45, 0.99]];
+const WIN_R = [[-0.53, 0.995], [-0.53, 1.385], [-1.06, 1.395], [-1.33, 1.13], [-1.43, 1.0]];
 // Faros delanteros: trapecio más alto afuera, el borde de arriba baja hacia la parrilla ([x, y], lado izquierdo)
 const HEAD = [[0.36, 0.585], [0.79, 0.56], [0.79, 0.745], [0.36, 0.705]];
 // Faros traseros: trapecio en la esquina, más alto afuera
-const TAIL = [[0.42, 0.655], [0.82, 0.62], [0.82, 0.86], [0.42, 0.83]];
+const TAIL = [[0.42, 0.6], [0.8, 0.565], [0.8, 0.775], [0.42, 0.755]];
 const mirrorPts = (pts) => pts.map(([x, y]) => [-x, y]).reverse();
 // trozo de un trapecio entre dos x (para partir el faro trasero en rojo, giro y retroceso)
 function cut(pts, x0, x1) {
@@ -74,14 +78,21 @@ export function p504Body(paint) {
   const p = [];
   const shade = new THREE.Color(paint).multiplyScalar(0.62).getHex();
   // Trompa: capó largo y chato que baja apenas hacia adelante; frente casi vertical.
-  extrude(p, [[2.05, 0.28], [ZF + ARCH, 0.27], ...arch(ZF, false), [0.56, 0.27], [0.56, belt(0.56)], [1.3, 0.9], [1.92, 0.855], [2.05, 0.835], [2.09, 0.8], [2.09, 0.33]], BW, paint, { bevel: 0.02 });
+  extrude(p, [[2.05, 0.28], [ZF + ARCH, 0.27], ...arch(ZF, false), [0.62, 0.27], [0.62, belt(0.62)], [0.95, 0.935], [1.3, 0.91], [1.6, 0.875], [1.82, 0.84], [1.97, 0.805], [2.05, 0.778], [2.09, 0.748], [2.09, 0.33]], BW, paint, { bevel: 0.02 });
   // Baúl alto, de tapa casi horizontal, y la cola recta.
-  extrude(p, [[-1.92, 0.27], [-2.32, 0.31], [-2.37, 0.48], [-2.37, 0.9], [-2.33, 0.975], [-2.2, 1.0], [-1.92, belt(-1.92)]], BW, paint, { bevel: 0.02 });
+  extrude(p, [[-1.92, 0.27], [-2.32, 0.31], [-2.38, 0.48], [-2.38, 0.74], [-2.36, 0.8], [-2.31, trunkY(-2.31)], [TZ, trunkY(TZ)], [TZ, 0.75], [-1.92, 0.68]], BW, paint, { bevel: 0.03 });
   // Costados (puertas y guardabarros traseros), con el arco de la rueda de atrás.
-  for (const s of [-1, 1]) extrude(p, [[0.56, 0.27], [0.56, belt(0.56)], [-1.92, belt(-1.92)], [-1.92, 0.27], ...arch(ZR, false).reverse(), [ZR + ARCH, 0.27]], 0.05, paint, { x: s * (SX - 0.025) });
-  for (const z of [ZF, ZR]) part(p, B(1.04, 0.48, ARCH * 2 + 0.02), 0x0e0e0f, 0, WC + 0.13, z); // pasaruedas
+  for (const s of [-1, 1]) extrude(p, [[0.62, 0.27], [0.62, belt(0.62)], [TZ, belt(TZ)], [-1.92, trunkY(-1.92)], [-1.92, 0.27], ...arch(ZR, false).reverse(), [ZR + ARCH, 0.27]], 0.05, paint, { x: s * (SX - 0.025) });
+  for (const z of [ZF, ZR]) {
+    part(p, B(1.04, 0.48, ARCH * 2 + 0.02), 0x0e0e0f, 0, WC + 0.13, z); // pasaruedas
+    for (const s of [-1, 1]) { // costado interior y techo del pasaruedas (que no se vea el interior)
+      part(p, B(0.02, 0.5, ARCH * 2 + 0.02), 0x0e0e0f, s * 0.59, WC + 0.15, z);
+      part(p, B(0.22, 0.03, ARCH * 2 + 0.02), 0x0e0e0f, s * 0.7, WC + ARCH + 0.01, z);
+      for (const e of [-1, 1]) part(p, B(0.22, 0.46, 0.02), 0x0e0e0f, s * 0.7, WC + 0.18, z + e * (ARCH + 0.01)); // puntas
+    }
+  }
   part(p, B(BW - 0.08, 0.04, 2.5), BLACK, 0, 0.27, -0.66); // piso
-  part(p, B(CX * 2 - 0.04, 0.03, 0.24), CLOTH_D, 0, 0.975, -1.86); // estante de la luneta
+  part(p, B(CX * 2 - 0.04, 0.03, 0.18), CLOTH_D, 0, 0.985, -1.63); // estante de la luneta
   // Cabina: costados con ventanas, techo y canaletas
   for (const s of [-1, 1]) {
     extrude(p, CABIN, 0.04, paint, { holes: [WIN_F, WIN_R], x: s * CX });
@@ -91,42 +102,43 @@ export function p504Body(paint) {
       if (a[1] < 1.01 && b[1] < 1.01) continue;
       slab(p, a, b, 0.05, 0.02, CHROME, s * (CX + 0.02));
     }
-    slab(p, [-0.17, 1.41], [-1.19, 1.42], 0.03, 0.03, SEAM, s * (CX + 0.01)); // canaleta
-    slab(p, [0.54, belt(0.54) + 0.012], [-1.9, belt(-1.9) + 0.012], 0.03, 0.025, RUBBER, s * (CX + 0.005)); // burlete
+    slab(p, [0.18, 1.395], [-1.3, 1.42], 0.03, 0.03, SEAM, s * (CX + 0.01)); // canaleta
+    slab(p, [0.6, belt(0.6) + 0.012], [TZ + 0.02, belt(TZ + 0.02) + 0.012], 0.03, 0.025, RUBBER, s * (CX + 0.005)); // burlete
   }
-  slab(p, [-0.17, 1.445], [-1.19, 1.452], CX * 2 + 0.03, 0.04, paint); // techo
-  for (const s of [-1, 1]) slab(p, [-0.18, 1.43], [-1.18, 1.437], 0.08, 0.04, paint, s * (CX - 0.02));
+  slab(p, [0.2, 1.43], [-1.31, 1.45], CX * 2 + 0.03, 0.04, paint); // techo
+  for (const s of [-1, 1]) slab(p, [0.19, 1.415], [-1.3, 1.435], 0.08, 0.04, paint, s * (CX - 0.02));
   // ---- Detalles de chapa
-  for (const x of [-0.78, 0.78]) slab(p, [0.57, belt(0.57) + 0.004], [2.02, 0.84], 0.012, 0.012, SEAM, x); // juntas del capó
-  slab(p, [0.57, 0.938], [0.72, 0.932], BW - 0.2, 0.012, SEAM);
-  slab(p, [0.6, 0.94], [0.7, 0.936], 1.3, 0.014, BLACK); // rejilla de ventilación al pie del parabrisas
-  for (const x of [-0.74, 0.74]) slab(p, [-1.95, belt(-1.95) + 0.004], [-2.31, 0.998], 0.012, 0.012, SEAM, x); // tapa del baúl
-  slab(p, [-2.35, 0.95], [-2.35, 0.93], 1.48, 0.012, SEAM);
+  for (const x of [-0.78, 0.78]) slab(p, [0.63, belt(0.63) + 0.004], [1.97, 0.81], 0.012, 0.012, SEAM, x); // juntas del capó
+  slab(p, [0.63, 0.938], [0.78, 0.936], BW - 0.2, 0.012, SEAM);
+  slab(p, [0.66, 0.942], [0.76, 0.94], 1.3, 0.014, BLACK); // rejilla de ventilación al pie del parabrisas
+  for (const x of [-0.74, 0.74]) slab(p, [TZ - 0.04, trunkY(TZ - 0.04) + 0.004], [-2.28, trunkY(-2.28) + 0.004], 0.012, 0.012, SEAM, x); // tapa del baúl
+  slab(p, [-2.365, 0.795], [-2.37, 0.785], 1.48, 0.012, SEAM);
   for (const s of [-1, 1]) {
     const x = s * (SX + 0.004);
-    // moldura cromada a lo largo del costado (a la altura de los paragolpes)
-    slab(p, [2.04, 0.63], [-2.34, 0.645], 0.012, 0.022, CHROME, x + s * 0.002);
-    // pliegue de la cintura
-    slab(p, [2.0, 0.81], [-2.3, 0.86], 0.01, 0.018, shade, x);
+    // moldura cromada sobre el zócalo, entre las ruedas
+    slab(p, [ZF - ARCH - 0.03, 0.34], [ZR + ARCH + 0.03, 0.34], 0.012, 0.03, CHROME, x + s * 0.004);
+    // pliegue de la cintura: sigue recto y baja con la cola
+    slab(p, [2.0, 0.8], [-1.6, 0.84], 0.01, 0.018, shade, x);
+    slab(p, [-1.6, 0.84], [-2.3, 0.77], 0.01, 0.018, shade, x);
     // juntas de las puertas
-    part(p, B(0.012, belt(0.56) - 0.3, 0.012), SEAM, x, (belt(0.56) + 0.3) / 2, 0.56);
-    part(p, B(0.012, belt(-0.73) - 0.3, 0.012), SEAM, x, (belt(-0.73) + 0.3) / 2, -0.73);
-    part(p, B(0.012, belt(-1.6) - 0.72, 0.012), SEAM, x, (belt(-1.6) + 0.72) / 2, -1.6);
+    part(p, B(0.012, belt(0.6) - 0.3, 0.012), SEAM, x, (belt(0.6) + 0.3) / 2, 0.6);
+    part(p, B(0.012, belt(-0.49) - 0.3, 0.012), SEAM, x, (belt(-0.49) + 0.3) / 2, -0.49);
+    part(p, B(0.012, belt(-1.4) - 0.6, 0.012), SEAM, x, (belt(-1.4) + 0.6) / 2, -1.4);
     part(p, B(0.015, 0.06, ZF - ZR - ARCH * 2 - 0.04), BLACK, x, 0.3, (ZF + ZR) / 2); // zócalo
-    for (const z of [-0.12, -1.15]) part(p, B(0.03, 0.025, 0.15), CHROME, x + s * 0.01, belt(z) - 0.065, z); // manijas
+    for (const z of [-0.3, -1.23]) part(p, B(0.03, 0.025, 0.15), CHROME, x + s * 0.01, belt(z) - 0.065, z); // manijas
     // tapa del tanque (sólo a la derecha)
     if (s < 0) part(p, new THREE.CylinderGeometry(0.05, 0.05, 0.012, 10).rotateZ(Math.PI / 2), CHROME, x - 0.004, 0.8, -1.95);
   }
   // ---- Trompa: parrilla ancha de varillas horizontales entre los faros, marco cromado
-  part(p, B(BW - 0.04, 0.27, 0.03), BLACK, 0, 0.64, 2.085);
-  part(p, B(0.72, 0.15, 0.02), 0x0b0b0c, 0, 0.635, 2.1);
-  for (let k = 0; k < 5; k++) part(p, B(0.7, 0.008, 0.02), CHROME, 0, 0.58 + k * 0.028, 2.108);
-  part(p, B(0.74, 0.012, 0.024), CHROME, 0, 0.716, 2.106); part(p, B(0.74, 0.012, 0.024), CHROME, 0, 0.556, 2.106);
-  part(p, B(0.03, 0.06, 0.02), CHROME, 0, 0.64, 2.116); // escudito (sin marca)
+  part(p, B(BW - 0.04, 0.27, 0.03), BLACK, 0, 0.64, 2.11);
+  part(p, B(0.72, 0.15, 0.02), 0x0b0b0c, 0, 0.635, 2.125);
+  for (let k = 0; k < 5; k++) part(p, B(0.7, 0.008, 0.02), CHROME, 0, 0.58 + k * 0.028, 2.133);
+  part(p, B(0.74, 0.012, 0.024), CHROME, 0, 0.716, 2.131); part(p, B(0.74, 0.012, 0.024), CHROME, 0, 0.556, 2.131);
+  part(p, B(0.03, 0.06, 0.02), CHROME, 0, 0.64, 2.141); // escudito (sin marca)
   for (const s of [-1, 1]) { // aro cromado de cada faro
     const pts = s > 0 ? HEAD : mirrorPts(HEAD);
     const grow = pts.map(([x, y]) => [x + Math.sign(x) * 0.012 * (Math.abs(x) > 0.5 ? 1 : -1), y + (y > 0.65 ? 0.014 : -0.014)]);
-    plate(p, grow, 2.094, CHROME, 0.012);
+    plate(p, grow, 2.122, CHROME, 0.012);
   }
   // Paragolpes cromados finos con goma y puntas que envuelven las esquinas
   for (const [z, y] of [[2.14, 0.45], [-2.42, 0.46]]) {
@@ -136,12 +148,11 @@ export function p504Body(paint) {
     for (const s of [-1, 1]) part(p, B(0.07, 0.13, 0.06), RUBBER, s * 0.42, y, z + Math.sign(z) * 0.04); // tacos de goma
   }
   // Patentes (las negras de antes)
-  for (const [y, z] of [[0.33, 2.19], [0.68, -2.385]]) {
+  for (const [y, z] of [[0.33, 2.19], [0.66, -2.42]]) {
     part(p, B(0.42, 0.13, 0.012), 0xe8e8e8, 0, y, z);
     part(p, B(0.39, 0.105, 0.016), 0x111113, 0, y, z + Math.sign(z) * 0.004);
     for (let k = 0; k < 6; k++) part(p, B(0.03, 0.055, 0.018), 0xe8e8e8, -0.14 + k * 0.056 + (k > 2 ? 0.02 : 0), y, z + Math.sign(z) * 0.006);
   }
-  part(p, B(0.8, 0.05, 0.02), BLACK, 0, 0.88, -2.37); // franja negra entre los faros traseros
   // Espejo exterior del piloto y antena
   part(p, B(0.02, 0.02, 0.1), BLACK, 0.86, 0.99, 0.42);
   { const g = new THREE.CylinderGeometry(0.004, 0.006, 1.0, 4); g.rotateX(-0.12); part(p, g, CHROME, 0.78, 1.32, 1.5); }
@@ -153,12 +164,13 @@ export function p504Body(paint) {
   part(p, B(0.3, 0.12, 0.05), 0x242120, -0.05, 0.82, 0.13); // consola de la radio (sin radio, con tapa) y la calefacción
   part(p, B(0.18, 0.03, 0.03), 0x3a3634, -0.05, 0.85, 0.105);
   { const col = new THREE.CylinderGeometry(0.028, 0.034, 0.42, 6); col.rotateX(Math.PI / 2 - 0.42 + Math.PI); part(p, col, 0x1a1817, 0.37, 0.82, 0.13); } // columna
-  part(p, B(CX * 2 - 0.02, 0.07, 0.09), LINER, 0, 1.4, -0.17); // travesaño del techo
-  for (const x of [0.37, -0.37]) { const v = B(0.42, 0.015, 0.17); v.rotateX(0.25); part(p, v, LINER, x, 1.385, -0.09); } // parasoles
-  part(p, B(0.02, 0.05, 0.02), BLACK, 0, 1.385, -0.1);
+  slab(p, [0.19, 1.395], [-1.3, 1.415], CX * 2 - 0.06, 0.012, LINER); // tapizado del techo
+  part(p, B(CX * 2 - 0.02, 0.07, 0.09), LINER, 0, 1.39, 0.15); // travesaño del techo
+  for (const x of [0.37, -0.37]) { const v = B(0.42, 0.015, 0.17); v.rotateX(0.25); part(p, v, LINER, x, 1.375, 0.07); } // parasoles
+  part(p, B(0.02, 0.05, 0.02), BLACK, 0, 1.38, 0.1);
   for (const s of [-1, 1]) {
-    slab(p, [0.56, 0.95], [-0.19, 1.43], 0.07, 0.06, LINER, s * (CX - 0.05)); // columnas A
-    part(p, B(0.05, 0.43, 0.1), LINER, s * (CX - 0.04), 1.19, -0.73); // columnas B
+    slab(p, [0.62, 0.95], [0.2, 1.42], 0.07, 0.06, LINER, s * (CX - 0.05)); // columnas A
+    part(p, B(0.05, 0.43, 0.1), LINER, s * (CX - 0.04), 1.19, -0.49); // columnas B
     part(p, B(0.03, 0.62, 1.58), CLOTH_D, s * (SX - 0.08), 0.62, -0.25); // paneles de puerta (hasta el arco de atrás)
     part(p, B(0.07, 0.05, 0.42), 0x2c231d, s * (SX - 0.12), 0.73, -0.15); // apoyabrazos
   }
@@ -168,8 +180,8 @@ export function p504Body(paint) {
     part(p, back, CLOTH, x, 0.81, -0.84);
     part(p, B(0.26, 0.17, 0.09), CLOTH, x, 1.22, -0.93);
   }
-  part(p, B(1.36, 0.14, 0.52), CLOTH, 0, 0.48, -1.42); // asiento trasero
-  { const back = B(1.36, 0.56, 0.13); back.rotateX(0.27); part(p, back, CLOTH, 0, 0.78, -1.72); }
+  part(p, B(1.14, 0.14, 0.52), CLOTH, 0, 0.48, -1.36); // asiento trasero (entre los pasaruedas)
+  { const back = B(1.14, 0.56, 0.13); back.rotateX(0.27); part(p, back, CLOTH, 0, 0.78, -1.62); }
   part(p, B(0.2, 0.14, 0.62), 0x1d1b1a, 0.0, 0.45, -0.24); // consola central (ahí va el freno de mano)
   part(p, B(0.1, 0.03, 0.12), 0x141416, 0.04, 0.525, -0.12); // fuelle de la palanca
   part(p, B(0.04, 0.03, 0.2), 0x141416, -0.02, 0.53, -0.42); // freno de mano escondido en la consola
@@ -214,8 +226,8 @@ export const P504_WHEEL_HUB = [0.37, 0.9, -0.06], P504_COLUMN_TILT = -0.42;
 export function p504Glass() {
   const p = [];
   const glass = 0x2c3a44;
-  slab(p, [0.56, 0.94], [-0.19, 1.44], CX * 2 - 0.02, 0.012, glass); // parabrisas
-  slab(p, [-1.19, 1.445], [-1.87, 1.005], CX * 2 - 0.04, 0.012, glass); // luneta
+  slab(p, [0.62, 0.94], [0.2, 1.43], CX * 2 - 0.02, 0.012, glass); // parabrisas
+  slab(p, [-1.31, 1.44], [-1.71, 1.01], CX * 2 - 0.04, 0.012, glass); // luneta
   for (const w of [WIN_F, WIN_R]) extrude(p, w, CX * 2 - 0.01, glass);
   return mergeGeometries(p);
 }
@@ -226,11 +238,11 @@ export function p504Lights() {
   for (const s of [-1, 1]) {
     const amber = s > 0 ? amberL : amberR;
     const side = (pts) => (s > 0 ? pts : mirrorPts(pts));
-    plate(head, side(HEAD.map(([x, y]) => [x + (x > 0.5 ? -0.005 : 0.005), y + (y > 0.65 ? -0.006 : 0.006)])), 2.1, 0xffffff);
+    plate(head, side(HEAD.map(([x, y]) => [x + (x > 0.5 ? -0.005 : 0.005), y + (y > 0.65 ? -0.006 : 0.006)])), 2.13, 0xffffff);
     part(amber, B(0.17, 0.05, 0.03), 0xc87a1a, s * 0.62, 0.395, 2.1); // giros abajo del paragolpes
-    plate(tail, side(cut(TAIL, 0.58, 0.82)), -2.375, 0xffffff);
-    plate(amber, side(cut(TAIL, 0.48, 0.58)), -2.376, 0xc87a1a);
-    plate(rev, side(cut(TAIL, 0.42, 0.48)), -2.377, 0xffffff);
+    plate(tail, side(cut(TAIL, 0.58, 0.8)), -2.415, 0xffffff);
+    plate(amber, side(cut(TAIL, 0.48, 0.58)), -2.416, 0xc87a1a);
+    plate(rev, side(cut(TAIL, 0.42, 0.48)), -2.417, 0xffffff);
   }
   return { head: mergeGeometries(head), tail: mergeGeometries(tail), rev: mergeGeometries(rev), amberL: mergeGeometries(amberL), amberR: mergeGeometries(amberR) };
 }

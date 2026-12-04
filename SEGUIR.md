@@ -68,6 +68,8 @@ Hecho, falta que el usuario lo pruebe y diga qué le parece:
 10. ~~Peugeot 504 SL~~ ✔ (ficha real; da 0–100 en 15,5 s, 1000 m en 36,5, 159 km/h, 100–0 en 63 m; con tracción trasera, a fondo en curva la cola sale).
 11. ~~Playa de maniobras~~ ✔ (pista "Playa de maniobras — pruebas").
 12. ~~Silueta del R12~~ ✔ (el techo llega hasta arriba de la rueda trasera y el baúl cae, comparado con una foto de costado).
+13. Silueta del 504 sedán: medida sobre una foto de costado tomando la distancia entre ejes como regla. Parabrisas de z 0,62 a 0,20 (~45°), techo hasta −1,30, luneta hasta −1,72 con cola caída, capó convexo. Columna B en −0,49. El usuario mandó también un plano que es de un 505, no de un 504.
+14. Vidrios: desde la cabina el auto propio los tiene casi transparentes (`glassMat` propio por auto, opacidad 0,06); desde afuera siguen oscuros (0,38). El usuario se quejó de que el parabrisas oscuro era incómodo.
 
 Falta que el usuario pruebe el 504 y diga cómo se siente (sobre todo la cola acelerando en tierra).
 

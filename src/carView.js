@@ -16,8 +16,8 @@ const GLOWS = {
     amberL: [[0.64, 0.37, 1.9], [0.4, 0.75, -2.59], [0.82, 0.62, 1.55]], amberR: [[-0.64, 0.37, 1.9], [-0.4, 0.75, -2.59], [-0.82, 0.62, 1.55]],
   },
   p504: {
-    head: mirrorX([[0.57, 0.645, 2.12]]), tail: mirrorX([[0.69, 0.74, -2.395]]), rev: mirrorX([[0.45, 0.74, -2.395]]),
-    amberL: [[0.62, 0.395, 2.12], [0.53, 0.74, -2.395], [0.87, 0.64, 1.85]], amberR: [[-0.62, 0.395, 2.12], [-0.53, 0.74, -2.395], [-0.87, 0.64, 1.85]],
+    head: mirrorX([[0.57, 0.645, 2.15]]), tail: mirrorX([[0.69, 0.67, -2.43]]), rev: mirrorX([[0.45, 0.67, -2.43]]),
+    amberL: [[0.62, 0.395, 2.12], [0.53, 0.67, -2.43], [0.87, 0.64, 1.85]], amberR: [[-0.62, 0.395, 2.12], [-0.53, 0.67, -2.43], [-0.87, 0.64, 1.85]],
   },
   truck: {
     head: mirrorX([[0.72, 1.22, 2.73]]), tail: mirrorX([[0.82, 1.3, -2.69]]), rev: [[0, 1.3, -2.69]],
@@ -31,9 +31,9 @@ export const R12_MIRRORS = [
   { name: 'inner', pos: [0, 1.295, -0.14], size: [0.2, 0.058], aim: [0, 1.36, -3.2], straight: true },
   { name: 'side', pos: [0.9, 1.0, 0.24], size: [0.12, 0.08], aim: [1.6, 1.05, -12], chrome: true },
 ];
-export const P504_WINDSHIELD = { bottom: [0.56, 0.94], top: [-0.19, 1.44], width: 1.42, wipers: [[-0.02, 0.66], [-0.62, 0.6]], sweep: 1.72 };
+export const P504_WINDSHIELD = { bottom: [0.62, 0.94], top: [0.2, 1.43], width: 1.42, wipers: [[-0.02, 0.5], [-0.62, 0.46]], sweep: 1.72 };
 export const P504_MIRRORS = [
-  { name: 'inner', pos: [0, 1.345, -0.13], size: [0.22, 0.06], aim: [0, 1.4, -3.2], straight: true },
+  { name: 'inner', pos: [0, 1.335, 0.13], size: [0.22, 0.06], aim: [0, 1.4, -3.2], straight: true },
   { name: 'side', pos: [0.94, 1.03, 0.38], size: [0.13, 0.085], aim: [1.65, 1.08, -12], chrome: true },
 ];
 // Lo propio de cada auto con ficha real (carrocería, interior, tablero, vidrios, espejos).
@@ -411,7 +411,8 @@ export class CarView {
         return { h, arm };
       });
       this._hw = new THREE.Vector3();
-      const gl = new THREE.Mesh(sh.glass, sh.glassMat);
+      this.glassMat = sh.glassMat.clone(); // propio de este auto: desde la cabina se aclara
+      const gl = new THREE.Mesh(sh.glass, this.glassMat);
       gl.renderOrder = 2;
       this.body.add(gl);
       // Limpiaparabrisas: dos escobillas en tándem, apoyadas en el parabrisas (marco del vidrio:
@@ -836,6 +837,12 @@ export class CarView {
     }
     root.updateMatrixWorld(true);
     // brazos y manos: sólo desde afuera (desde la cabina tapan la vista, sobre todo girando a fondo)
+    // vidrios: desde afuera oscuros; desde adentro casi transparentes, como en la camioneta
+    if (this.glassMat && this.glassMat.userData.cab !== this.inCabin) {
+      this.glassMat.userData.cab = this.inCabin;
+      this.glassMat.opacity = this.inCabin ? 0.06 : 0.38;
+      this.glassMat.color.setScalar(this.inCabin ? 1.6 : 1);
+    }
     if (this.hands) { this.handGroup.visible = !this.inCabin; for (const { arm } of this.hands) arm.visible = !this.inCabin; }
     if (this.hands && !this.inCabin) for (const { h, arm } of this.hands) { // brazo: del hombro a la mano
       h.getWorldPosition(this._hw);
@@ -985,6 +992,7 @@ export class CarView {
     this.needleMat?.dispose();
     for (const m of Object.values(this.tells || {})) m.material.dispose();
     for (const m of this.mirrors || []) m.glass.material.dispose();
+    this.glassMat?.dispose();
     if (this.glassFx) { this.glassFx.tex.dispose(); this.glassFx.m.material.dispose(); this.glassFx.m.geometry.dispose(); }
   }
 }
