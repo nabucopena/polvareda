@@ -300,7 +300,7 @@ const MODELS = {
     dent: { f0: 0.9, fl: 1.7, r0: -0.9, rl: 1.5, s0: 0.35, sl: 0.7, k: 1 }, decal: [W / 2 + 0.06, 1.42, 0.25, 0.55] },
   r12: { wheelR: 0.285, halfW: 0.82, top: 1.45, roof: 1.42, pushY: 1.4, wheelMin: -0.22, wheelMax: 0.16, blob: [2.0, 4.8],
     dent: { f0: 0.7, fl: 1.2, r0: -1.3, rl: 1.25, s0: 0.3, sl: 0.5, k: 0.55 }, decal: [0.82, 0.68, -0.38, 0.36] },
-  p504: { wheelR: 0.316, halfW: 0.85, top: 1.48, roof: 1.45, pushY: 1.42, wheelMin: -0.24, wheelMax: 0.17, blob: [2.05, 5.0],
+  p504: { wheelR: 0.316, halfW: 0.85, top: 1.48, roof: 1.45, pushY: 1.42, wheelMin: -0.24, wheelMax: 0.17, blob: [2.05, 5.0], rake: [0.025, 0], // trompa alta: en fotos ~12 cm de hueco sobre la rueda adelante y ~5 atrás
     dent: { f0: 0.95, fl: 1.18, r0: -1.25, rl: 1.17, s0: 0.3, sl: 0.5, k: 0.55 }, decal: [0.865, 0.7, -0.12, 0.36] },
 };
 const kitShared = {}; // geometrías compartidas entre autos del mismo modelo
@@ -887,8 +887,9 @@ export class CarView {
     const rollT = clamp(sim.yawRate * sim.forwardSpeed * 0.007, -0.12, 0.12);
     this.pitch += (pitchT - this.pitch) * Math.min(1, dt * 5);
     this.roll += (rollT - this.roll) * Math.min(1, dt * 5);
-    this.body.rotation.set(this.pitch, 0, this.roll);
-    this.body.position.y = -this.susp * 0.35; // la carrocería se hunde un poco más que las ruedas
+    // rake: algunos autos van de fábrica con la trompa más alta (el 504: resortes largos adelante)
+    this.body.rotation.set(this.pitch - (this.M.rake?.[0] ?? 0), 0, this.roll);
+    this.body.position.y = -this.susp * 0.35 + (this.M.rake?.[1] ?? 0); // la carrocería se hunde un poco más que las ruedas
 
     if (this.blob.visible) {
       const g = terrain.heightAt(sim.pos.x, sim.pos.z);
