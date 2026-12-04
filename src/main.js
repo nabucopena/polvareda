@@ -1383,7 +1383,7 @@ function updateCarWarn() {
   let t = '';
   if (mode !== 'menu') {
     if (sim.watering > 0) t = `Echándole agua al motor… ${Math.ceil(sim.watering)} s`;
-    else if (sim.seized) t = '⚠ Motor recalentado: ' + (sim.water ? `parado, ${input.bindings.water.map(keyName).join('/')} le echa agua, o ` : '') + 'esperá que enfríe y arrancá (' + input.bindings.ignition.map(keyName).join('/') + ')';
+    else if (sim.seized) t = '⚠ Motor recalentado: ' + (sim.water && !sim.spec.drive?.airCooled ? `parado, ${input.bindings.water.map(keyName).join('/')} le echa agua, o ` : '') + 'esperá que enfríe y arrancá (' + input.bindings.ignition.map(keyName).join('/') + ')';
     else if (sim.drowned) t = '⚠ Se mojó el distribuidor: esperá que se seque y arrancá (' + input.bindings.ignition.map(keyName).join('/') + ')';
     else if (sim.cranking > 0) t = 'Arrancando…';
     else if (!sim.engineOn) t = 'Motor apagado · ' + input.bindings.ignition.map(keyName).join('/') + ' para arrancar';
