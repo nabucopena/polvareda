@@ -123,3 +123,16 @@ Otros pendientes viejos:
 
 - Arreglar el vado de la Quebrada del Yaguareté y revisar Los Colorados, para volver a mostrarlas en el selector.
 - Faros de los autos remotos: hoy alumbran con un cono simple, no con el patrón ECE.
+
+## 3CV (Citroën 3CV argentino): hecho, falta que lo pruebe el usuario
+- Ficha `C3CV` en `vehicles.js`, modelo en `src/c3cvModel.js` (techo en arco con capota de lona, capó con nervaduras, faros sueltos, guardabarros redondeados, seis ventanillas, volante de dos rayos en V, velocímetro en una caja arriba del tablero, palanca que sale del tablero: R y 1ª a la izquierda, 2ª/3ª en línea, 4ª a la derecha).
+- Física nueva: `interlink` en `carSim.suspension` (el resorte de cada rueda mezcla su compresión con la de la otra rueda del mismo lado) y `drive.airCooled` (sin radiador: no pierde agua, la turbina sopla siempre, el bidón no hace falta). El sonido usa `voice.cyl = 2` (una explosión por vuelta).
+- Prueba: `tools/c3cv-check.mjs` → 0–96 en 29 s (real 31), máxima 108 km/h (~110), 9° de inclinación al límite (el 12: 4°), 6° de cabeceo frenando, y con la interconexión 22 % menos sacudón de cabeceo en serrucho.
+### Datos de la investigación
+Datos (fuentes: citroenet.org.uk tabla de fabricados en Argentina, autoweb.com.ar, Wikipedia en/fr 2CV y Dyane, vandepeutte.com ficha 2CV6, yellowgrey.com cajas, 2cv-legende.com):
+- 3CV argentino (1969–1979/82): 602 cc bóxer de 2 cilindros enfriado por aire, 74 × 70, 8,5:1; 32 CV a 6750 rpm (probablemente SAE; el 2CV6 francés da 29 ch DIN a 7000), 4,2 mkg a 3500. Cubiertas 5.00 × 15 (125–135). Tambores en las 4. Cremallera. Amortiguadores hidráulicos (en vez de los de fricción del 2CV viejo).
+- Peso: ~550–590 kg en vacío (el Ami 8 "pesa 150 kg más": 700 kg). Ficha 2CV6: 585 kg = 343 adelante / 242 atrás → 59 % adelante (motor colgado delante del eje). Con piloto: ~56–57 %.
+- Medidas: 2,40 m entre ejes, trochas 1,26 m, ancho 1,48, alto ~1,57–1,60, Cd ~0,51.
+- Caja de 4 (2CV6 / 602 cc): 5,203 · 2,657 · 1,786 · 1,316, diferencial 8:33 (4,125). Tracción delantera. Máxima ~110–115 km/h; Dyane 6: 0–96 km/h en 30,8 s.
+- Suspensión: brazos tirados (adelante empujados, atrás arrastrados) que actúan sobre un tubo longitudinal por lado con dos resortes: la rueda de adelante y la de atrás del MISMO lado comparten resorte (interconexión delante-atrás, no entre lados). Consecuencias: muy blanda en los pozos y casi sin rigidez al cabeceo (cuando una rueda sube la otra del mismo lado baja), mucha inclinación en las curvas (sin barra estabilizadora), recorrido muy largo. Al inclinarse, la distancia entre ejes crece del lado de afuera. "Batteurs" (amortiguadores de inercia) en las ruedas.
+- Para el juego: mass ~665, frontFrac 0,57, axleF ~1,03 / axleR ~1,37, track 0,63, wheelR ~0,29, aero ~0,00078, latMu ~0,7 (cubierta finita). Falta en `carSim.suspension` un parámetro de interconexión (p. ej. `interlink: 0,7`): el resorte de cada rueda usa una mezcla de su propia compresión y la de la otra rueda del mismo lado (pesada por el reparto de peso), así cabecea blando sin cambiar la altura estática. Datos que no encontré: recorrido en mm, frecuencia, ángulo de inclinación medido.

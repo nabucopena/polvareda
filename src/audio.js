@@ -230,8 +230,9 @@ export class EngineAudio {
     this.updateSqueal(t, speed, Math.min(1, x.squeal || 0), x.squealKind || 'lat');
     if (realRpm !== null) {
       // cuatro cilindros: dos explosiones por vuelta -> frecuencia = rpm / 30 (850 rpm ≈ 28 Hz, 6000 ≈ 200 Hz)
-      const r = Math.min(1, realRpm / 6200), f = Math.max(5, realRpm / 30);
       const vo = x.voice || { bright: 1, body: 1 }; // timbre propio de cada motor
+      // (un bóxer de dos cilindros explota una vez por vuelta: rpm / 60)
+      const r = Math.min(1, realRpm / 6200), f = Math.max(5, (realRpm * (vo.cyl || 4)) / 120);
       this.o1.frequency.setTargetAtTime(f, t, 0.03);
       this.o2.frequency.setTargetAtTime(f * 0.5, t, 0.03);
       this.filter.frequency.setTargetAtTime((380 + r * 1700 + throttle * 700) * vo.bright, t, 0.04);

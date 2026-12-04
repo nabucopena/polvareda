@@ -179,6 +179,7 @@ export class CarSim {
    */
   pourWater() {
     if (this.watering > 0) { this.watering = 0; return 'cancel'; }
+    if (this.spec.drive?.airCooled) return 'aircooled';
     if (!this.water) return 'nowater';
     if (this.temp < 100 && this.coolant > 0.95) return 'cold';
     if (Math.abs(this.forwardSpeed) > 1 || this.overState !== 'ok') return 'moving';
@@ -242,13 +243,15 @@ export class CarSim {
     } else this.misfire = 1;
     if (this.drowned && this.wetIgn < 0.55) this.drowned = false;
     // radiador: con la trompa golpeada pierde agua (y con un golpe fuerte se rompe el electroventilador)
-    this.leakCoolant = this.damageOn ? clamp((d.front - 0.2) / 0.8, 0, 1) * 0.012 : 0;
+    // (enfriado por aire, como el 3CV: no tiene radiador que perder; la turbina va con el motor)
+    this.leakCoolant = this.damageOn && !D.airCooled ? clamp((d.front - 0.2) / 0.8, 0, 1) * 0.012 : 0;
     this.coolant = Math.max(0.05, this.coolant - this.leakCoolant * dt);
     // Temperatura: ~30 % de la energía de la nafta va al agua; el radiador la saca según el aire que
     // pasa (velocidad + electroventilador) y el termostato abre de 82 a 92 °C.
     const amb = this.ambient ?? 20;
     const heat = this.engineOn ? (this.fuelFlow / 3600) * 32000 * 0.3 : 0; // kW
-    if (this.temp > 98) this.fan = true; else if (this.temp < 93) this.fan = false;
+    if (D.airCooled) this.fan = this.engineOn; // turbina en el cigüeñal: sopla siempre
+    else if (this.temp > 98) this.fan = true; else if (this.temp < 93) this.fan = false;
     const fanOk = !(this.damageOn && d.front > 0.6);
     const air = 0.25 + Math.min(1.4, this.speed / 25) + (this.fan && fanOk && this.ignition ? 0.8 : 0);
     const open = clamp((this.temp - 82) / 10, 0.04, 1);
@@ -517,6 +520,8 @@ export class CarSim {
     const sp = Math.tan(this.pitch), sr = Math.tan(this.sRoll); // altura de la carrocería sobre cada rueda (vertical)
     const S = this.spec, SAG = S.sag, TRAVEL = S.travel;
     let F = 0, Mp = 0, Mr = 0, worst = 0, hit = 0;
+    const cs = this._cs ??= [0, 0, 0, 0];
+    this.compV ??= [0, 0, 0, 0];
     for (let k = 0; k < 4; k++) {
       const fz = k < 2 ? S.axleF : -S.axleR, sx = k % 2 ? S.track : -S.track;
       // cada eje lleva su parte del peso: resorte y amortiguador en proporción
@@ -528,11 +533,24 @@ export class CarSim {
       if (this.flat[k] > 0) g -= this.flat[k] * (S.flatDrop ?? 0.07) * (0.85 + 0.15 * Math.sin(this.wheelRot + k * 1.7));
       const yb = pos.y + fz * sp - sx * sr; // punto de la carrocería sobre esa rueda
       const c = g + SAG - yb; // compresión (0 = rueda recién apoyada)
-      const cd = this.firstSusp ? 0 : (c - this.comp[k]) / dt;
+      this.compV[k] = this.firstSusp ? 0 : (c - this.comp[k]) / dt;
       this.comp[k] = c;
+      cs[k] = c;
+    }
+    for (let k = 0; k < 4; k++) {
+      const c = cs[k];
       if (c <= 0) continue;
+      const fz = k < 2 ? S.axleF : -S.axleR, sx = k % 2 ? S.track : -S.track;
+      const share = 2 * (k < 2 ? S.frontFrac : 1 - S.frontFrac);
+      const SPRING = (share * G) / (4 * SAG);
+      const cd = this.compV[k];
+      // Suspensión interconectada (2CV / 3CV): la rueda de adelante y la de atrás del mismo lado
+      // tiran del mismo resorte. Cuando una sube, empuja a la otra para abajo: el resorte "ve" el
+      // promedio de las dos, así que cabecea muy blando pero apoya igual de firme.
+      const L = S.interlink || 0;
+      const ce = L ? (1 - L) * c + L * 0.5 * (c + Math.max(0, cs[k ^ 2])) : c;
       const deep = c / TRAVEL; // progresivo: blando arriba (pozos), firme al fondo (caídas)
-      let f = SPRING * c * (1 + 0.8 * deep * deep) + share * (cd > 0 ? S.dampC * (1 + 3 * deep * deep) : S.dampR) * cd;
+      let f = SPRING * ce * (1 + 0.8 * deep * deep) + share * (cd > 0 ? S.dampC * (1 + 3 * deep * deep) : S.dampR) * cd;
       if (c > TRAVEL) { f += S.bump * (c - TRAVEL) + 6 * Math.max(0, cd); hit = Math.max(hit, cd); } // tope de goma
       f = Math.max(0, f);
       F += f; Mp += f * fz; Mr -= f * sx;

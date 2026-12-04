@@ -157,5 +157,70 @@ export const P504 = {
   roof: 1.45, hood: [0, 0.97, 1.6],
 };
 
-export const VEHICLES = [TRUCK, R12, P504];
+/**
+ * Citroën 3CV argentino (Citroën Argentina, Barracas, 1969–1979): el 2CV con el motor de 602 cc.
+ * Fuentes: citroenet.org.uk (tabla de los fabricados en Argentina), autoweb.com.ar, Wikipedia
+ * (2CV y Dyane), ficha del 2CV6 de vandepeutte.com (pesos por eje), yellowgrey.com (cajas).
+ * - Motor bóxer de 2 cilindros enfriado por aire, 602 cc (74 × 70), 8,5:1: 32 CV a 6750 rpm y
+ *   4,2 mkg a 3500 (el 2CV6 francés: 29 ch DIN a 7000, 39 Nm a 3500). Tracción delantera.
+ * - Caja de 4 (la del 2CV6): 5,203 · 2,657 · 1,786 · 1,316, diferencial 8:33 (4,125).
+ *   La palanca sale del tablero. Cubiertas 125–135 × 15 (5.00 × 15): radio ~0,29 m.
+ * - ~585 kg: 343 adelante y 242 atrás (59 % adelante: el motor cuelga delante del eje).
+ *   2,40 m entre ejes, trochas 1,26 m, ancho 1,48, alto 1,60, Cd ~0,51.
+ * - Suspensión: brazos empujados adelante y arrastrados atrás que tiran de un tubo con resortes,
+ *   uno por lado: la rueda de adelante y la de atrás del MISMO lado comparten resorte. Copia los
+ *   pozos como ninguno, cabecea y se inclina muchísimo (sin barra estabilizadora) pero agarra.
+ * - Tambores en las 4, cremallera, 10,7 m de giro. Máxima ~110 km/h; 0–96 en ~31 s (Dyane 6).
+ */
+export const C3CV = {
+  id: 'c3cv',
+  name: 'Citroën 3CV',
+  model: 'c3cv',
+  mass: 665, // 585 kg + piloto
+  gH: 9.81,
+  // 57 % del peso adelante con el piloto; 2,40 m entre ejes.
+  axleF: 1.03, axleR: 1.37, track: 0.63, frontFrac: 0.57,
+  // Muy blanda (~0,95 Hz) y de recorrido larguísimo; el resorte de cada lado es compartido entre
+  // la rueda de adelante y la de atrás (interlink): cabecea frenando y se inclina en las curvas.
+  sag: 0.28, travel: 0.46, bump: 160, dampC: 0.95, dampR: 1.45, interlink: 0.65,
+  // (con brazos tirados el centro de rolido queda casi en el piso: toda la altura del centro de
+  // gravedad hace palanca, por eso se inclina tanto más que el 12)
+  pitchI: 1.3, rollSI: 0.38, longTransfer: 0.55, latTransfer: 0.5,
+  // Vuelco: centro de gravedad a 0,56 m, media trocha 0,63 m. Se inclina mucho pero no vuelca fácil.
+  cgH: 0.56, halfW: 0.63, rollI: 0.95, tripG: 2.4,
+  dig: 0.8, // cubiertas finitas y altas: se clava menos de costado
+  flatDrop: 0.07,
+  engine: 0, brake: 0, reverse: 0, maxReverse: 6, aero: 0,
+  wheelbase: 2.4,
+  steerMaxAngle: 0.47, // ~27°: 10,7 m de diámetro de giro
+  // Volante finito sin asistencia, dirección directa y liviana (auto liviano)
+  steerWheel: { turns: 2.5, rate: 560, rateBack: 700, parked: 0.75 },
+  understeer: 0.0095, // se va de trompa (motor colgado adelante, tracción delantera)
+  latMu: 0.72, // cubiertas angostas 125/135
+  grip: 6, airSteer: 0.4,
+  wheelR: 0.29,
+  drive: {
+    fwd: true,
+    airCooled: true, // no tiene radiador: el bidón no hace falta
+    gears: [5.203, 2.657, 1.786, 1.316], reverseRatio: 5.203, final: 4.125,
+    // par neto (Nm): ~38 Nm a 3500, ~22 kW a 6750
+    torque: [[800, 23], [1500, 31], [2500, 37], [3500, 39.5], [4500, 38.5], [5500, 36], [6500, 32.5], [7000, 30], [7300, 23]],
+    idle: 850, redline: 7000, upshift: 6600, downshift: 3000, launch: 3200, shiftTime: 0.5,
+    eff: 0.9, // caja y diferencial juntos, sin cardán
+    // motor y volante chicos (~0,07 kg·m²) frente a 665 kg con ruedas de 0,29 m; con relaciones tan
+    // cortas (21:1 en primera) igual pesa casi como medio auto más en primera
+    inertia: 0.0012,
+    roll: 0.17, // cubiertas finitas y altas
+    aero: 0.00077, // ½·1,2·0,51·1,67 m² / 665 kg: el aire lo frena mucho
+    offroad: 0.22,
+    brakeMu: 0.6, // tambores en las 4 y cubiertas finitas
+    dragTorque: 6, dragPerRpm: 0.0015,
+    voice: { bright: 1.15, body: 0.8, cyl: 2 }, // bóxer de dos: una explosión por vuelta, el "tac-tac" del 2CV
+  },
+  carR: 0.78, colF: 0.95, colR: -1.35,
+  eye: [0.33, 1.28, -0.38], look: [0.33, 0.98, 22],
+  roof: 1.58, hood: [0, 0.98, 1.5],
+};
+
+export const VEHICLES = [TRUCK, R12, P504, C3CV];
 export const vehicleById = (id) => VEHICLES.find((v) => v.id === id) || TRUCK;

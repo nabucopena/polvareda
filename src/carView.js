@@ -6,6 +6,7 @@ import { roughAt } from './carSim.js';
 import { TRUCK } from './vehicles.js';
 import { r12Body, r12Glass, r12Lights, r12Wheel, r12SteeringWheel, R12_WHEEL_HUB, R12_COLUMN_TILT, R12_GAUGES, R12_GAUGE_TILT, R12_TELLTALES, R12_TELL_POS, r12GaugeTexture, r12GearLever, R12_LEVER_BASE, r12Arm, r12Hand } from './r12Model.js';
 import * as P5 from './p504Model.js';
+import * as C3 from './c3cvModel.js';
 
 const clampN = (v, a, b) => Math.min(b, Math.max(a, v));
 // Halos de luces por modelo: [x, y, z] (x + = izquierda). Los giros van por lado.
@@ -18,6 +19,10 @@ const GLOWS = {
   p504: {
     head: mirrorX([[0.6, 0.675, 2.15]]), tail: mirrorX([[0.69, 0.67, -2.43]]), rev: mirrorX([[0.45, 0.67, -2.43]]),
     amberL: [[0.6, 0.56, 2.14], [0.53, 0.67, -2.43], [0.87, 0.64, 1.85]], amberR: [[-0.6, 0.56, 2.14], [-0.53, 0.67, -2.43], [-0.87, 0.64, 1.85]],
+  },
+  c3cv: {
+    head: mirrorX([[0.49, 0.86, 1.45]]), tail: mirrorX([[0.5, 0.6, -2.07]]), rev: mirrorX([[0.12, 0.53, -2.07]]),
+    amberL: [[0.66, 0.66, 1.64], [0.5, 0.68, -2.05]], amberR: [[-0.66, 0.66, 1.64], [-0.5, 0.68, -2.05]],
   },
   truck: {
     head: mirrorX([[0.72, 1.22, 2.73]]), tail: mirrorX([[0.82, 1.3, -2.69]]), rev: [[0, 1.3, -2.69]],
@@ -36,6 +41,11 @@ export const P504_MIRRORS = [
   { name: 'inner', pos: [0, 1.335, 0.13], size: [0.22, 0.06], aim: [0, 1.4, -3.2], straight: true },
   { name: 'side', pos: [0.94, 1.03, 0.38], size: [0.13, 0.085], aim: [1.65, 1.08, -12], chrome: true },
 ];
+export const C3CV_WINDSHIELD = { bottom: [0.45, 1.0], top: [0.21, 1.49], width: 1.05, wipers: [[0.02, 0.44], [-0.48, 0.42]], sweep: 1.6 };
+export const C3CV_MIRRORS = [
+  { name: 'inner', pos: [0, 1.39, 0.17], size: [0.18, 0.055], aim: [0, 1.45, -3.2], straight: true },
+  { name: 'side', pos: [0.72, 1.07, 0.38], size: [0.1, 0.075], aim: [1.4, 1.1, -12], chrome: true },
+];
 // Lo propio de cada auto con ficha real (carrocería, interior, tablero, vidrios, espejos).
 const KITS = {
   r12: {
@@ -49,6 +59,13 @@ const KITS = {
     gauges: P5.P504_GAUGES, gaugeTilt: P5.P504_GAUGE_TILT, tells: P5.P504_TELLTALES, tellPos: P5.P504_TELL_POS, gaugeTex: P5.p504GaugeTexture,
     lever: P5.p504GearLever, leverBase: P5.P504_LEVER_BASE, arm: P5.p504Arm, hand: P5.p504Hand, windshield: P504_WINDSHIELD, mirrors: P504_MIRRORS,
     blobShift: 0.15, dashGlow: 0xff5a3a, needle: 0xf2efe6, // iluminación rojiza "como en el 604"
+  },
+  c3cv: {
+    body: C3.c3cvBody, glass: C3.c3cvGlass, lights: C3.c3cvLights, wheel: C3.c3cvWheel, sw: C3.c3cvSteeringWheel, hub: C3.C3CV_WHEEL_HUB, colTilt: C3.C3CV_COLUMN_TILT,
+    gauges: C3.C3CV_GAUGES, gaugeTilt: C3.C3CV_GAUGE_TILT, tells: C3.C3CV_TELLTALES, tellPos: C3.C3CV_TELL_POS, gaugeTex: C3.c3cvGaugeTexture,
+    lever: C3.c3cvGearLever, leverBase: C3.C3CV_LEVER_BASE, leverPos: C3.C3CV_LEVER_POS, dashLever: true, arm: C3.c3cvArm, hand: C3.c3cvHand,
+    windshield: C3CV_WINDSHIELD, mirrors: C3CV_MIRRORS,
+    blobShift: -0.2, dashGlow: 0xa8d0e8, needle: 0xff4a2a,
   },
 };
 const GLOW_COLOR = { head: 0xfff0d0, tail: 0xff2a14, rev: 0xffffff, amberL: 0xffa020, amberR: 0xffa020 };
@@ -304,6 +321,9 @@ const MODELS = {
     dent: { f0: 0.7, fl: 1.2, r0: -1.3, rl: 1.25, s0: 0.3, sl: 0.5, k: 0.55 }, decal: [0.82, 0.68, -0.38, 0.36] },
   p504: { wheelR: 0.316, halfW: 0.85, top: 1.48, roof: 1.45, pushY: 1.42, wheelMin: -0.24, wheelMax: 0.17, blob: [2.05, 5.0], rake: [0.025, 0], // trompa alta: en fotos ~12 cm de hueco sobre la rueda adelante y ~5 atrás
     dent: { f0: 0.95, fl: 1.18, r0: -1.25, rl: 1.17, s0: 0.3, sl: 0.5, k: 0.55 }, decal: [0.865, 0.7, -0.12, 0.36] },
+  // 3CV: suspensión de recorrido larguísimo (las ruedas cuelgan mucho al levantarse)
+  c3cv: { wheelR: 0.29, halfW: 0.74, top: 1.6, roof: 1.58, pushY: 1.55, wheelMin: -0.3, wheelMax: 0.2, blob: [1.85, 4.3],
+    dent: { f0: 0.9, fl: 0.85, r0: -1.4, rl: 0.72, s0: 0.3, sl: 0.45, k: 0.55 }, decal: [0.665, 0.64, -0.02, 0.3] },
 };
 const kitShared = {}; // geometrías compartidas entre autos del mismo modelo
 
@@ -842,14 +862,17 @@ export class CarView {
     if (this.lever) { // palanca: R · 1 · 2 (izquierda) — 3 · 4 (derecha), adelante/atrás
       const gear = sim.gear ?? 1;
       // (rotation.z negativo inclina el pomo hacia la izquierda del auto, donde están 1ª y 2ª)
-      const pos = { '-1': [-0.24, 0.22], 0: [0, 0], 1: [-0.12, 0.22], 2: [-0.12, -0.22], 3: [0.12, 0.22], 4: [0.12, -0.22] }[gear] || [0, 0];
+      const pos = (this.kit.leverPos || { '-1': [-0.24, 0.22], 0: [0, 0], 1: [-0.12, 0.22], 2: [-0.12, -0.22], 3: [0.12, 0.22], 4: [0.12, -0.22] })[gear] || [0, 0];
       const k = Math.min(1, dt * 14);
       // primero va al centro (punto muerto) y después a la marcha, como se pasa un cambio
       const sideOk = Math.abs(this.leverAng.z - pos[0]) < 0.02;
       const wantX = sideOk ? pos[1] : 0;
       if (Math.abs(this.leverAng.x) < 0.04) this.leverAng.z += (pos[0] - this.leverAng.z) * k;
       this.leverAng.x += (wantX - this.leverAng.x) * k;
-      this.lever.rotation.set(this.leverAng.x, 0, this.leverAng.z);
+      if (this.kit.dashLever) { // palanca del tablero: se empuja/tira a lo largo y se gira para cambiar de plano
+        this.lever.position.z = this.kit.leverBase[2] + this.leverAng.x * 0.25;
+        this.lever.rotation.set(0, 0, -this.leverAng.z * 2.5);
+      } else this.lever.rotation.set(this.leverAng.x, 0, this.leverAng.z);
     }
     root.updateMatrixWorld(true);
     // brazos y manos: sólo desde afuera (desde la cabina tapan la vista, sobre todo girando a fondo)

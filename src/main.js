@@ -108,7 +108,7 @@ const HIGH_PATTERN = (h, v) => g2(h, 4.5) * g2(v, 2) + 0.25 * g2(h, 13) * g2(v +
 const LOW_HALF = 0.72, HIGH_HALF = 0.36; // medio ángulo de cada máscara (rad)
 const lowCookie = beamCookie(LOW_PATTERN, LOW_HALF, 512), highCookie = beamCookie(HIGH_PATTERN, HIGH_HALF, 256);
 // Intensidad máxima por faro (candelas) de cada auto. El trophy truck lleva además una barra de luces.
-const BEAM_CD = { r12: { low: 18000, high: 45000 }, p504: { low: 20000, high: 52000 }, truck: { low: 26000, high: 160000 } };
+const BEAM_CD = { c3cv: { low: 14000, high: 34000 }, r12: { low: 18000, high: 45000 }, p504: { low: 20000, high: 52000 }, truck: { low: 26000, high: 160000 } };
 const CD_TO_GAME = 0.18; // de candelas a la escala de luz del juego (calibrado a ojo con la noche)
 // Luces: L recorre apagadas → posición → bajas; K prende/apaga las altas. Los focos existen siempre
 // (cantidad fija: no se recompilan los materiales); sólo cambia su intensidad.
@@ -153,7 +153,7 @@ function updateRemoteBeams() {
   });
 }
 // posición de los faros en cada auto: [x, y, z]
-const LAMPS = { truck: [0.72, 1.22, 2.6], r12: [0.52, 0.63, 1.9], p504: [0.6, 0.675, 2.1] };
+const LAMPS = { c3cv: [0.49, 0.86, 1.45], truck: [0.72, 1.22, 2.6], r12: [0.52, 0.63, 1.9], p504: [0.6, 0.675, 2.1] };
 function attachHeadlights() {
   if (!view) return;
   for (const l of headlights) view.body.add(l, l.target);
@@ -778,6 +778,7 @@ renderHelp();
 const CAR_DESC = {
   truck: 'Camioneta de desierto: 220 km/h, suspensión larguísima. Arcade.',
   r12: 'IKA-Renault 1977, como el de verdad: 1.4 de 74 CV, 0 a 100 en 15 s, 150 km/h, tracción delantera, caja de 4 (automática en el juego). Cómodo, se va de trompa.',
+  c3cv: 'Citroën Argentina, años 70: bóxer de 602 cc enfriado por aire, 32 CV, 0 a 100 en ~38 s, 110 km/h, tracción delantera. Suspensión interconectada: copia los pozos, cabecea y se inclina muchísimo.',
   p504: 'SAFRAR 1980, como el de verdad: 2.0 de 96 CV SAE, 0 a 100 en 14,4 s, 158 km/h, tracción trasera, caja de 4. Va siempre derecho; a fondo en curva la cola sale.',
 };
 for (const sel of [$('carSel'), $('lobbyCar')]) {
@@ -1777,7 +1778,7 @@ function handleKeys() {
   }
   if (input.action('water')) {
     const r = sim.pourWater();
-    toast({ start: 'Echándole agua al motor…', cancel: 'Dejaste de echar agua', nowater: 'Ya usaste el bidón: se recarga en boxes', cold: 'El motor no está recalentado', moving: 'Pará el auto para echarle agua' }[r]);
+    toast({ start: 'Echándole agua al motor…', cancel: 'Dejaste de echar agua', nowater: 'Ya usaste el bidón: se recarga en boxes', cold: 'El motor no está recalentado', moving: 'Pará el auto para echarle agua', aircooled: 'Es enfriado por aire: no lleva agua' }[r]);
   }
   if (input.action('ignition')) { const r = sim.toggleIgnition(); toast(r === 'off' ? 'Motor apagado' : 'Arranque'); }
   if (input.action('notes')) {
