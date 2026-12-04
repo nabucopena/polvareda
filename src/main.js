@@ -105,7 +105,7 @@ const HIGH_PATTERN = (h, v) => g2(h, 4.5) * g2(v, 2) + 0.25 * g2(h, 13) * g2(v +
 const LOW_HALF = 0.72, HIGH_HALF = 0.36; // medio ángulo de cada máscara (rad)
 const lowCookie = beamCookie(LOW_PATTERN, LOW_HALF, 512), highCookie = beamCookie(HIGH_PATTERN, HIGH_HALF, 256);
 // Intensidad máxima por faro (candelas) de cada auto. El trophy truck lleva además una barra de luces.
-const BEAM_CD = { r12: { low: 18000, high: 45000 }, truck: { low: 26000, high: 160000 } };
+const BEAM_CD = { r12: { low: 18000, high: 45000 }, p504: { low: 20000, high: 52000 }, truck: { low: 26000, high: 160000 } };
 const CD_TO_GAME = 0.18; // de candelas a la escala de luz del juego (calibrado a ojo con la noche)
 // Luces: L recorre apagadas → posición → bajas; K prende/apaga las altas. Los focos existen siempre
 // (cantidad fija: no se recompilan los materiales); sólo cambia su intensidad.
@@ -150,7 +150,7 @@ function updateRemoteBeams() {
   });
 }
 // posición de los faros en cada auto: [x, y, z]
-const LAMPS = { truck: [0.72, 1.22, 2.6], r12: [0.52, 0.63, 1.9] };
+const LAMPS = { truck: [0.72, 1.22, 2.6], r12: [0.52, 0.63, 1.9], p504: [0.57, 0.645, 2.1] };
 function attachHeadlights() {
   if (!view) return;
   for (const l of headlights) view.body.add(l, l.target);
@@ -392,6 +392,7 @@ function show(panel) {
  * todos tienen el mismo (la semilla sale de la pista y la hora de largada).
  */
 let weatherPlan = [];
+let raceSeed = 1;
 function planWeather(seed) {
   let x = seed >>> 0 || 1;
   const rnd = () => ((x = (x * 1664525 + 1013904223) >>> 0) / 4294967296);
@@ -422,7 +423,8 @@ function prepareRace(slot, count, state = 'countdown', goAt = null) {
   recorder.clear(); recTail = 0;
   race.reset(goAt);
   sim.wet = 0;
-  planWeather(goAt ? Math.floor(goAt / 1000) * 31 + W.track.n : Math.random() * 4294967296);
+  raceSeed = session && mode === 'mp' && session.raceSeed != null ? session.raceSeed : Math.floor(Math.random() * 4294967296); // igual en toda la sala
+  planWeather(raceSeed);
   sim.resetDamage();
   sim.initMechanics(sim.spec); // motor andando y caliente, cubiertas sanas
   repairMsg = 0;
@@ -430,7 +432,7 @@ function prepareRace(slot, count, state = 'countdown', goAt = null) {
   const g = gridSpot(slot, count);
   sim.reset(g.x, g.z, g.yaw);
   race.lastT = g.i;
-  animals.reset(g.i, W.track.step);
+  animals.setup(W.track, W.terrain, raceSeed, W.animals ?? (W.id === 'desierto' ? ['guanaco'] : ['vaca', 'vaca', 'burro']), W.startIndex ?? g.i);
   view.first = true;
   cam.init = false;
   finishShown = false;
@@ -499,6 +501,7 @@ function wireSession(s) {
     });
     show(null);
   };
+  s.onAnimal = (ev) => animals.apply(ev);
   s.onPlayerState = (id, m) => { if (W && W.id === s.track) ensureRemote(id)?.car.setState(m, performance.now()); };
   s.onPlayerLeft = (id) => { removeRemote(id); toast('Un jugador salió de la sala'); };
   s.onFinish = () => { if (!$('results').hidden) renderResults(); };
@@ -683,6 +686,7 @@ renderHelp();
 const CAR_DESC = {
   truck: 'Camioneta de desierto: 220 km/h, suspensión larguísima. Arcade.',
   r12: 'IKA-Renault 1977, como el de verdad: 1.4 de 74 CV, 0 a 100 en 15 s, 150 km/h, tracción delantera, caja de 4 (automática en el juego). Cómodo, se va de trompa.',
+  p504: 'SAFRAR 1980, como el de verdad: 2.0 de 96 CV SAE, 0 a 100 en 14,4 s, 158 km/h, tracción trasera, caja de 4. Va siempre derecho; a fondo en curva la cola sale.',
 };
 for (const sel of [$('carSel'), $('lobbyCar')]) {
   for (const v of VEHICLES) { const o = document.createElement('option'); o.value = v.id; o.textContent = v.name; sel.append(o); }
@@ -838,8 +842,8 @@ function renderResults() {
 const animals = new Animals(scene);
 const ANIMAL_NAMES = { vaca: 'vacas', burro: 'burros', guanaco: 'guanacos' };
 const ANIMAL_CTX = () => ({
-  track: W.track, terrain: W.terrain, t: race.lastT, sim, horn: sim.hornOn,
-  kinds: W.id === 'desierto' ? ['guanaco'] : ['vaca', 'vaca', 'burro'],
+  t: race.time, camera, sim, horn: sim.hornOn, interact: race.state === 'racing',
+  send: (ev) => { if (session && mode === 'mp') session.sendAnimal(ev); },
   onSee: (kind) => toast(`¡Cuidado: ${ANIMAL_NAMES[kind]} en el camino! (la bocina los apura)`),
   onHit: (rel, nx, nz, mass) => {
     sim.applyImpact(nx, nz, rel * (0.5 + mass * 0.7));
@@ -915,6 +919,7 @@ function replayFrame(dt, now) {
     if (!replay.paused) carDust(c.rc, c.v, dt, 1);
   }
   if (!replay.paused) { dust.update(dt); cloud.update(dt); smoke.update(dt); splash.update(dt); }
+  animals.update(dt, { t: replay.t, camera, sim: null, interact: false });
   const F = replay.cars[replay.focus] || replay.cars[0];
   const p = F.rc.pos;
   sun.position.copy(p).add(SUN_OFFSET);
@@ -1638,7 +1643,7 @@ function handleKeys() {
   }
   if (input.action('wipers')) {
     wiperMode = (wiperMode + 1) % 3;
-    toast(sim.spec.model !== 'r12' ? 'El trophy truck no tiene limpiaparabrisas' : ['Limpiaparabrisas apagado', 'Limpiaparabrisas lento', 'Limpiaparabrisas rápido'][wiperMode]);
+    toast(!sim.spec.drive ? 'El trophy truck no tiene limpiaparabrisas' : ['Limpiaparabrisas apagado', 'Limpiaparabrisas lento', 'Limpiaparabrisas rápido'][wiperMode]);
   }
   if (input.action('lights')) cycleLights(false);
   if (input.action('high')) cycleLights(true);
@@ -1706,8 +1711,8 @@ function frame(now) {
     setTimeout(() => { if (race.state === 'finished') { finishShown = true; renderResults(); show('results'); } }, 1500);
   }
   recordReplay(dt);
-  if (race.state === 'racing') animals.update(dt, ANIMAL_CTX());
-  else if (race.state !== 'finished' && animals.list.length) animals.clear();
+  if (race.state === 'racing' || race.state === 'finished' || race.state === 'countdown') animals.update(dt, ANIMAL_CTX());
+  else if (animals.animals.length) { animals.clearMeshes(); animals.animals = []; }
   if (finishShown && session && !$('results').hidden && (resultsTimer -= dt) <= 0) { resultsTimer = 0.5; renderResults(); }
   if (session && mode === 'mp') session.tick(dt, sim, race.progress());
 
@@ -1746,9 +1751,9 @@ function frame(now) {
   W.update(camera.position, scene.fog.far);
   sim.ambient = night ? 10 : 22;
   const inGameNow = mode !== 'menu';
-  audio.update(sim.speed, inp.throttle, sim.contact, sim.spec.drive ? sim.rpm : null, { engineOn: sim.engineOn, cranking: sim.cranking > 0, squeal: inGameNow && sim.contact ? sim.squeal : 0, squealKind: sim.squealKind, cough: sim.missT > 0 });
+  audio.update(sim.speed, inp.throttle, sim.contact, sim.spec.drive ? sim.rpm : null, { engineOn: sim.engineOn, cranking: sim.cranking > 0, squeal: inGameNow && sim.contact ? sim.squeal : 0, squealKind: sim.squealKind, cough: sim.missT > 0, voice: sim.spec.drive?.voice });
   sim.hornOn = inGameNow && input.held('horn');
-  sim.wiperMode = sim.spec.model === 'r12' ? wiperMode : 0;
+  sim.wiperMode = sim.spec.drive ? wiperMode : 0;
   audio.horn(sim.hornOn);
   if (sim.spec.drive && sim.gear !== lastGear) { if (lastGear !== null && inGameNow) audio.clunk(0.45); lastGear = sim.gear; }
   // Luces de freno: prendidas mientras se pisa el freno (Espacio siempre, aunque esté parado). La

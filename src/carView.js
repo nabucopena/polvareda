@@ -5,6 +5,7 @@ import { part, B } from './geom.js';
 import { roughAt } from './carSim.js';
 import { TRUCK } from './vehicles.js';
 import { r12Body, r12Glass, r12Lights, r12Wheel, r12SteeringWheel, R12_WHEEL_HUB, R12_COLUMN_TILT, R12_GAUGES, R12_GAUGE_TILT, R12_TELLTALES, R12_TELL_POS, r12GaugeTexture, r12GearLever, R12_LEVER_BASE, r12Arm, r12Hand } from './r12Model.js';
+import * as P5 from './p504Model.js';
 
 const clampN = (v, a, b) => Math.min(b, Math.max(a, v));
 // Halos de luces por modelo: [x, y, z] (x + = izquierda). Los giros van por lado.
@@ -13,6 +14,10 @@ const GLOWS = {
   r12: {
     head: mirrorX([[0.52, 0.63, 1.915]]), tail: mirrorX([[0.6, 0.75, -2.59]]), rev: mirrorX([[0.315, 0.75, -2.588]]),
     amberL: [[0.64, 0.37, 1.9], [0.4, 0.75, -2.59], [0.82, 0.62, 1.55]], amberR: [[-0.64, 0.37, 1.9], [-0.4, 0.75, -2.59], [-0.82, 0.62, 1.55]],
+  },
+  p504: {
+    head: mirrorX([[0.57, 0.645, 2.12]]), tail: mirrorX([[0.69, 0.74, -2.395]]), rev: mirrorX([[0.45, 0.74, -2.395]]),
+    amberL: [[0.62, 0.395, 2.12], [0.53, 0.74, -2.395], [0.87, 0.64, 1.85]], amberR: [[-0.62, 0.395, 2.12], [-0.53, 0.74, -2.395], [-0.87, 0.64, 1.85]],
   },
   truck: {
     head: mirrorX([[0.72, 1.22, 2.73]]), tail: mirrorX([[0.82, 1.3, -2.69]]), rev: [[0, 1.3, -2.69]],
@@ -26,6 +31,26 @@ export const R12_MIRRORS = [
   { name: 'inner', pos: [0, 1.295, -0.14], size: [0.2, 0.058], aim: [0, 1.36, -3.2], straight: true },
   { name: 'side', pos: [0.9, 1.0, 0.24], size: [0.12, 0.08], aim: [1.6, 1.05, -12], chrome: true },
 ];
+export const P504_WINDSHIELD = { bottom: [0.56, 0.94], top: [-0.19, 1.44], width: 1.42, wipers: [[-0.02, 0.66], [-0.62, 0.6]], sweep: 1.72 };
+export const P504_MIRRORS = [
+  { name: 'inner', pos: [0, 1.345, -0.13], size: [0.22, 0.06], aim: [0, 1.4, -3.2], straight: true },
+  { name: 'side', pos: [0.94, 1.03, 0.38], size: [0.13, 0.085], aim: [1.65, 1.08, -12], chrome: true },
+];
+// Lo propio de cada auto con ficha real (carrocería, interior, tablero, vidrios, espejos).
+const KITS = {
+  r12: {
+    body: r12Body, glass: r12Glass, lights: r12Lights, wheel: r12Wheel, sw: r12SteeringWheel, hub: R12_WHEEL_HUB, colTilt: R12_COLUMN_TILT,
+    gauges: R12_GAUGES, gaugeTilt: R12_GAUGE_TILT, tells: R12_TELLTALES, tellPos: R12_TELL_POS, gaugeTex: r12GaugeTexture,
+    lever: r12GearLever, leverBase: R12_LEVER_BASE, arm: r12Arm, hand: r12Hand, windshield: R12_WINDSHIELD, mirrors: R12_MIRRORS,
+    blobShift: 0.3, dashGlow: 0xa8d8b8, needle: 0xff7a2a,
+  },
+  p504: {
+    body: P5.p504Body, glass: P5.p504Glass, lights: P5.p504Lights, wheel: P5.p504Wheel, sw: P5.p504SteeringWheel, hub: P5.P504_WHEEL_HUB, colTilt: P5.P504_COLUMN_TILT,
+    gauges: P5.P504_GAUGES, gaugeTilt: P5.P504_GAUGE_TILT, tells: P5.P504_TELLTALES, tellPos: P5.P504_TELL_POS, gaugeTex: P5.p504GaugeTexture,
+    lever: P5.p504GearLever, leverBase: P5.P504_LEVER_BASE, arm: P5.p504Arm, hand: P5.p504Hand, windshield: P504_WINDSHIELD, mirrors: P504_MIRRORS,
+    blobShift: 0.15, dashGlow: 0xff5a3a, needle: 0xf2efe6, // iluminación rojiza "como en el 604"
+  },
+};
 const GLOW_COLOR = { head: 0xfff0d0, tail: 0xff2a14, rev: 0xffffff, amberL: 0xffa020, amberR: 0xffa020 };
 let glowTex = null;
 function makeGlowTex() {
@@ -275,14 +300,18 @@ const MODELS = {
     dent: { f0: 0.9, fl: 1.7, r0: -0.9, rl: 1.5, s0: 0.35, sl: 0.7, k: 1 }, decal: [W / 2 + 0.06, 1.42, 0.25, 0.55] },
   r12: { wheelR: 0.285, halfW: 0.82, top: 1.45, roof: 1.42, pushY: 1.4, wheelMin: -0.22, wheelMax: 0.16, blob: [2.0, 4.8],
     dent: { f0: 0.7, fl: 1.2, r0: -1.3, rl: 1.25, s0: 0.3, sl: 0.5, k: 0.55 }, decal: [0.82, 0.68, -0.38, 0.36] },
+  p504: { wheelR: 0.316, halfW: 0.85, top: 1.48, roof: 1.45, pushY: 1.42, wheelMin: -0.24, wheelMax: 0.17, blob: [2.05, 5.0],
+    dent: { f0: 0.95, fl: 1.18, r0: -1.25, rl: 1.17, s0: 0.3, sl: 0.5, k: 0.55 }, decal: [0.865, 0.7, -0.12, 0.36] },
 };
-const r12Shared = {};
+const kitShared = {}; // geometrías compartidas entre autos del mismo modelo
 
 export class CarView {
   constructor(color = 0xe8622c, accent = 0xf2efe8, number = 7, spec = TRUCK) {
     this.spec = spec;
     const M = (this.M = MODELS[spec.model] || MODELS.truck);
-    const isR12 = spec.model === 'r12';
+    const kit = (this.kit = KITS[spec.model] || null);
+    const isR12 = !!kit; // auto con ficha real (R12, 504): interior, tablero, ópticas separadas
+    const sh = kit ? (kitShared[spec.model] ??= {}) : null;
     this.suitColor = color;
     this.object = new THREE.Group(); // contenedor: auto + sombra + nombre
     this.root = new THREE.Group();
@@ -292,7 +321,7 @@ export class CarView {
 
     const mat = new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.55, metalness: 0.15 });
     this.mat = mat;
-    const bodyMesh = new THREE.Mesh(isR12 ? r12Body(color) : bodyGeometry(color, accent), mat);
+    const bodyMesh = new THREE.Mesh(isR12 ? kit.body(color) : bodyGeometry(color, accent), mat);
     bodyMesh.castShadow = true;
     this.body.add(bodyMesh);
     // Para las abolladuras: posiciones originales de la carrocería.
@@ -305,44 +334,44 @@ export class CarView {
 
     lightMat ??= new THREE.MeshBasicMaterial({ vertexColors: true });
     if (isR12) {
-      r12Shared.lights ??= r12Lights();
-      r12Shared.glass ??= r12Glass();
-      r12Shared.glassMat ??= new THREE.MeshStandardMaterial({ vertexColors: true, transparent: true, opacity: 0.38, roughness: 0.1, metalness: 0.3, depthWrite: false });
+      sh.lights ??= kit.lights();
+      sh.glass ??= kit.glass();
+      sh.glassMat ??= new THREE.MeshStandardMaterial({ vertexColors: true, transparent: true, opacity: 0.38, roughness: 0.1, metalness: 0.3, depthWrite: false });
       // ópticas con material propio (cada auto prende las suyas)
-      const L = r12Shared.lights;
+      const L = sh.lights;
       this.lamps = {};
       for (const k of ['head', 'tail', 'rev', 'amberL', 'amberR']) {
         const m = new THREE.Mesh(L[k], new THREE.MeshBasicMaterial({ vertexColors: true }));
         this.lamps[k] = m; this.body.add(m);
       }
       // relojes del tablero: caras con material propio (de noche se iluminan) y agujas que se mueven
-      r12Shared.gaugeTex ??= R12_GAUGES.map((g) => r12GaugeTexture(g));
+      sh.gaugeTex ??= kit.gauges.map((g) => kit.gaugeTex(g));
       // (geometría de radio 1: cada reloj se escala a su tamaño)
-      r12Shared.gaugeGeo ??= new THREE.CircleGeometry(1, 24);
-      r12Shared.needleGeo ??= (() => { const g = new THREE.BoxGeometry(0.08, 0.9, 0.05); g.translate(0, 0.35, 0.05); return g; })();
+      sh.gaugeGeo ??= new THREE.CircleGeometry(1, 24);
+      sh.needleGeo ??= (() => { const g = new THREE.BoxGeometry(0.08, 0.9, 0.05); g.translate(0, 0.35, 0.05); return g; })();
       this.dashMats = [];
       this.needles = {};
-      this.needleMat = new THREE.MeshLambertMaterial({ color: 0xff7a2a, emissive: 0x000000 });
-      R12_GAUGES.forEach((g, k) => {
+      this.needleMat = new THREE.MeshLambertMaterial({ color: kit.needle, emissive: 0x000000 });
+      kit.gauges.forEach((g, k) => {
         const face = new THREE.Group();
         face.position.set(...g.pos);
-        face.rotation.set(R12_GAUGE_TILT, Math.PI, 0);
+        face.rotation.set(kit.gaugeTilt, Math.PI, 0);
         face.scale.set(g.r, g.r, g.r);
-        const fm = new THREE.MeshLambertMaterial({ map: r12Shared.gaugeTex[k], emissiveMap: r12Shared.gaugeTex[k], emissive: 0x000000 });
+        const fm = new THREE.MeshLambertMaterial({ map: sh.gaugeTex[k], emissiveMap: sh.gaugeTex[k], emissive: 0x000000 });
         this.dashMats.push(fm);
-        face.add(new THREE.Mesh(r12Shared.gaugeGeo, fm));
-        const nd = new THREE.Mesh(r12Shared.needleGeo, this.needleMat);
+        face.add(new THREE.Mesh(sh.gaugeGeo, fm));
+        const nd = new THREE.Mesh(sh.needleGeo, this.needleMat);
         face.add(nd);
         this.needles[g.kind] = { mesh: nd, g, v: g.min };
         this.body.add(face);
       });
       // testigos: cuadraditos que se prenden (guiños, altas, aceite, carga, temperatura, freno de mano)
-      r12Shared.tellGeo ??= new THREE.PlaneGeometry(R12_TELL_POS.size, R12_TELL_POS.size * 0.75);
+      sh.tellGeo ??= new THREE.PlaneGeometry(kit.tellPos.size, kit.tellPos.size * 0.75);
       this.tells = {};
-      R12_TELLTALES.forEach(([kind, color], k) => {
-        const m = new THREE.Mesh(r12Shared.tellGeo, new THREE.MeshBasicMaterial({ color: 0x151515 }));
-        m.position.set(R12_TELL_POS.x0 + k * R12_TELL_POS.dx, R12_TELL_POS.y, R12_TELL_POS.z);
-        m.rotation.set(R12_GAUGE_TILT, Math.PI, 0);
+      kit.tells.forEach(([kind, color], k) => {
+        const m = new THREE.Mesh(sh.tellGeo, new THREE.MeshBasicMaterial({ color: 0x151515 }));
+        m.position.set(kit.tellPos.x0 + k * kit.tellPos.dx, kit.tellPos.y, kit.tellPos.z);
+        m.rotation.set(kit.gaugeTilt, Math.PI, 0);
         m.userData.on = new THREE.Color(color);
         m.userData.off = new THREE.Color(color).multiplyScalar(0.025);
         m.material.color.copy(m.userData.off);
@@ -351,57 +380,57 @@ export class CarView {
       });
       this.tellKey = '';
       // palanca de cambios (se mueve con la marcha)
-      r12Shared.lever ??= r12GearLever();
-      this.lever = new THREE.Mesh(r12Shared.lever, mat);
-      this.lever.position.set(...R12_LEVER_BASE);
+      sh.lever ??= kit.lever();
+      this.lever = new THREE.Mesh(sh.lever, mat);
+      this.lever.position.set(...kit.leverBase);
       this.lever.rotation.order = 'ZXY';
       this.leverAng = { x: 0, z: 0 };
       this.body.add(this.lever);
       // volante que gira con la dirección (3,5 vueltas de tope a tope)
-      r12Shared.sw ??= r12SteeringWheel();
+      sh.sw ??= kit.sw();
       const col = new THREE.Group();
-      col.position.set(...R12_WHEEL_HUB);
-      col.rotation.x = R12_COLUMN_TILT;
-      this.steeringWheel = new THREE.Mesh(r12Shared.sw, mat);
+      col.position.set(...kit.hub);
+      col.rotation.x = kit.colTilt;
+      this.steeringWheel = new THREE.Mesh(sh.sw, mat);
       col.add(this.steeringWheel);
       this.body.add(col);
       // manos del piloto sobre el aro (a las 10 y 2) y brazos hasta los hombros. Las manos acompañan
       // al volante y, cuando giró mucho, se vuelven a agarrar más arriba (como se maneja de verdad).
-      r12Shared.hand ??= r12Hand();
-      r12Shared.arm ??= r12Arm();
+      sh.hand ??= kit.hand();
+      sh.arm ??= kit.arm();
       this.handGroup = new THREE.Group();
       col.add(this.handGroup);
       this.hands = [1, -1].map((s) => {
-        const h = new THREE.Mesh(r12Shared.hand, mat);
+        const h = new THREE.Mesh(sh.hand, mat);
         h.position.set(s * 0.165, 0.075, -0.012);
         h.rotation.z = s * 0.95;
         this.handGroup.add(h);
-        const arm = new THREE.Mesh(r12Shared.arm, mat);
-        arm.userData.shoulder = new THREE.Vector3(0.36 + s * 0.19, 0.98, -0.82);
+        const arm = new THREE.Mesh(sh.arm, mat);
+        arm.userData.shoulder = new THREE.Vector3(spec.eye[0] + s * 0.19, spec.eye[1] - 0.19, spec.eye[2] - 0.16);
         this.body.add(arm);
         return { h, arm };
       });
       this._hw = new THREE.Vector3();
-      const gl = new THREE.Mesh(r12Shared.glass, r12Shared.glassMat);
+      const gl = new THREE.Mesh(sh.glass, sh.glassMat);
       gl.renderOrder = 2;
       this.body.add(gl);
       // Limpiaparabrisas: dos escobillas en tándem, apoyadas en el parabrisas (marco del vidrio:
       // x = costado del auto, y = subiendo por el vidrio desde abajo, z = hacia afuera).
-      const WS = R12_WINDSHIELD;
+      const WS = kit.windshield;
       const d = new THREE.Vector3(0, WS.top[1] - WS.bottom[1], WS.top[0] - WS.bottom[0]).normalize();
       const out = new THREE.Vector3(1, 0, 0).cross(d);
       this.wsFrame = new THREE.Group();
       this.wsFrame.position.set(0, WS.bottom[1], WS.bottom[0]);
       this.wsFrame.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(new THREE.Vector3(1, 0, 0), d, out));
       this.body.add(this.wsFrame);
-      r12Shared.wiperGeo ??= (() => {
+      sh.wiperGeo ??= (() => {
         const p = [];
         part(p, B(1, 0.006, 0.008).translate(0.5, 0, 0.012), 0x111112); // brazo
         part(p, B(0.94, 0.014, 0.018).translate(0.53, 0.012, 0.008), 0x0b0b0c); // escobilla de goma
         return mergeGeometries(p);
       })();
       this.wipers = WS.wipers.map(([sx, len]) => {
-        const w = new THREE.Mesh(r12Shared.wiperGeo, mat);
+        const w = new THREE.Mesh(sh.wiperGeo, mat);
         w.position.set(sx, 0.045, 0.006);
         w.scale.set(len, 1, 1);
         this.wsFrame.add(w);
@@ -410,10 +439,10 @@ export class CarView {
       this.wiperT = 0; this.wiperAng = 0;
       // Espejos: interior (arriba al centro del parabrisas) y exterior del lado del piloto. Acá van la
       // carcasa y un vidrio oscuro; en el auto propio main.js le pone al vidrio lo que refleja.
-      r12Shared.mirrorBox ??= new THREE.BoxGeometry(1, 1, 1);
-      r12Shared.mirrorGlass ??= (() => { const g = new THREE.PlaneGeometry(1, 1); const uv = g.attributes.uv; for (let i = 0; i < uv.count; i++) uv.setX(i, 1 - uv.getX(i)); return g; })();
+      sh.mirrorBox ??= new THREE.BoxGeometry(1, 1, 1);
+      sh.mirrorGlass ??= (() => { const g = new THREE.PlaneGeometry(1, 1); const uv = g.attributes.uv; for (let i = 0; i < uv.count; i++) uv.setX(i, 1 - uv.getX(i)); return g; })();
       const eye = new THREE.Vector3(...spec.eye);
-      this.mirrors = R12_MIRRORS.map((cfg) => {
+      this.mirrors = kit.mirrors.map((cfg) => {
         const M = new THREE.Vector3(...cfg.pos), [w, h] = cfg.size;
         const toEye = eye.clone().sub(M).normalize();
         // el interior se ve derecho (sin girarlo de costado); el exterior mira al piloto
@@ -421,12 +450,12 @@ export class CarView {
         const g = new THREE.Group();
         g.position.copy(M);
         g.quaternion.setFromRotationMatrix(new THREE.Matrix4().lookAt(face, new THREE.Vector3(), new THREE.Vector3(0, 1, 0)));
-        r12Shared.chromeMat ??= new THREE.MeshStandardMaterial({ color: 0xc9ced3, roughness: 0.25, metalness: 0.8 });
-        r12Shared.shellMat ??= new THREE.MeshLambertMaterial({ color: 0x18181a });
-        const shell = new THREE.Mesh(r12Shared.mirrorBox, cfg.chrome ? r12Shared.chromeMat : r12Shared.shellMat);
+        sh.chromeMat ??= new THREE.MeshStandardMaterial({ color: 0xc9ced3, roughness: 0.25, metalness: 0.8 });
+        sh.shellMat ??= new THREE.MeshLambertMaterial({ color: 0x18181a });
+        const shell = new THREE.Mesh(sh.mirrorBox, cfg.chrome ? sh.chromeMat : sh.shellMat);
         shell.scale.set(w + 0.016, h + 0.016, 0.03);
         shell.position.z = -0.0155;
-        const glass = new THREE.Mesh(r12Shared.mirrorGlass, new THREE.MeshBasicMaterial({ color: 0x3a4148 }));
+        const glass = new THREE.Mesh(sh.mirrorGlass, new THREE.MeshBasicMaterial({ color: 0x3a4148 }));
         glass.scale.set(w, h, 1);
         glass.position.z = 0.001;
         g.add(shell, glass);
@@ -472,7 +501,7 @@ export class CarView {
     shockGeo ??= (() => { const g = new THREE.CylinderGeometry(0.07, 0.07, 1, 6); g.translate(0, 0.5, 0); return g; })();
     shockMat ??= new THREE.MeshLambertMaterial({ color: 0xd9a21b });
     this.wheels = [];
-    const wg = isR12 ? (r12Shared.wheel ??= r12Wheel()) : getWheelGeo();
+    const wg = isR12 ? (sh.wheel ??= kit.wheel()) : getWheelGeo();
     const wx = isR12 ? spec.track : WX, wzF = isR12 ? spec.axleF : WZ, wzR = isR12 ? spec.axleR : WZ, wr = M.wheelR;
     for (const [x, z, front] of [[wx, wzF, true], [-wx, wzF, true], [wx, -wzR, false], [-wx, -wzR, false]]) {
       const pivot = new THREE.Group();
@@ -500,7 +529,7 @@ export class CarView {
     }
 
     const blobGeo = new THREE.PlaneGeometry(M.blob[0], M.blob[1]);
-    if (isR12) blobGeo.translate(0, 0.3, 0); // el 12 sobresale más atrás que adelante
+    if (isR12) blobGeo.translate(0, kit.blobShift, 0); // sobresale más atrás que adelante
     blobGeo.rotateX(-Math.PI / 2);
     this.blob = new THREE.Mesh(blobGeo, new THREE.MeshBasicMaterial({ map: getBlobTex(), transparent: true, depthWrite: false }));
     this.blob.renderOrder = 1;
@@ -563,7 +592,7 @@ export class CarView {
     // tablero: se ilumina con las luces prendidas (posición o bajas), sólo se nota de noche
     if (this.dashMats) {
       const lit = night && st.lights >= 1;
-      for (const m of this.dashMats) m.emissive.set(lit ? 0xa8d8b8 : 0x000000);
+      for (const m of this.dashMats) m.emissive.set(lit ? this.kit.dashGlow : 0x000000);
       this.needleMat.emissive.set(lit ? 0xff6a1a : 0x000000);
     }
     const L = this.lamps;
@@ -583,7 +612,7 @@ export class CarView {
    */
   updateGlass(dt, mode, rain, dirt, splash, night, speed = 0) {
     if (!this.wipers) return;
-    const WS = R12_WINDSHIELD;
+    const WS = this.kit.windshield;
     const prevAng = this.wiperAng;
     this.animateWipers(dt, mode);
     // vidrio: una textura con las gotas y la tierra, por dentro del parabrisas
@@ -651,7 +680,7 @@ export class CarView {
       if (mode === 0 && this.wiperT >= 1) this.wiperT = 0;
       else this.wiperT %= 1;
     }
-    this.wiperAng = R12_WINDSHIELD.sweep * (0.5 - 0.5 * Math.cos(this.wiperT * Math.PI * 2));
+    this.wiperAng = this.kit.windshield.sweep * (0.5 - 0.5 * Math.cos(this.wiperT * Math.PI * 2));
     for (const w of this.wipers) w.rotation.z = this.wiperAng;
   }
 
@@ -944,7 +973,7 @@ export class CarView {
 
   dispose() {
     this.object.traverse((o) => {
-      const shared = [wheelGeo, sharedLights, shockGeo, r12Shared.wheel, r12Shared.glass, r12Shared.sw, r12Shared.gaugeGeo, r12Shared.needleGeo, r12Shared.tellGeo, r12Shared.lever, r12Shared.hand, r12Shared.arm, r12Shared.mirrorBox, r12Shared.mirrorGlass, r12Shared.wiperGeo, ...Object.values(r12Shared.lights || {})];
+      const shared = [wheelGeo, sharedLights, shockGeo, ...Object.values(kitShared).flatMap((sh) => [sh.wheel, sh.glass, sh.sw, sh.gaugeGeo, sh.needleGeo, sh.tellGeo, sh.lever, sh.hand, sh.arm, sh.mirrorBox, sh.mirrorGlass, sh.wiperGeo, ...Object.values(sh.lights || {})])];
       if (o.isMesh && !shared.includes(o.geometry) && o !== this.blob) o.geometry.dispose();
       if (o.isMesh && this.lamps && Object.values(this.lamps).includes(o)) o.material.dispose();
       if (o.isSprite && !o.userData.sharedMap) o.material.map.dispose();

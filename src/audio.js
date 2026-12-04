@@ -231,15 +231,16 @@ export class EngineAudio {
     if (realRpm !== null) {
       // cuatro cilindros: dos explosiones por vuelta -> frecuencia = rpm / 30 (850 rpm ≈ 28 Hz, 6000 ≈ 200 Hz)
       const r = Math.min(1, realRpm / 6200), f = Math.max(5, realRpm / 30);
+      const vo = x.voice || { bright: 1, body: 1 }; // timbre propio de cada motor
       this.o1.frequency.setTargetAtTime(f, t, 0.03);
       this.o2.frequency.setTargetAtTime(f * 0.5, t, 0.03);
-      this.filter.frequency.setTargetAtTime(380 + r * 1700 + throttle * 700, t, 0.04);
-      this.intake.frequency.setTargetAtTime(300 + r * 1500, t, 0.05);
+      this.filter.frequency.setTargetAtTime((380 + r * 1700 + throttle * 700) * vo.bright, t, 0.04);
+      this.intake.frequency.setTargetAtTime((300 + r * 1500) * vo.bright, t, 0.05);
       this.intakeGain.gain.setTargetAtTime(on ? 0.15 * throttle * (0.3 + r) : 0, t, 0.05);
       // al soltar el acelerador con el motor alto suena más apagado (sólo el escape)
       // tosiendo (distribuidor mojado): el sonido se corta de golpe
       const cough = x.cough ? 0.25 : 1;
-      this.gain.gain.setTargetAtTime(on ? (0.024 + throttle * 0.032 + r * 0.012) * cough : 0, t, x.cough ? 0.01 : on ? 0.06 : 0.25);
+      this.gain.gain.setTargetAtTime(on ? (0.024 + throttle * 0.032 + r * 0.012) * cough * vo.body : 0, t, x.cough ? 0.01 : on ? 0.06 : 0.25);
       return;
     }
     let g = 0;

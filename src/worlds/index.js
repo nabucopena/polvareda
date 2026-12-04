@@ -27,6 +27,12 @@ export const TRACKS = [
     desc: '2 km · 3 vueltas · dunas, cañón, monte y salar',
     load: async () => buildDesert(),
   },
+  {
+    id: 'playa',
+    name: 'Playa de maniobras — pruebas',
+    desc: 'Para probar cada auto: skidpad, slalom, clavos que pinchan, muro bajo para volcar, pendientes, vado, barro y arena',
+    load: async () => (await import('./playa.js')).buildPlaya(),
+  },
   ...[
     ['cuesta', 'Cuesta del Obispo — completa', '23,5 km de bajada por la RP33 · tramo real, una pasada', 0, 99],
     ['cuesta-1', 'Cuesta · tramo km 0–5', 'La cumbre: asfalto, 2 horquillas, baja 140 m', 0, 5],

@@ -16,6 +16,7 @@ Leé esto primero si venís a continuar el trabajo. Actualizalo al terminar cada
 - `npm run lan`: compila y levanta `server.js` (relevo WebSocket para multijugador) en :8080. Usá `PORT=8099` si está ocupado. Para probar, una pestaña crea la sala y la otra entra con `?sala=CODIGO`.
 - `npx vite build`: hay que correrlo siempre antes de dar algo por terminado.
 - Pruebas de física por consola, todas con `node tools/<archivo>`:
+  - `car-check.mjs p504` (o `r12`): mediciones como las de las revistas (0–100, 400 m, 1000 m, máxima, frenadas) y sobreviraje acelerando en curva.
   - `rev-check.mjs`: velocidad en reversa.
   - `manual-check.mjs`: caja manual y frenos.
   - `downshift-check.mjs`: rebajes y freno motor.
@@ -28,14 +29,15 @@ Leé esto primero si venís a continuar el trabajo. Actualizalo al terminar cada
 |---|---|
 | `src/main.js` | Loop, cámaras, HUD, luces y faros (patrón ECE con cookies), clima, polvo (`carDust`, `applyDustFog`), teclas (`handleKeys`), multijugador del lado del juego |
 | `src/carSim.js` | Física: paso fijo de 1/120 s, suspensión por rueda, caja auto/manual (`shift`), motor (`initMechanics`, `updateMechanics`: llave, temperatura, radiador), pinchaduras y auxilio (`spareChange`) |
-| `src/vehicles.js` | Fichas: `truck` (arcade) y `r12` (Renault 12 TS realista, calibrado con la prueba Parabrisas 1977) |
+| `src/vehicles.js` | Fichas: `truck` (arcade), `r12` (Renault 12 TS, prueba Parabrisas 1977, tracción delantera) y `p504` (Peugeot 504 SL, prueba Corsa n.º 739 de 1980, tracción trasera: `drive.fwd: false`). `drive.inertia` = inercia del motor y las ruedas relativa al auto; `drive.voice` = timbre del motor |
 | `src/carView.js` | Modelos 3D: luces, tablero (relojes y testigos), espejos con render target, limpiaparabrisas y vidrio sucio, palanca, eje rígido, ruedas pinchadas |
-| `src/r12Model.js` | Geometría del R12 y su interior |
+| `src/r12Model.js`, `src/p504Model.js` | Geometría del R12 y del 504 con su interior. `carView.js` toma lo de cada uno de `KITS` (carrocería, tablero, espejos, parabrisas…): para otro auto real, agregar su kit |
 | `src/audio.js` | Todo el sonido sintetizado con Web Audio: motor, chillido, bocina (propia y ajena), arranque, relé |
 | `src/effects.js` | `Dust` (partículas cortas) y `DustCloud` (nube que queda colgada, `densityAt`) |
 | `src/input.js` | Acciones configurables (`ACTIONS`), guardadas en `localStorage` con la clave `polvareda.keys`. Al agregar una acción nueva, se le dan sus teclas por defecto si están libres |
 | `src/mp.js` | Sala y estado remoto. El campo `li` lleva bits: luces, altas, freno, reversa, guiños, bocina (128), limpia (256·modo) y ruedas pinchadas (1024<<k) |
 | `src/heightFog.js` | Niebla de altura dentro del shader de niebla de three.js |
+| `src/worlds/playa.js` | Playa de maniobras: skidpad, slalom, banda de clavos (`spikes` en collide → `spikeHit`), muro de hormigón, muro bajo para volcar (`trip` → `curbTrip`), pedregal, vado, serrucho, salto, pendientes 10/20/30 %, barro, arena, rampa de vuelco, boxes |
 | `src/worlds/`, `src/tracks/` | Pistas. Cuesta del Obispo con datos reales; Quebrada del Yaguareté y Los Colorados ocultas del selector |
 
 ## Decisiones que ya tomó el usuario
@@ -61,9 +63,13 @@ Hecho, falta que el usuario lo pruebe y diga qué le parece:
 6. ~~Clima que cambia en la etapa~~ ✔ (`planWeather`/`weatherAt` en main; misma semilla en la sala; la lluvia moja el camino: `sim.wet` baja el agarre).
 7. ~~Distancia al de adelante y al de atrás~~ ✔ (multijugador, debajo de la posición; segundos = hace cuánto pasó el de adelante por ahí). Falta probarlo con dos personas.
 8. ~~Motor que se ahoga en los vados~~ ✔ (`wetIgn`: tose, y a ~60 km/h en agua se para hasta que se seca; prueba: `tools/water-check.mjs`).
-9. ~~Animales cruzando~~ ✔ (`src/animals.js`: vacas y burros en la Cuesta, guanacos en el desierto; la bocina los apura; son locales a cada jugador).
+9. ~~Animales cruzando~~ ✔ (`src/animals.js`: vacas y burros en la Cuesta, guanacos en el desierto; la bocina los apura). Iguales en toda la sala: posición = función de la hora de carrera + eventos (bocina, choque) que viajan por la red (mensaje `an`); semilla común `raceSeed` que manda el anfitrión en `start`.
 
-Nota: el modo automático no dejó hacer commit desde la sesión, así que esto quedó sin commit. Preguntar antes de subir.
+10. ~~Peugeot 504 SL~~ ✔ (ficha real; da 0–100 en 15,5 s, 1000 m en 36,5, 159 km/h, 100–0 en 63 m; con tracción trasera, a fondo en curva la cola sale).
+11. ~~Playa de maniobras~~ ✔ (pista "Playa de maniobras — pruebas").
+12. ~~Silueta del R12~~ ✔ (el techo llega hasta arriba de la rueda trasera y el baúl cae, comparado con una foto de costado).
+
+Falta que el usuario pruebe el 504 y diga cómo se siente (sobre todo la cola acelerando en tierra).
 
 Otros pendientes viejos:
 

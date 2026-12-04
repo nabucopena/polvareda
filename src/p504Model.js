@@ -1,0 +1,258 @@
+import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { part, B } from './geom.js';
+import { r12GaugeTexture, r12Arm, r12Hand } from './r12Model.js';
+
+// Peugeot 504 SL sedán (el argentino de fines de los 70 y los 80), low-poly, a escala real.
+// Coordenadas del auto: +z adelante, +x izquierda (lado del piloto), y arriba; el origen es el piso
+// debajo del centro de gravedad: eje delantero en z = +1,26, trasero en z = −1,48 (2,74 m entre ejes).
+// Largo 4,49 m (z de −2,40 a +2,13 con paragolpes), ancho 1,69 m, alto 1,46 m.
+// Lo que lo distingue: capó largo y chato, faros trapezoidales que "miran" hacia abajo en el centro,
+// parrilla ancha entre ellos, cintura recta, luneta inclinada y baúl alto con faros en las esquinas.
+
+export const P504_WHEEL_R = 0.316; // 165 × 380 (Fate Maxiradial)
+const ZF = 1.26, ZR = -1.48, ARCH = 0.405, WC = P504_WHEEL_R;
+const BW = 1.68; // ancho de carrocería
+const CX = 0.74; // costados de la cabina (se angosta arriba de la cintura)
+const SX = BW / 2 + 0.02; // cara exterior de los costados
+
+const CHROME = 0xc9ced3, BLACK = 0x18181a, RUBBER = 0x141416, SEAM = 0x2a2a2c;
+const DASH = 0x1c1a19, CLOTH = 0x5a4636, CLOTH_D = 0x47372b, LINER = 0xcfc5b2;
+
+function extrude(list, pts, width, hex, { holes = [], bevel = 0, x = 0 } = {}) {
+  const shape = new THREE.Shape(pts.map(([z, y]) => new THREE.Vector2(z, y)));
+  for (const h of holes) shape.holes.push(new THREE.Path(h.map(([z, y]) => new THREE.Vector2(z, y))));
+  const depth = Math.max(0.005, width - bevel * 2);
+  const geo = new THREE.ExtrudeGeometry(shape, { depth, bevelEnabled: bevel > 0, bevelThickness: bevel, bevelSize: bevel, bevelSegments: 1, curveSegments: 4 });
+  geo.translate(0, 0, -depth / 2);
+  geo.rotateY(-Math.PI / 2);
+  geo.translate(x, 0, 0);
+  return part(list, geo, hex);
+}
+
+function slab(list, [z1, y1], [z2, y2], width, thick, hex, x = 0) {
+  const dz = z2 - z1, dy = y2 - y1, len = Math.hypot(dz, dy);
+  return part(list, B(width, thick, len), hex, x, (y1 + y2) / 2, (z1 + z2) / 2, Math.atan2(-dy, dz));
+}
+
+/** Placa plana de contorno libre, vista de frente (puntos [x, y]), apoyada en z. */
+function plate(list, pts, z, hex, thick = 0.02) {
+  const shape = new THREE.Shape(pts.map(([x, y]) => new THREE.Vector2(x, y)));
+  const geo = new THREE.ExtrudeGeometry(shape, { depth: thick, bevelEnabled: false });
+  geo.translate(0, 0, z - thick / 2);
+  return part(list, geo, hex);
+}
+
+function arch(zc, forward) {
+  const out = [];
+  for (let k = 0; k <= 8; k++) {
+    const t = forward ? Math.PI - (k / 8) * Math.PI : (k / 8) * Math.PI;
+    out.push([zc + ARCH * Math.cos(t), WC + ARCH * Math.sin(t)]);
+  }
+  return out;
+}
+
+// Cintura: casi recta, sube apenas hacia atrás
+const belt = (z) => 0.93 + ((0.56 - z) / 2.48) * 0.045;
+const CABIN = [[0.6, 0.905], [0.56, 0.935], [-0.19, 1.445], [-1.18, 1.452], [-1.88, 1.0], [-1.88, 0.965]];
+const WIN_F = [[0.42, 0.968], [-0.165, 1.39], [-0.68, 1.4], [-0.68, 0.985]];
+const WIN_R = [[-0.78, 0.99], [-0.78, 1.4], [-1.13, 1.405], [-1.43, 1.17], [-1.53, 1.0]];
+// Faros delanteros: trapecio más alto afuera, el borde de arriba baja hacia la parrilla ([x, y], lado izquierdo)
+const HEAD = [[0.36, 0.585], [0.79, 0.56], [0.79, 0.745], [0.36, 0.705]];
+// Faros traseros: trapecio en la esquina, más alto afuera
+const TAIL = [[0.42, 0.655], [0.82, 0.62], [0.82, 0.86], [0.42, 0.83]];
+const mirrorPts = (pts) => pts.map(([x, y]) => [-x, y]).reverse();
+// trozo de un trapecio entre dos x (para partir el faro trasero en rojo, giro y retroceso)
+function cut(pts, x0, x1) {
+  const yAt = (a, b, x) => a[1] + ((b[1] - a[1]) * (x - a[0])) / (b[0] - a[0]);
+  const [bl, br, tr, tl] = pts;
+  return [[x0, yAt(bl, br, x0)], [x1, yAt(bl, br, x1)], [x1, yAt(tl, tr, x1)], [x0, yAt(tl, tr, x0)]];
+}
+
+/** Carrocería pintada + cromados + interior (una sola malla con colores por vértice). */
+export function p504Body(paint) {
+  const p = [];
+  const shade = new THREE.Color(paint).multiplyScalar(0.62).getHex();
+  // Trompa: capó largo y chato que baja apenas hacia adelante; frente casi vertical.
+  extrude(p, [[2.05, 0.28], [ZF + ARCH, 0.27], ...arch(ZF, false), [0.56, 0.27], [0.56, belt(0.56)], [1.3, 0.9], [1.92, 0.855], [2.05, 0.835], [2.09, 0.8], [2.09, 0.33]], BW, paint, { bevel: 0.02 });
+  // Baúl alto, de tapa casi horizontal, y la cola recta.
+  extrude(p, [[-1.92, 0.27], [-2.32, 0.31], [-2.37, 0.48], [-2.37, 0.9], [-2.33, 0.975], [-2.2, 1.0], [-1.92, belt(-1.92)]], BW, paint, { bevel: 0.02 });
+  // Costados (puertas y guardabarros traseros), con el arco de la rueda de atrás.
+  for (const s of [-1, 1]) extrude(p, [[0.56, 0.27], [0.56, belt(0.56)], [-1.92, belt(-1.92)], [-1.92, 0.27], ...arch(ZR, false).reverse(), [ZR + ARCH, 0.27]], 0.05, paint, { x: s * (SX - 0.025) });
+  for (const z of [ZF, ZR]) part(p, B(1.04, 0.48, ARCH * 2 + 0.02), 0x0e0e0f, 0, WC + 0.13, z); // pasaruedas
+  part(p, B(BW - 0.08, 0.04, 2.5), BLACK, 0, 0.27, -0.66); // piso
+  part(p, B(CX * 2 - 0.04, 0.03, 0.24), CLOTH_D, 0, 0.975, -1.86); // estante de la luneta
+  // Cabina: costados con ventanas, techo y canaletas
+  for (const s of [-1, 1]) {
+    extrude(p, CABIN, 0.04, paint, { holes: [WIN_F, WIN_R], x: s * CX });
+    extrude(p, CABIN, 0.02, LINER, { holes: [WIN_F, WIN_R], x: s * (CX - 0.035) });
+    for (const w of [WIN_F, WIN_R]) for (let i = 0; i < w.length; i++) { // marcos cromados
+      const [a, b] = [w[i], w[(i + 1) % w.length]];
+      if (a[1] < 1.01 && b[1] < 1.01) continue;
+      slab(p, a, b, 0.05, 0.02, CHROME, s * (CX + 0.02));
+    }
+    slab(p, [-0.17, 1.41], [-1.19, 1.42], 0.03, 0.03, SEAM, s * (CX + 0.01)); // canaleta
+    slab(p, [0.54, belt(0.54) + 0.012], [-1.9, belt(-1.9) + 0.012], 0.03, 0.025, RUBBER, s * (CX + 0.005)); // burlete
+  }
+  slab(p, [-0.17, 1.445], [-1.19, 1.452], CX * 2 + 0.03, 0.04, paint); // techo
+  for (const s of [-1, 1]) slab(p, [-0.18, 1.43], [-1.18, 1.437], 0.08, 0.04, paint, s * (CX - 0.02));
+  // ---- Detalles de chapa
+  for (const x of [-0.78, 0.78]) slab(p, [0.57, belt(0.57) + 0.004], [2.02, 0.84], 0.012, 0.012, SEAM, x); // juntas del capó
+  slab(p, [0.57, 0.938], [0.72, 0.932], BW - 0.2, 0.012, SEAM);
+  slab(p, [0.6, 0.94], [0.7, 0.936], 1.3, 0.014, BLACK); // rejilla de ventilación al pie del parabrisas
+  for (const x of [-0.74, 0.74]) slab(p, [-1.95, belt(-1.95) + 0.004], [-2.31, 0.998], 0.012, 0.012, SEAM, x); // tapa del baúl
+  slab(p, [-2.35, 0.95], [-2.35, 0.93], 1.48, 0.012, SEAM);
+  for (const s of [-1, 1]) {
+    const x = s * (SX + 0.004);
+    // moldura cromada a lo largo del costado (a la altura de los paragolpes)
+    slab(p, [2.04, 0.63], [-2.34, 0.645], 0.012, 0.022, CHROME, x + s * 0.002);
+    // pliegue de la cintura
+    slab(p, [2.0, 0.81], [-2.3, 0.86], 0.01, 0.018, shade, x);
+    // juntas de las puertas
+    part(p, B(0.012, belt(0.56) - 0.3, 0.012), SEAM, x, (belt(0.56) + 0.3) / 2, 0.56);
+    part(p, B(0.012, belt(-0.73) - 0.3, 0.012), SEAM, x, (belt(-0.73) + 0.3) / 2, -0.73);
+    part(p, B(0.012, belt(-1.6) - 0.72, 0.012), SEAM, x, (belt(-1.6) + 0.72) / 2, -1.6);
+    part(p, B(0.015, 0.06, ZF - ZR - ARCH * 2 - 0.04), BLACK, x, 0.3, (ZF + ZR) / 2); // zócalo
+    for (const z of [-0.12, -1.15]) part(p, B(0.03, 0.025, 0.15), CHROME, x + s * 0.01, belt(z) - 0.065, z); // manijas
+    // tapa del tanque (sólo a la derecha)
+    if (s < 0) part(p, new THREE.CylinderGeometry(0.05, 0.05, 0.012, 10).rotateZ(Math.PI / 2), CHROME, x - 0.004, 0.8, -1.95);
+  }
+  // ---- Trompa: parrilla ancha de varillas horizontales entre los faros, marco cromado
+  part(p, B(BW - 0.04, 0.27, 0.03), BLACK, 0, 0.64, 2.085);
+  part(p, B(0.72, 0.15, 0.02), 0x0b0b0c, 0, 0.635, 2.1);
+  for (let k = 0; k < 5; k++) part(p, B(0.7, 0.008, 0.02), CHROME, 0, 0.58 + k * 0.028, 2.108);
+  part(p, B(0.74, 0.012, 0.024), CHROME, 0, 0.716, 2.106); part(p, B(0.74, 0.012, 0.024), CHROME, 0, 0.556, 2.106);
+  part(p, B(0.03, 0.06, 0.02), CHROME, 0, 0.64, 2.116); // escudito (sin marca)
+  for (const s of [-1, 1]) { // aro cromado de cada faro
+    const pts = s > 0 ? HEAD : mirrorPts(HEAD);
+    const grow = pts.map(([x, y]) => [x + Math.sign(x) * 0.012 * (Math.abs(x) > 0.5 ? 1 : -1), y + (y > 0.65 ? 0.014 : -0.014)]);
+    plate(p, grow, 2.094, CHROME, 0.012);
+  }
+  // Paragolpes cromados finos con goma y puntas que envuelven las esquinas
+  for (const [z, y] of [[2.14, 0.45], [-2.42, 0.46]]) {
+    part(p, B(BW + 0.02, 0.09, 0.08), CHROME, 0, y, z);
+    part(p, B(BW + 0.03, 0.03, 0.09), RUBBER, 0, y + 0.005, z);
+    for (const s of [-1, 1]) part(p, B(0.07, 0.09, 0.3), CHROME, s * (SX - 0.02), y, z - Math.sign(z) * 0.13);
+    for (const s of [-1, 1]) part(p, B(0.07, 0.13, 0.06), RUBBER, s * 0.42, y, z + Math.sign(z) * 0.04); // tacos de goma
+  }
+  // Patentes (las negras de antes)
+  for (const [y, z] of [[0.33, 2.19], [0.68, -2.385]]) {
+    part(p, B(0.42, 0.13, 0.012), 0xe8e8e8, 0, y, z);
+    part(p, B(0.39, 0.105, 0.016), 0x111113, 0, y, z + Math.sign(z) * 0.004);
+    for (let k = 0; k < 6; k++) part(p, B(0.03, 0.055, 0.018), 0xe8e8e8, -0.14 + k * 0.056 + (k > 2 ? 0.02 : 0), y, z + Math.sign(z) * 0.006);
+  }
+  part(p, B(0.8, 0.05, 0.02), BLACK, 0, 0.88, -2.37); // franja negra entre los faros traseros
+  // Espejo exterior del piloto y antena
+  part(p, B(0.02, 0.02, 0.1), BLACK, 0.86, 0.99, 0.42);
+  { const g = new THREE.CylinderGeometry(0.004, 0.006, 1.0, 4); g.rotateX(-0.12); part(p, g, CHROME, 0.78, 1.32, 1.5); }
+  { const g = new THREE.CylinderGeometry(0.027, 0.027, 0.24, 6); g.rotateX(Math.PI / 2); part(p, g, 0x56585c, -0.5, 0.24, -2.3); } // escape
+  // ---- Interior
+  part(p, B(CX * 2 - 0.06, 0.13, 0.42), DASH, 0, 0.875, 0.33); // tablero
+  part(p, B(0.42, 0.06, 0.12), DASH, 0.37, 0.965, 0.18); // capelina de los relojes
+  for (const dx of [-0.08, 0.08]) part(p, new THREE.CylinderGeometry(0.056, 0.056, 0.022, 16).rotateX(Math.PI / 2 - 0.36), 0x2a2827, 0.37 + dx, 0.915, 0.126); // biseles de los relojes
+  part(p, B(0.3, 0.12, 0.05), 0x242120, -0.05, 0.82, 0.13); // consola de la radio (sin radio, con tapa) y la calefacción
+  part(p, B(0.18, 0.03, 0.03), 0x3a3634, -0.05, 0.85, 0.105);
+  { const col = new THREE.CylinderGeometry(0.028, 0.034, 0.42, 6); col.rotateX(Math.PI / 2 - 0.42 + Math.PI); part(p, col, 0x1a1817, 0.37, 0.82, 0.13); } // columna
+  part(p, B(CX * 2 - 0.02, 0.07, 0.09), LINER, 0, 1.4, -0.17); // travesaño del techo
+  for (const x of [0.37, -0.37]) { const v = B(0.42, 0.015, 0.17); v.rotateX(0.25); part(p, v, LINER, x, 1.385, -0.09); } // parasoles
+  part(p, B(0.02, 0.05, 0.02), BLACK, 0, 1.385, -0.1);
+  for (const s of [-1, 1]) {
+    slab(p, [0.56, 0.95], [-0.19, 1.43], 0.07, 0.06, LINER, s * (CX - 0.05)); // columnas A
+    part(p, B(0.05, 0.43, 0.1), LINER, s * (CX - 0.04), 1.19, -0.73); // columnas B
+    part(p, B(0.03, 0.62, 1.58), CLOTH_D, s * (SX - 0.08), 0.62, -0.25); // paneles de puerta (hasta el arco de atrás)
+    part(p, B(0.07, 0.05, 0.42), 0x2c231d, s * (SX - 0.12), 0.73, -0.15); // apoyabrazos
+  }
+  for (const x of [0.37, -0.37]) { // butacas anatómicas con apoyacabezas
+    part(p, B(0.5, 0.13, 0.52), CLOTH, x, 0.47, -0.52);
+    const back = B(0.5, 0.64, 0.12); back.rotateX(0.2);
+    part(p, back, CLOTH, x, 0.81, -0.84);
+    part(p, B(0.26, 0.17, 0.09), CLOTH, x, 1.22, -0.93);
+  }
+  part(p, B(1.36, 0.14, 0.52), CLOTH, 0, 0.48, -1.42); // asiento trasero
+  { const back = B(1.36, 0.56, 0.13); back.rotateX(0.27); part(p, back, CLOTH, 0, 0.78, -1.72); }
+  part(p, B(0.2, 0.14, 0.62), 0x1d1b1a, 0.0, 0.45, -0.24); // consola central (ahí va el freno de mano)
+  part(p, B(0.1, 0.03, 0.12), 0x141416, 0.04, 0.525, -0.12); // fuelle de la palanca
+  part(p, B(0.04, 0.03, 0.2), 0x141416, -0.02, 0.53, -0.42); // freno de mano escondido en la consola
+  return mergeGeometries(p);
+}
+
+/** Volante grande de dos rayos con la maza acolchada. Plano XY, eje z adelante. */
+export function p504SteeringWheel() {
+  const p = [];
+  part(p, new THREE.TorusGeometry(0.195, 0.015, 5, 20), 0x1a1817);
+  for (const s of [-1, 1]) { const g = B(0.15, 0.03, 0.018); g.rotateZ(s * -0.32); part(p, g, 0x1a1817, s * 0.105, -0.03, 0); }
+  part(p, B(0.12, 0.085, 0.045), 0x242120, 0, -0.01, 0);
+  return mergeGeometries(p);
+}
+
+/**
+ * Relojes: cuentavueltas a la izquierda y velocímetro a la derecha, grandes; entre los dos, la
+ * temperatura del agua. (No tiene manómetro de aceite: Corsa lo extrañaba.)
+ */
+export const P504_GAUGES = [
+  { kind: 'rpm', pos: [0.45, 0.915, 0.114], r: 0.05, min: 0, max: 7, step: 1, minor: 0.5, red: 6, label: 'x1000 rpm', sweep: 4.4 },
+  { kind: 'speed', pos: [0.29, 0.915, 0.114], r: 0.05, min: 0, max: 200, step: 20, minor: 10, label: 'km/h', sweep: 4.4 },
+  { kind: 'temp', pos: [0.37, 0.9, 0.113], r: 0.022, min: 40, max: 130, step: 45, minor: 15, red: 115, sweep: 1.7, marks: [[40, 'C'], [130, 'H']], label: '°C agua' },
+];
+export const P504_GAUGE_TILT = 0.36;
+export const P504_TELLTALES = [
+  ['turnL', 0x3cff4a], ['high', 0x3a6bff], ['oil', 0xff2a1a], ['batt', 0xff2a1a], ['temp', 0xff2a1a], ['hand', 0xff2a1a], ['turnR', 0x3cff4a],
+];
+export const P504_TELL_POS = { x0: 0.42, dx: -0.0167, y: 0.962, z: 0.118, size: 0.0105 };
+export const p504GaugeTexture = r12GaugeTexture;
+
+export function p504GearLever() {
+  const p = [];
+  part(p, new THREE.CylinderGeometry(0.009, 0.011, 0.32, 6).translate(0, 0.16, 0), 0x2a2a2c);
+  part(p, new THREE.SphereGeometry(0.027, 8, 6).translate(0, 0.33, 0), 0x141416);
+  return mergeGeometries(p);
+}
+export const P504_LEVER_BASE = [0.04, 0.53, -0.12];
+export const p504Arm = r12Arm, p504Hand = r12Hand;
+export const P504_WHEEL_HUB = [0.37, 0.9, -0.06], P504_COLUMN_TILT = -0.42;
+
+export function p504Glass() {
+  const p = [];
+  const glass = 0x2c3a44;
+  slab(p, [0.56, 0.94], [-0.19, 1.44], CX * 2 - 0.02, 0.012, glass); // parabrisas
+  slab(p, [-1.19, 1.445], [-1.87, 1.005], CX * 2 - 0.04, 0.012, glass); // luneta
+  for (const w of [WIN_F, WIN_R]) extrude(p, w, CX * 2 - 0.01, glass);
+  return mergeGeometries(p);
+}
+
+/** Ópticas separadas: faros, traseros (posición + freno), retroceso y giros de cada lado. */
+export function p504Lights() {
+  const head = [], tail = [], rev = [], amberL = [], amberR = [];
+  for (const s of [-1, 1]) {
+    const amber = s > 0 ? amberL : amberR;
+    const side = (pts) => (s > 0 ? pts : mirrorPts(pts));
+    plate(head, side(HEAD.map(([x, y]) => [x + (x > 0.5 ? -0.005 : 0.005), y + (y > 0.65 ? -0.006 : 0.006)])), 2.1, 0xffffff);
+    part(amber, B(0.17, 0.05, 0.03), 0xc87a1a, s * 0.62, 0.395, 2.1); // giros abajo del paragolpes
+    plate(tail, side(cut(TAIL, 0.58, 0.82)), -2.375, 0xffffff);
+    plate(amber, side(cut(TAIL, 0.48, 0.58)), -2.376, 0xc87a1a);
+    plate(rev, side(cut(TAIL, 0.42, 0.48)), -2.377, 0xffffff);
+  }
+  return { head: mergeGeometries(head), tail: mergeGeometries(tail), rev: mergeGeometries(rev), amberL: mergeGeometries(amberL), amberR: mergeGeometries(amberR) };
+}
+
+/** Rueda 165 × 380 con llanta de chapa y taza chata. Eje = x. */
+export function p504Wheel() {
+  const p = [];
+  const R = P504_WHEEL_R, w = 0.083;
+  const prof = [[0.19, -w], [0.255, -w - 0.006], [0.29, -w + 0.02], [R, -0.032], [R, 0.032], [0.29, w - 0.02], [0.255, w + 0.006], [0.19, w]]
+    .map(([r, y]) => new THREE.Vector2(r, y));
+  part(p, new THREE.LatheGeometry(prof, 16), 0x1c1c1e);
+  part(p, new THREE.CylinderGeometry(0.19, 0.19, 0.14, 12), 0x8a8f95);
+  for (const s of [-1, 1]) {
+    part(p, new THREE.CylinderGeometry(0.11, 0.13, 0.02, 12), 0xb9bec4, 0, s * 0.075, 0); // taza chica
+    part(p, new THREE.CylinderGeometry(0.04, 0.04, 0.02, 8), 0x8d9298, 0, s * 0.087, 0);
+    for (let k = 0; k < 4; k++) { // agujeros de la llanta (para que se note que gira)
+      const g = new THREE.CylinderGeometry(0.018, 0.018, 0.02, 6);
+      g.translate(Math.cos((k / 4) * Math.PI * 2) * 0.155, s * 0.072, Math.sin((k / 4) * Math.PI * 2) * 0.155);
+      part(p, g, 0x2a2c2f);
+    }
+  }
+  const geo = mergeGeometries(p);
+  geo.rotateZ(Math.PI / 2);
+  return geo;
+}

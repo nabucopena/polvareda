@@ -44,11 +44,14 @@ function arch(zc, forward) {
 }
 
 // Cintura: sube de adelante hacia atrás (la "cuña" del 12)
-const belt = (z) => 0.905 + ((0.42 - z) / 2.28) * 0.08;
+const belt = (z) => 0.905 + ((0.42 - z) / 2.14) * 0.135;
+// Tapa del baúl: sigue la caída de la luneta, de 1,04 m al pie de la luneta a 0,87 m en la cola
+const TZ = -1.72;
+const trunkY = (z) => 1.04 + (z - TZ) * 0.23;
 // Perfil de la cabina y sus ventanas (la de atrás termina con el quiebre hacia la columna C ancha)
-const CABIN = [[0.47, 0.875], [0.44, 0.905], [-0.24, 1.4], [-1.15, 1.425], [-1.8, 0.99], [-1.8, 0.95]];
-const WIN_F = [[0.31, 0.935], [-0.21, 1.345], [-0.62, 1.36], [-0.62, 0.955]];
-const WIN_R = [[-0.72, 0.958], [-0.72, 1.36], [-1.06, 1.37], [-1.3, 1.12], [-1.4, 1.0], [-1.4, 0.968]];
+const CABIN = [[0.47, 0.875], [0.44, 0.905], [-0.24, 1.4], [-1.3, 1.425], [-1.74, 1.035], [-1.74, 0.99]];
+const WIN_F = [[0.31, 0.935], [-0.21, 1.345], [-0.62, 1.36], [-0.62, 0.985]];
+const WIN_R = [[-0.72, 0.992], [-0.72, 1.36], [-1.1, 1.375], [-1.3, 1.2], [-1.42, 1.06], [-1.42, 1.04]];
 const SX = BW / 2 + 0.02; // cara exterior de los costados
 
 /** Carrocería pintada + cromados + interior (todo con colores por vértice: una sola malla). */
@@ -58,15 +61,15 @@ export function r12Body(paint) {
   // Trompa (capó y motor): el capó baja bastante hacia adelante; frente casi vertical.
   extrude(p, [[1.84, 0.26], [ZF + ARCH, 0.26], ...arch(ZF, false), [0.42, 0.26], [0.42, belt(0.42)], [1.0, 0.875], [1.62, 0.79], [1.8, 0.75], [1.84, 0.72]], BW, paint, { bevel: 0.02 });
   // Baúl corto que cae hacia atrás, y la cola.
-  extrude(p, [[-1.86, 0.26], [-2.48, 0.3], [-2.54, 0.5], [-2.53, 0.86], [-2.5, 0.9], [-2.38, 0.95], [-1.86, belt(-1.86)]], BW, paint, { bevel: 0.02 });
+  extrude(p, [[-1.86, 0.26], [-2.48, 0.3], [-2.54, 0.5], [-2.53, 0.82], [-2.5, 0.855], [-2.44, trunkY(-2.44)], [TZ, trunkY(TZ)], [TZ, 0.7], [-1.86, 0.62]], BW, paint, { bevel: 0.02 });
   // Puertas: chapas finas a los costados (la cabina queda hueca para la vista de adentro).
   // (contorno: arriba de adelante hacia atrás, abajo de atrás hacia adelante pasando por el arco trasero)
-  for (const s of [-1, 1]) extrude(p, [[0.42, 0.26], [0.42, belt(0.42)], [-1.86, belt(-1.86)], [-1.86, 0.26], ...arch(ZR, false).reverse(), [ZR + ARCH, 0.26]], 0.05, paint, { x: s * (SX - 0.025) });
+  for (const s of [-1, 1]) extrude(p, [[0.42, 0.26], [0.42, belt(0.42)], [TZ, belt(TZ)], [-1.86, trunkY(-1.86)], [-1.86, 0.26], ...arch(ZR, false).reverse(), [ZR + ARCH, 0.26]], 0.05, paint, { x: s * (SX - 0.025) });
   // Pasaruedas oscuros (si no, por el arco se ve a través del auto)
   for (const z of [ZF, ZR]) part(p, B(1.0, 0.46, ARCH * 2 + 0.02), 0x0e0e0f, 0, WC + 0.12, z);
   // Piso y estante de la luneta
   part(p, B(BW - 0.08, 0.04, 2.3), BLACK, 0, 0.27, -0.72);
-  part(p, B(CX * 2 - 0.04, 0.03, 0.22), VINYL, 0, 0.965, -1.78);
+  part(p, B(CX * 2 - 0.04, 0.03, 0.2), VINYL, 0, 1.025, -1.62);
   // Cabina: costados con las ventanas caladas (columnas A, B y la C ancha), techo y canaletas.
   for (const s of [-1, 1]) {
     extrude(p, CABIN, 0.04, paint, { holes: [WIN_F, WIN_R], x: s * CX });
@@ -76,11 +79,12 @@ export function r12Body(paint) {
       if (a[1] < 0.98 && b[1] < 0.98) continue; // abajo: burlete negro
       slab(p, a, b, 0.05, 0.02, CHROME, s * (CX + 0.02));
     }
-    slab(p, [-0.22, 1.405], [-1.16, 1.43], 0.03, 0.03, SEAM, s * (CX + 0.01)); // canaleta
-    slab(p, [0.4, belt(0.4) + 0.012], [-1.82, belt(-1.82) + 0.012], 0.03, 0.025, RUBBER, s * (CX + 0.005)); // burlete de la cintura
+    slab(p, [-0.22, 1.405], [-1.29, 1.43], 0.03, 0.03, SEAM, s * (CX + 0.01)); // canaleta
+    slab(p, [0.4, belt(0.4) + 0.012], [TZ + 0.02, belt(TZ + 0.02) + 0.012], 0.03, 0.025, RUBBER, s * (CX + 0.005)); // burlete de la cintura
+    part(p, B(0.012, 0.045, 0.16), BLACK, s * (CX + 0.022), 1.16, -1.5); // rejilla de la columna C
   }
-  slab(p, [-0.2, 1.405], [-1.17, 1.43], CX * 2 + 0.03, 0.04, paint); // techo
-  for (const s of [-1, 1]) slab(p, [-0.21, 1.39], [-1.16, 1.415], 0.08, 0.04, paint, s * (CX - 0.02)); // borde redondeado
+  slab(p, [-0.2, 1.405], [-1.31, 1.43], CX * 2 + 0.03, 0.04, paint); // techo
+  for (const s of [-1, 1]) slab(p, [-0.21, 1.39], [-1.3, 1.415], 0.08, 0.04, paint, s * (CX - 0.02)); // borde redondeado
   // ---- Detalles de chapa
   // capó: nervio central y juntas; rejilla, limpiaparabrisas
   slab(p, [0.5, belt(0.5) + 0.012], [1.72, 0.775], 0.12, 0.02, paint);
@@ -88,8 +92,8 @@ export function r12Body(paint) {
   slab(p, [0.43, 0.912], [0.6, 0.904], BW - 0.2, 0.012, SEAM);
   for (const x of [0.32, -0.18]) slab(p, [0.48, 0.92], [0.34, 1.0], 0.5, 0.012, BLACK, x);
   // baúl: juntas de la tapa
-  for (const x of [-0.72, 0.72]) slab(p, [-1.88, belt(-1.88) + 0.003], [-2.42, 0.948], 0.012, 0.012, SEAM, x);
-  slab(p, [-2.46, 0.935], [-2.46, 0.92], 1.44, 0.012, SEAM);
+  for (const x of [-0.72, 0.72]) slab(p, [TZ - 0.04, trunkY(TZ - 0.04) + 0.003], [-2.42, trunkY(-2.42) + 0.003], 0.012, 0.012, SEAM, x);
+  slab(p, [-2.47, 0.86], [-2.47, 0.845], 1.44, 0.012, SEAM);
   for (const s of [-1, 1]) {
     const x = s * (SX + 0.004);
     // pliegue lateral: desde el faro hacia atrás, sube sobre la rueda trasera hasta el faro trasero
@@ -138,7 +142,7 @@ export function r12Body(paint) {
   for (const s of [-1, 1]) {
     slab(p, [0.43, 0.92], [-0.22, 1.39], 0.07, 0.06, 0xb3a996, s * (CX - 0.05)); // columnas A tapizadas
     part(p, B(0.05, 0.42, 0.1), 0xb3a996, s * (CX - 0.04), 1.17, -0.67); // columnas B
-    part(p, B(0.03, 0.6, 2.2), VINYL, s * (SX - 0.08), 0.62, -0.72); // paneles de puerta
+    part(p, B(0.03, 0.6, 1.45), VINYL, s * (SX - 0.08), 0.62, -0.345); // paneles de puerta (hasta el arco de atrás)
     part(p, B(0.07, 0.05, 0.4), 0x2c231d, s * (SX - 0.12), 0.72, -0.2); // apoyabrazos
   }
   for (const x of [0.36, -0.36]) { // butacas delanteras
@@ -146,8 +150,8 @@ export function r12Body(paint) {
     const back = B(0.48, 0.62, 0.11); back.rotateX(0.18);
     part(p, back, VINYL, x, 0.8, -0.92);
   }
-  part(p, B(1.3, 0.13, 0.5), VINYL, 0, 0.47, -1.45); // asiento trasero
-  { const back = B(1.3, 0.55, 0.12); back.rotateX(0.25); part(p, back, VINYL, 0, 0.76, -1.73); }
+  part(p, B(1.3, 0.13, 0.5), VINYL, 0, 0.47, -1.36); // asiento trasero
+  { const back = B(1.3, 0.55, 0.12); back.rotateX(0.25); part(p, back, VINYL, 0, 0.76, -1.6); }
   part(p, B(0.16, 0.12, 0.5), 0x1d1b1a, 0.0, 0.44, -0.12); part(p, B(0.1, 0.03, 0.12), 0x141416, 0.03, 0.505, -0.22); // túnel y fuelle de la palanca (la palanca va aparte)
   return mergeGeometries(p);
 }
@@ -241,7 +245,7 @@ export function r12Glass() {
   const p = [];
   const glass = 0x2c3a44;
   slab(p, [0.435, 0.91], [-0.225, 1.39], CX * 2 - 0.02, 0.012, glass); // parabrisas
-  slab(p, [-1.17, 1.415], [-1.78, 0.995], CX * 2 - 0.04, 0.012, glass); // luneta
+  slab(p, [-1.31, 1.415], [-1.72, 1.04], CX * 2 - 0.04, 0.012, glass); // luneta (cae hacia el baúl)
   for (const w of [WIN_F, WIN_R]) extrude(p, w, CX * 2 - 0.01, glass); // ventanillas (de lado a lado)
   return mergeGeometries(p);
 }

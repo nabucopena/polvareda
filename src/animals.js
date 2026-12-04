@@ -1,27 +1,28 @@
 import * as THREE from 'three';
 
-// Animales sueltos en el camino (vacas, burros, guanacos): aparecen de vez en cuando más adelante,
-// cruzando despacio o parados al costado. Con bocina se apuran a salir del camino; a veces se
-// quedan quietos mirando el auto. Si se los choca, golpean la trompa y salen corriendo.
-// (Cada jugador ve los suyos: no se sincronizan en la sala.)
+// Animales sueltos en el camino (vacas, burros, guanacos). En la sala todos ven los mismos: los
+// encuentros salen de una semilla común y la posición de cada animal es una función de la hora de
+// carrera (que es la misma para todos) y de los eventos que le pasaron: "alguien tocó bocina cerca"
+// (se apura a salir del camino) o "alguien lo chocó" (sale despedido y después se va). Los eventos
+// viajan por la red y se aplican en orden de hora, así que también sirven para la repetición.
 
 const SPECIES = {
-  vaca: { r: 1.25, h: 1.35, len: 2.1, body: [0x2b2522, 0x7a4a2a, 0xe8e2d8, 0x5a3a24], legs: 0x2a2420, neck: 0.5, mass: 0.9, walk: 0.9 },
-  burro: { r: 0.95, h: 1.1, len: 1.6, body: [0x7d7468, 0x5e554b, 0x9a8f80], legs: 0x4a443c, neck: 0.55, mass: 0.45, walk: 1.1 },
-  guanaco: { r: 0.9, h: 1.15, len: 1.5, body: [0xb07a45, 0xa36d3a], legs: 0x8a5a30, neck: 1.0, mass: 0.4, walk: 1.4 },
+  vaca: { r: 1.25, h: 1.35, len: 2.1, body: [0x2b2522, 0x7a4a2a, 0xe8e2d8, 0x5a3a24], legs: 0x2a2420, neck: 0.5, mass: 0.9, walk: 0.8 },
+  burro: { r: 0.95, h: 1.1, len: 1.6, body: [0x7d7468, 0x5e554b, 0x9a8f80], legs: 0x4a443c, neck: 0.55, mass: 0.45, walk: 1.0 },
+  guanaco: { r: 0.9, h: 1.15, len: 1.5, body: [0xb07a45, 0xa36d3a], legs: 0x8a5a30, neck: 1.0, mass: 0.4, walk: 1.3 },
 };
+const HURRY = 3.2; // m/s saliendo del camino
+const KNOCK_T = 1.2; // s que dura el empujón de un choque
 
-function buildAnimal(kind) {
+function buildAnimal(kind, colorIdx) {
   const S = SPECIES[kind];
   const g = new THREE.Group();
-  const col = S.body[Math.floor(Math.random() * S.body.length)];
-  const mat = new THREE.MeshLambertMaterial({ color: col });
+  const mat = new THREE.MeshLambertMaterial({ color: S.body[colorIdx % S.body.length] });
   const legMat = new THREE.MeshLambertMaterial({ color: S.legs });
   const bodyH = S.h * 0.42, legH = S.h - bodyH;
   const body = new THREE.Mesh(new THREE.BoxGeometry(S.len * 0.42, bodyH, S.len), mat);
   body.position.y = legH + bodyH / 2;
   g.add(body);
-  // cuello y cabeza (el guanaco, cuello largo y parado)
   const neck = new THREE.Mesh(new THREE.BoxGeometry(0.22, S.neck, 0.26), mat);
   neck.position.set(0, legH + bodyH * 0.8 + S.neck * 0.35, S.len * 0.46);
   neck.rotation.x = kind === 'guanaco' ? 0.15 : 0.9;
@@ -42,130 +43,170 @@ function buildAnimal(kind) {
     legs.push(pivot);
   }
   g.traverse((o) => { if (o.isMesh) o.castShadow = true; });
-  return { group: g, legs, S };
+  return { group: g, legs };
 }
 
 export class Animals {
   constructor(scene) {
     this.scene = scene;
-    this.list = [];
-    this.nextAt = null;
-    this.seen = false;
+    this.animals = []; // todos los de la pista (con o sin dibujo)
+    this.encounters = [];
   }
 
-  clear() {
-    for (const a of this.list) { this.scene.remove(a.group); a.group.traverse((o) => { if (o.isMesh) { o.geometry.dispose(); o.material.dispose(); } }); }
-    this.list = [];
+  /** Saca los dibujos (no los datos). */
+  clearMeshes() {
+    for (const a of this.animals) if (a.mesh) this.dropMesh(a);
   }
 
-  /** Nueva carrera: el primer encuentro, entre 1 y 3 km más adelante. */
-  reset(startIndex, step) {
-    this.clear();
-    this.step = step;
-    this.nextAt = startIndex + (1000 + Math.random() * 2000) / step;
-    this.seen = false;
+  dropMesh(a) {
+    this.scene.remove(a.mesh.group);
+    a.mesh.group.traverse((o) => { if (o.isMesh) { o.geometry.dispose(); o.material.dispose(); } });
+    a.mesh = null;
+  }
+
+  /** Arma los encuentros de toda la pista con la semilla (igual en todas las máquinas de la sala). */
+  setup(track, terrain, seed, kinds, startIndex) {
+    this.clearMeshes();
+    this.animals = []; this.encounters = [];
+    this.terrain = terrain; this.track = track;
+    if (!kinds?.length) return;
+    let x = (seed >>> 0) || 1;
+    const rnd = () => ((x = (x * 1664525 + 1013904223) >>> 0) / 4294967296);
+    const n = track.n, step = track.step;
+    const end = track.open ? n - Math.round(150 / step) : startIndex + n - Math.round(300 / step);
+    for (let at = startIndex + (700 + rnd() * 1500) / step; at < end; at += (1200 + rnd() * 2000) / step) {
+      const i = track.wrap(Math.round(at));
+      const kind = kinds[Math.floor(rnd() * kinds.length)];
+      const count = kind === 'vaca' ? 1 + Math.floor(rnd() * 3) : 1 + Math.floor(rnd() * 2);
+      const half = track.half[i] || 6, side = rnd() < 0.5 ? -1 : 1, crossing = rnd() < 0.7;
+      const tx = track.tx[i], tz = track.tz[i];
+      const enc = { i, kind, seen: false, first: this.animals.length, count };
+      this.encounters.push(enc);
+      for (let k = 0; k < count; k++) {
+        const along = (k - (count - 1) / 2) * 3.2 + (rnd() - 0.5) * 2;
+        const s0 = side * (crossing ? half + 2 + rnd() * 4 : half * (0.3 + rnd() * 0.9));
+        const s1 = -side * (half + 3 + rnd() * 5);
+        const S = SPECIES[kind];
+        this.animals.push({
+          id: this.animals.length, kind, S, enc, col: Math.floor(rnd() * 8),
+          cx: track.x[i] + tx * along, cz: track.z[i] + tz * along, tx, tz, nx: -tz, nz: tx, half,
+          s0, s1, crossing, walk: S.walk * (0.8 + rnd() * 0.4),
+          g1: 6 + rnd() * 25, g2: 6 + rnd() * 25, off: rnd() * 80, wob: rnd() * 6,
+          events: [], yaw: Math.atan2(tx, tz) + (crossing ? 0 : rnd() * 6), mesh: null, phase: rnd() * 6, cool: 0,
+        });
+      }
+    }
+  }
+
+  /** Aplica un evento (propio o de otro jugador): { a, e: 'hurry'|'hit', te, kx, kz, v }. Devuelve si lo tomó. */
+  apply(ev) {
+    const a = this.animals[ev.a];
+    if (!a || !Number.isFinite(ev.te)) return false;
+    if (ev.e === 'hurry' && a.events.some((o) => o.te <= ev.te + 0.5)) return false; // ya se estaba yendo
+    a.events.push({ e: ev.e === 'hit' ? 'hit' : 'hurry', te: ev.te, kx: +ev.kx || 0, kz: +ev.kz || 0, v: Math.min(10, Math.max(0, +ev.v || 0)) });
+    a.events.sort((p, q) => p.te - q.te);
+    return true;
+  }
+
+  /** Posición lateral (respecto del centro del encuentro) del ciclo normal: pastar, cruzar, pastar, volver. */
+  cycleXZ(a, t, out) {
+    let s, al = 0;
+    if (a.crossing) {
+      const T = Math.abs(a.s1 - a.s0) / a.walk, P = a.g1 + T + a.g2 + T;
+      const ph = (((t + a.off) % P) + P) % P;
+      if (ph < a.g1) s = a.s0;
+      else if (ph < a.g1 + T) s = a.s0 + (a.s1 - a.s0) * ((ph - a.g1) / T);
+      else if (ph < a.g1 + T + a.g2) s = a.s1;
+      else s = a.s1 + (a.s0 - a.s1) * ((ph - a.g1 - T - a.g2) / T);
+    } else { s = a.s0 + 0.8 * Math.sin(t * 0.09 + a.wob); al = 1.2 * Math.sin(t * 0.06 + a.wob * 2); }
+    out.x = a.cx + a.nx * s + a.tx * al; out.z = a.cz + a.nz * s + a.tz * al;
+    return out;
+  }
+
+  /** Dónde está el animal a la hora t (aplicando los eventos hasta esa hora). */
+  posAt(a, t, out) {
+    this.cycleXZ(a, t, out);
+    let mode = null;
+    for (const ev of a.events) {
+      if (ev.te > t) break;
+      const p = mode ? this.modeXZ(a, mode, ev.te, { x: 0, z: 0 }) : this.cycleXZ(a, ev.te, { x: 0, z: 0 });
+      mode = { ...ev, px: p.x, pz: p.z };
+    }
+    if (mode) this.modeXZ(a, mode, t, out);
+    return out;
+  }
+
+  /** Después de un evento: el empujón (si fue un choque) y luego salir del camino por el lado más cerca. */
+  modeXZ(a, m, t, out) {
+    let px = m.px, pz = m.pz, t0 = m.te;
+    if (m.e === 'hit') {
+      const tau = Math.min(t - m.te, KNOCK_T), d = (m.v * (1 - Math.exp(-3 * tau))) / 3;
+      px += m.kx * d; pz += m.kz * d;
+      if (t - m.te <= KNOCK_T) { out.x = px; out.z = pz; return out; }
+      t0 = m.te + KNOCK_T;
+    }
+    const s = (px - a.cx) * a.nx + (pz - a.cz) * a.nz;
+    const exitS = (s >= 0 ? 1 : -1) * (a.half + 8);
+    const ex = px + a.nx * (exitS - s), ez = pz + a.nz * (exitS - s);
+    const L = Math.hypot(ex - px, ez - pz), go = Math.min(L, HURRY * (t - t0));
+    out.x = L > 0 ? px + ((ex - px) / L) * go : px; out.z = L > 0 ? pz + ((ez - pz) / L) * go : pz;
+    return out;
   }
 
   /**
-   * ctx: { track, terrain, t (índice del auto en la pista), sim, horn, kinds: ['vaca', ...], onHit(speed), onSee() }
+   * ctx: { t (hora de carrera), camera, sim (o null en la repetición), horn, interact (choques y
+   * bocina propios), send(ev), onHit(rel, nx, nz, mass), onSee(kind) }
    */
   update(dt, ctx) {
-    const { track: tr, terrain, sim } = ctx;
-    if (this.nextAt == null || !ctx.kinds?.length) return;
-    const n = tr.n, step = tr.step;
-    const ahead = (i) => { let d = i - ctx.t; if (!tr.open) { d = ((d % n) + n) % n; if (d > n / 2) d -= n; } return d * step; };
-    // aparecer cuando faltan ~250 m
-    if (!this.list.length && ahead(this.nextAt) < 260 && ahead(this.nextAt) > 120) this.spawn(tr, terrain, Math.round(this.nextAt) % n, ctx.kinds);
-    if (!this.list.length && ahead(this.nextAt) < 100) this.nextAt += (1200 + Math.random() * 1800) / step; // se lo salteó (reubicado)
-    const car = sim.pos, cs = sim.speed;
-    let near = Infinity;
-    for (const a of this.list) {
-      const p = a.group.position;
-      const dx = car.x - p.x, dz = car.z - p.z, d = Math.hypot(dx, dz);
-      near = Math.min(near, d);
-      // reacciones
-      if (ctx.horn && d < 75) { a.hurry = Math.max(a.hurry, 2.5 + Math.random()); a.freeze = 0; if (a.state === 'graze') a.state = 'leave'; }
-      if (d < 28 && cs > 9 && !a.reacted) { a.reacted = true; if (Math.random() < 0.45) a.freeze = 1 + Math.random() * 1.5; else a.hurry = 2.2; }
-      a.freeze = Math.max(0, a.freeze - dt);
-      a.hurry = Math.max(1, a.hurry - dt * 0.3);
-      // moverse hacia el destino (cruzar, o salir del camino por el lado más cerca)
-      let speed = 0;
-      if (a.state === 'hit') { speed = a.kv; a.kv = Math.max(0, a.kv - 6 * dt); if (a.kv < 0.5) { a.state = 'leave'; a.hurry = 3; } }
-      else if (a.freeze <= 0 && a.state !== 'graze' && a.delay <= 0) speed = a.S.walk * a.hurry;
-      a.delay -= dt;
-      if (a.state !== 'hit' && speed > 0) {
-        const tx = a.target.x - p.x, tz = a.target.z - p.z, l = Math.hypot(tx, tz);
-        if (l < 0.5) { a.state = 'graze'; speed = 0; }
-        else {
-          const want = Math.atan2(tx, tz);
-          let dy = want - a.yaw; dy = Math.atan2(Math.sin(dy), Math.cos(dy));
-          a.yaw += dy * Math.min(1, dt * 3);
+    if (!this.animals.length) return;
+    const cam = ctx.camera.position, t = ctx.t, sim = ctx.sim;
+    const P = this._p || (this._p = { x: 0, z: 0 }), Q = this._q || (this._q = { x: 0, z: 0 });
+    for (const a of this.animals) {
+      this.posAt(a, t, P);
+      const dc = Math.hypot(P.x - cam.x, P.z - cam.z);
+      // dibujarlo sólo cerca de la cámara
+      if (dc < 320 && !a.mesh) { a.mesh = buildAnimal(a.kind, a.col); this.scene.add(a.mesh.group); }
+      else if (dc > 420 && a.mesh) this.dropMesh(a);
+      if (ctx.interact && sim) {
+        const ds = Math.hypot(P.x - sim.pos.x, P.z - sim.pos.z);
+        if (!a.enc.seen && ds < 150) { a.enc.seen = true; ctx.onSee?.(a.kind); }
+        if (ctx.horn && ds < 75) { const ev = { a: a.id, e: 'hurry', te: t }; if (this.apply(ev)) ctx.send?.(ev); }
+        // choque contra los dos círculos del auto (trompa y cola)
+        a.cool -= dt;
+        if (a.cool <= 0 && ds < 6) {
+          const SP = sim.spec, fx = Math.sin(sim.yaw), fz = Math.cos(sim.yaw);
+          let hd = Infinity, hx = 0, hz = 0;
+          for (const off of [SP.colF ?? 1, SP.colR ?? -1]) {
+            const cx = P.x - (sim.pos.x + fx * off), cz = P.z - (sim.pos.z + fz * off), dd = Math.hypot(cx, cz);
+            if (dd < hd) { hd = dd; hx = cx; hz = cz; }
+          }
+          if (hd < a.S.r * 0.75 + (SP.carR ?? 1)) {
+            const nx = hx / (hd || 1), nz = hz / (hd || 1); // del auto hacia el animal
+            const rel = sim.vel.x * nx + sim.vel.z * nz;
+            if (rel > 0.5) {
+              a.cool = 1.5;
+              const ev = { a: a.id, e: 'hit', te: t, kx: nx, kz: nz, v: Math.min(9, rel * 0.6 + 2) };
+              this.apply(ev); ctx.send?.(ev);
+              ctx.onHit?.(rel, -nx, -nz, a.S.mass);
+              const lose = Math.min(rel, rel * a.S.mass * 0.55); // el auto pierde velocidad según el peso
+              sim.vel.x -= nx * lose; sim.vel.z -= nz * lose;
+            }
+          }
         }
       }
-      if (speed > 0) {
-        const vx = a.state === 'hit' ? a.kx : Math.sin(a.yaw), vz = a.state === 'hit' ? a.kz : Math.cos(a.yaw);
-        p.x += vx * speed * dt; p.z += vz * speed * dt;
-        a.phase += speed * dt * 3.2;
-      } else a.phase += (Math.sin(a.phase) > 0 ? -1 : 1) * Math.min(Math.abs(Math.sin(a.phase)), dt * 3) * 0.3;
-      p.y = terrain.heightAt(p.x, p.z);
-      a.group.rotation.y = a.yaw;
-      const sw = Math.sin(a.phase) * Math.min(0.7, 0.25 + speed * 0.12);
-      a.legs[0].rotation.x = a.legs[3].rotation.x = sw;
-      a.legs[1].rotation.x = a.legs[2].rotation.x = -sw;
-      // choque con el auto
-      // contra los dos círculos del auto (trompa y cola), como en los choques entre autos
-      const SP = sim.spec, fx = Math.sin(sim.yaw), fz = Math.cos(sim.yaw);
-      let hd = Infinity, hx = 0, hz = 0;
-      for (const off of [SP.colF ?? 1, SP.colR ?? -1]) {
-        const cx = car.x + fx * off - p.x, cz = car.z + fz * off - p.z, dd = Math.hypot(cx, cz);
-        if (dd < hd) { hd = dd; hx = cx; hz = cz; }
-      }
-      const R = a.S.r * 0.75 + (SP.carR ?? 1);
-      if (hd < R && a.cool <= 0) {
-        a.cool = 1.5;
-        const nx = -hx / (hd || 1), nz = -hz / (hd || 1); // del auto hacia el animal
-        const rel = Math.max(0, sim.vel.x * nx + sim.vel.z * nz);
-        if (rel > 0.5) {
-          ctx.onHit?.(rel, -nx, -nz, a.S.mass);
-          a.state = 'hit'; a.kx = nx; a.kz = nz; a.kv = Math.min(9, rel * 0.6 + 2);
-          // el auto pierde velocidad según el peso del animal
-          const lose = Math.min(rel, rel * a.S.mass * 0.55);
-          sim.vel.x -= nx * lose; sim.vel.z -= nz * lose;
-        }
-      }
-      a.cool -= dt;
-    }
-    if (this.list.length && !this.seen && near < 150) { this.seen = true; ctx.onSee?.(this.list[0].kind); }
-    // ya pasó (o quedó muy atrás): sacarlos y programar el próximo encuentro
-    if (this.list.length && ahead(this.nextAt) < -90 && near > 70) {
-      this.clear();
-      this.seen = false;
-      this.nextAt += (1200 + Math.random() * 2200) / step;
-    }
-  }
-
-  spawn(tr, terrain, i, kinds) {
-    const kind = kinds[Math.floor(Math.random() * kinds.length)];
-    const count = kind === 'vaca' ? 1 + Math.floor(Math.random() * 3) : 1 + Math.floor(Math.random() * 2);
-    const tx = tr.tx[i], tz = tr.tz[i], half = tr.half[i] || 6;
-    const side = Math.random() < 0.5 ? -1 : 1;
-    const crossing = Math.random() < 0.7; // si no, parados al costado (o en la banquina)
-    for (let k = 0; k < count; k++) {
-      const m = buildAnimal(kind);
-      const along = (k - (count - 1) / 2) * 3.2 + (Math.random() - 0.5) * 2;
-      const off0 = side * (crossing ? half + 2 + Math.random() * 4 - k * 1.5 : half * (0.3 + Math.random() * 0.9));
-      const off1 = -side * (half + 4 + Math.random() * 5);
-      const px = tr.x[i] + tx * along - tz * off0, pz = tr.z[i] + tz * along + tx * off0;
-      m.group.position.set(px, terrain.heightAt(px, pz), pz);
-      const target = new THREE.Vector3(tr.x[i] + tx * along - tz * off1, 0, tr.z[i] + tz * along + tx * off1);
-      const a = {
-        ...m, kind, target, yaw: Math.atan2(target.x - px, target.z - pz) + (crossing ? 0 : (Math.random() - 0.5) * 2.5),
-        state: crossing ? 'cross' : 'graze', hurry: 1, freeze: 0, delay: k * (0.8 + Math.random()), phase: Math.random() * 6, cool: 0, reacted: false, kv: 0, kx: 0, kz: 0,
-      };
-      // los que están parados: si los apurás, salen por el lado más cerca
-      if (!crossing) a.target.set(tr.x[i] + tx * along - tz * side * (half + 6), 0, tr.z[i] + tz * along + tx * side * (half + 6));
-      this.scene.add(m.group);
-      this.list.push(a);
+      if (!a.mesh) continue;
+      // dibujo: posición, hacia dónde mira y patas según cuánto se mueve
+      this.posAt(a, t - 0.15, Q);
+      const vx = (P.x - Q.x) / 0.15, vz = (P.z - Q.z) / 0.15, sp = Math.hypot(vx, vz);
+      if (sp > 0.2) { let dy = Math.atan2(vx, vz) - a.yaw; dy = Math.atan2(Math.sin(dy), Math.cos(dy)); a.yaw += dy * Math.min(1, dt * 5); }
+      const g = a.mesh.group;
+      g.position.set(P.x, this.terrain.heightAt(P.x, P.z), P.z);
+      g.rotation.y = a.yaw;
+      a.phase += sp * dt * 3.2;
+      const sw = sp > 0.2 ? Math.sin(a.phase) * Math.min(0.7, 0.25 + sp * 0.12) : 0;
+      const L = a.mesh.legs;
+      L[0].rotation.x = L[3].rotation.x = sw;
+      L[1].rotation.x = L[2].rotation.x = -sw;
     }
   }
 }

@@ -29,6 +29,14 @@ const num = (x) => (Number.isFinite(x) ? x : 0);
  * se predice dónde está ahora (posición + velocidad × antigüedad) y se corrige suavemente.
  * Expone los mismos campos que CarSim para que CarView y los choques lo traten igual.
  */
+/** Evento de animal recibido, validado (índice, tipo, hora y empujón razonables). */
+function okAnimal(m) {
+  if (!Number.isInteger(m.a) || m.a < 0 || m.a > 2000 || !Number.isFinite(m.te) || m.te < 0 || m.te > 1e5) return null;
+  if (m.e !== 'hurry' && m.e !== 'hit') return null;
+  const f = (v, lim) => (Number.isFinite(v) ? Math.max(-lim, Math.min(lim, v)) : 0);
+  return { a: m.a, e: m.e, te: m.te, kx: f(m.kx, 1), kz: f(m.kz, 1), v: f(m.v, 10) };
+}
+
 export class RemoteCar {
   constructor(terrain) {
     this.terrain = terrain;
@@ -194,6 +202,9 @@ export class Session {
       p.progress = out.pr;
       this.onPlayerState?.(id, out);
       h.broadcast(out, id);
+    } else if (m.t === 'an') {
+      const ev = okAnimal(m);
+      if (ev) { this.onAnimal?.(ev); h.broadcast({ t: 'an', ...ev }, id); }
     } else if (m.t === 'fin' && Number.isFinite(m.time) && m.time > 0) {
       p.finishTime = m.time;
       h.broadcast({ t: 'fin', id, time: m.time });
@@ -224,7 +235,9 @@ export class Session {
     // aunque el aviso les llegue con distinto retraso o estén terminando de cargar la pista.
     const at = performance.now() + 4500;
     this.hostOrder = null;
-    this.net.broadcast({ t: 'start', order, track: this.track, at, damage: this.damage, night: this.night });
+    // semilla común de la carrera (clima, animales): la misma para todos
+    this.raceSeed = Math.floor(Math.random() * 4294967296);
+    this.net.broadcast({ t: 'start', order, track: this.track, at, damage: this.damage, night: this.night, seed: this.raceSeed });
     this.broadcastLobby();
     this.onStart?.(order, this.track, at, this.damage, this.night);
   }
@@ -312,12 +325,16 @@ export class Session {
       this.phase = 'racing';
       for (const p of this.players.values()) { p.finishTime = null; p.progress = 0; p.waiting = false; }
       if (typeof m.track === 'string') this.track = m.track;
+      this.raceSeed = Number.isFinite(m.seed) ? m.seed >>> 0 : Math.floor((m.at || 0) / 1000);
       this.hostOrder = null;
       const at = Number.isFinite(m.at) ? m.at - this.offset : performance.now() + 4000; // a mi reloj
       this.onStart?.(m.order, this.track, at, m.damage !== false, m.night === true);
     } else if (m.t === 's' && m.id !== this.selfId && ok3(m.p) && ok3(m.v)) {
       const p = this.players.get(m.id);
       if (p) { p.progress = m.pr; this.onPlayerState?.(m.id, m); }
+    } else if (m.t === 'an') {
+      const ev = okAnimal(m);
+      if (ev) this.onAnimal?.(ev);
     } else if (m.t === 'fin') {
       const p = this.players.get(m.id);
       if (p) { p.finishTime = m.time; this.onFinish?.(m.id, m.time); }
@@ -358,6 +375,13 @@ export class Session {
     };
     if (this.isHost) this.net.broadcast({ ...msg, id: 'host' });
     else this.net.send(msg);
+  }
+
+  /** Algo le pasó a un animal (bocina cerca o choque): que lo vean igual todos. */
+  sendAnimal(ev) {
+    const m = { t: 'an', a: ev.a, e: ev.e, te: ev.te, kx: ev.kx, kz: ev.kz, v: ev.v };
+    if (this.isHost) this.net.broadcast(m);
+    else this.net.send(m);
   }
 
   finish(time) {

@@ -85,7 +85,7 @@ export class CarSim {
   setSpec(spec) {
     this.spec = spec;
     this.initMechanics(spec);
-    this.gear = this.manual ? 0 : 1; this.rpm = spec.drive ? spec.drive.idle : 0; this.shiftT = 0; this.spin = 0;
+    this.gear = this.manual ? 0 : 1; this.rpm = spec.drive ? spec.drive.idle : 0; this.shiftT = 0; this.spin = 0; this.rearOver = 0;
     this.liftT = 0; this.prevThrottle = 0; this.aDrive = 0; this.wheelDeg = 0;
     // Ángulo de vuelco propio: el centro de gravedad pasa por encima de las ruedas de un costado.
     this.tipAngle = Math.atan2(spec.halfW, spec.cgH);
@@ -313,6 +313,24 @@ export class CarSim {
     if (this.damageOn && sp > 8) this.damage.susp = Math.min(1, this.damage.susp + (sp - 8) * 0.0022 * size);
     // una piedra filosa, rápido: puede pinchar (más las de adelante, que la pisan primero)
     if (sp > 9 && Math.random() < 0.1 * size * Math.min(1, (sp - 9) / 15)) this.puncture(Math.random() < 0.65 ? (side > 0 ? 1 : 0) : (side > 0 ? 3 : 2), Math.random() < 0.25);
+  }
+
+  /** Banda de clavos debajo de un eje (front: el de adelante): pincha esas ruedas, a veces revientan. */
+  spikeHit(front) {
+    if (!this.contact || Math.hypot(this.vel.x, this.vel.z) < 1.2) return;
+    for (const k of front ? [0, 1] : [2, 3]) if (Math.random() < 0.012) this.puncture(k, Math.random() < 0.4);
+  }
+
+  /**
+   * Muro bajo (cordón): pegarle de costado frena las ruedas de abajo de golpe y la carrocería sigue:
+   * el auto rola sobre el cordón (como cuando se clava derrapando en tierra).
+   */
+  curbTrip(nx, nz, speed) {
+    if (this.overState !== 'ok' || speed < 2.5) return;
+    const r = nx * -Math.cos(this.yaw) + nz * Math.sin(this.yaw);
+    if (Math.abs(r) < 0.5) return; // de frente o de cola no rola
+    const S = this.spec;
+    this.rollRate += -Math.sign(r) * speed * Math.abs(r) * (S.cgH / (S.rollI || 1.2)) * 1.5;
   }
 
   /** Volcado y quieto: el piloto empieza a empujar ya (en vez de esperar). */
@@ -625,8 +643,19 @@ export class CarSim {
         this.liftT = Math.max(0, this.liftT - dt);
       }
       this.prevThrottle = inp.throttle;
+      // Tracción trasera: lo que las ruedas de atrás gastan en empujar no les queda para sostener la
+      // cola de costado (círculo de fricción). A fondo en curva, o patinando en tierra, la cola sale.
+      let rearOver = 0;
+      if (D && !D.fwd && this.gear !== 0) {
+        const rf = clamp(1 - S.frontFrac + (Math.max(0, this.longAccel) / gH) * (S.cgH / S.wheelbase), 0.3, 0.8);
+        const u = Math.max(clamp(this.aDrive / Math.max(0.5, mu * gH * rf), 0, 1), this.spin || 0);
+        const rearCap = Math.sqrt(Math.max(0.05, 1 - u * u)); // lo que les queda para el costado
+        const latUse = Math.abs(this.yawRate * vF) / Math.max(0.5, mu * gH);
+        rearOver = clamp((latUse - rearCap) / 0.4, 0, 1) * clamp((Math.abs(vF) - 3) / 5, 0, 1);
+      }
+      this.rearOver += (rearOver - (this.rearOver || 0)) * Math.min(1, dt * 6); // la cola sale y vuelve de a poco
       const flatMax = Math.max(...this.flat), flatSum = this.flat[0] + this.flat[1] + this.flat[2] + this.flat[3];
-      const grip = (inp.handbrake ? (D ? 1.2 : 1.5) : S.grip * (D && this.liftT > 0 ? 0.5 : 1)) * (0.7 + 0.3 * road) * (1 - 0.3 * this.damage.susp) * (1 - 0.3 * flatMax) * wetK * lf;
+      const grip = (inp.handbrake ? (D ? 1.2 : 1.5) : S.grip * (D && this.liftT > 0 ? 0.5 : 1)) * (0.7 + 0.3 * road) * (1 - 0.3 * this.damage.susp) * (1 - 0.3 * flatMax) * wetK * lf * (1 - 0.5 * (this.rearOver || 0));
       // cubiertas pinchadas: frenan (se arrastran) y tiran el auto hacia su lado
       if (flatSum > 0) vF -= Math.sign(vF) * Math.min(Math.abs(vF), flatSum * 0.9 * dt);
       const vRbefore = vR;
@@ -688,9 +717,17 @@ export class CarSim {
         // ángulo de las ruedas = ángulo del volante / relación de la cremallera
         target = -(vF * Math.tan(this.steer * S.steerMaxAngle)) / (S.wheelbase + S.understeer * vF * vF);
         let lim = (mu * gH * n.y) / Math.max(speed, 1);
-        // Acelerando a fondo en curva, las ruedas delanteras gastan agarre en traccionar: se abre más.
-        const use = clamp(this.aDrive / Math.max(0.5, mu * gH * S.frontFrac), 0, 1);
-        lim *= Math.sqrt(Math.max(0.3, 1 - use * use));
+        if (D.fwd) {
+          // Acelerando a fondo en curva, las ruedas delanteras gastan agarre en traccionar: se abre más.
+          const use = clamp(this.aDrive / Math.max(0.5, mu * gH * S.frontFrac), 0, 1);
+          lim *= Math.sqrt(Math.max(0.3, 1 - use * use));
+        } else {
+          // Tracción trasera: sin agarre atrás la cola se cruza (sobreviraje de potencia); se corrige
+          // contravolanteando o levantando el pie.
+          const over = this.rearOver || 0;
+          target *= 1 + 0.7 * over;
+          lim *= 1 + 0.9 * over;
+        }
         if (this.liftT > 0) lim *= 1.2; // la cola acompaña
         // Freno de mano: las traseras se traban y la cola sale; el giro ya no lo limita el agarre de adelante.
         if (inp.handbrake) lim *= 3;
@@ -716,7 +753,7 @@ export class CarSim {
         }
       }
       // Sin apoyo la dirección no muerde: el giro sigue con su inercia.
-      this.yawRate += (target - this.yawRate) * Math.min(1, dt * 8.5 * lf);
+      this.yawRate += (target - this.yawRate) * Math.min(1, dt * 8.5 * lf * (1 - 0.5 * (this.rearOver || 0)));
     } else if (!overturned) {
       // En el aire: un poco de control para "acomodar" el auto. El rolido sigue con su inercia.
       this.airTime += dt;
@@ -786,11 +823,13 @@ export class CarSim {
     this.spin = 0;
     if (this.shiftT <= 0 && pedal > 0 && rpm < D.redline + 100) {
       const T = (Tm = torqueAt(D.torque, rpm) * pedal * (1 - 0.35 * this.damageTotal) * (this.misfire ?? 1));
-      const rotF = 1.04 + 0.0025 * ratio * ratio; // inercia del motor, la caja y las ruedas
+      const rotF = 1.04 + (D.inertia ?? 0.0025) * ratio * ratio; // inercia del motor, la caja y las ruedas
       let ad = (T * ratio * D.eff) / (S.wheelR * S.mass * rotF);
-      // Tracción delantera: acelerando se descarga la trompa y patina antes.
-      const front = clamp(S.frontFrac - (Math.max(0, this.longAccel) / gH) * (S.cgH / S.wheelbase), 0.3, 0.8);
-      const aMax = mu * gH * front * lf;
+      // Tracción delantera: acelerando se descarga la trompa y patina antes. Tracción trasera: al revés,
+      // el peso se va atrás y las ruedas que empujan muerden más.
+      const lt = (Math.max(0, this.longAccel) / gH) * (S.cgH / S.wheelbase);
+      const axle = D.fwd ? clamp(S.frontFrac - lt, 0.3, 0.8) : clamp(1 - S.frontFrac + lt, 0.3, 0.8);
+      const aMax = mu * gH * axle * lf;
       if (ad > aMax) { this.spin = clamp((ad - aMax) / aMax, 0, 1); ad = aMax * 0.92; }
       a += this.gear === -1 ? -ad : ad;
       this.aDrive = ad;

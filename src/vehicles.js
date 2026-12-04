@@ -93,5 +93,69 @@ export const R12 = {
   roof: 1.42, hood: [0, 0.95, 1.35],
 };
 
-export const VEHICLES = [TRUCK, R12];
+/**
+ * Peugeot 504 SL argentino (SAFRAR / Sevel, El Palomar), como el de la prueba de Corsa n.º 739
+ * (julio de 1980, más de 10.000 km):
+ * - Motor XN1: 1971 cc (88 × 81 mm), 96 CV SAE a 5000 rpm (unos 82 CV DIN), ~16,5 mkg a 3000 rpm,
+ *   compresión 8,35:1, carburador Solex 34 EIES. Bloque de hierro, tapa de aluminio, cámaras hemisféricas.
+ * - Motor adelante y TRACCIÓN TRASERA. Caja de 4 al piso (francesa): 3,55 · 2,10 · 1,36 · 1:1 ·
+ *   reversa 3,63 · diferencial 9:35 (3,89). 30,62 km/h cada 1000 rpm en 4ª -> rueda de 0,316 m
+ *   (cubiertas 165 × 380, Fate Maxiradial). En la prueba: 47 / 86 / 130 km/h a 6500 rpm en 1ª–3ª.
+ * - Adelante McPherson con barra; atrás EJE RÍGIDO con resortes y barra ("zapatea el tren trasero").
+ *   Discos adelante, tambores atrás. Dirección a cremallera, giro entre cordones de 5,20 m de radio.
+ * - Ficha de fábrica: 2740 mm entre ejes, trochas 1420/1360 mm, largo 4490, ancho 1690, alto 1460 mm,
+ *   ~1170 kg.
+ * - Medido por Corsa: máxima 157,9 km/h; 0–100 en 14,43 s; 400 m en 20,05 s; 1000 m en 36,47 s;
+ *   frenando: 60–0 en 25,6 m, 80–0 en 47,5, 100–0 en 65,5, 120–0 en 94,9 m. "El auto va siempre
+ *   derecho, bien impostado"; dirección "muy suave y precisa"; algo lento pasando los 80 km/h.
+ */
+export const P504 = {
+  id: 'p504',
+  name: 'Peugeot 504 SL',
+  model: 'p504',
+  mass: 1250, // 1170 kg + piloto
+  gH: 9.81,
+  // Motor adelante, tracción atrás: 54 % del peso adelante. 2,74 m entre ejes.
+  axleF: 1.26, axleR: 1.48, track: 0.70, frontFrac: 0.54,
+  // Suspensión blanda y de mucho recorrido (el 504 ganó el Safari tres veces): flota, se inclina
+  // algo más que el 12 y copia muy bien los pozos.
+  sag: 0.18, travel: 0.36, bump: 230, dampC: 1.2, dampR: 1.85,
+  pitchI: 1.75, rollSI: 0.5, longTransfer: 0.5, latTransfer: 0.32,
+  // Vuelco: centro de gravedad a 0,55 m, media trocha 0,70 m
+  cgH: 0.55, halfW: 0.70, rollI: 1.2, tripG: 2.4,
+  dig: 1,
+  rigidRear: true,
+  flatDrop: 0.08,
+  engine: 0, brake: 0, reverse: 0, maxReverse: 7, aero: 0,
+  wheelbase: 2.74,
+  steerMaxAngle: 0.49, // ~28° en las ruedas: unos 10,4 m de diámetro de giro (5,20 m de radio)
+  // Volante grande, sin asistencia: 4 vueltas de tope a tope.
+  steerWheel: { turns: 4, rate: 600, rateBack: 760, parked: 0.6 },
+  understeer: 0.005, // apenas subvirador: con el motor adelante "va siempre derecho"
+  latMu: 0.82, // cubiertas radiales 165 un poco más anchas que las del 12
+  grip: 6, airSteer: 0.4,
+  wheelR: 0.316,
+  drive: {
+    fwd: false, // tracción trasera
+    gears: [3.55, 2.1, 1.36, 1.0], reverseRatio: 3.63, final: 3.89,
+    // par neto (Nm): ~150 Nm entre 2500 y 3500 rpm (unos 82 CV DIN a 5000)
+    torque: [[800, 100], [1500, 134], [2500, 160], [3000, 164], [4000, 156], [5000, 126], [5600, 106], [6200, 88], [6600, 70]],
+    idle: 800, redline: 6600, upshift: 6400, downshift: 2400, launch: 3000, shiftTime: 0.5,
+    eff: 0.88,
+    // inercia del motor y las ruedas, relativa al auto: rueda más grande y auto más pesado que el 12
+    // (≈ 0,0025 · (1000·0,285²)/(1250·0,316²)), con un volante de motor de 2 litros algo más pesado
+    inertia: 0.0019,
+    roll: 0.15,
+    aero: 0.00042, // Cd ~0,43, 1,95 m², 1250 kg
+    offroad: 0.25,
+    brakeMu: 0.57, // discos y tambores: ~64 m desde 100 km/h (Corsa midió 65,5)
+    dragTorque: 18, dragPerRpm: 0.0045,
+    voice: { bright: 0.82, body: 1.15 }, // un 2 litros: más grave y más lleno que el 1.4 del 12
+  },
+  carR: 0.85, colF: 1.25, colR: -1.55,
+  eye: [0.37, 1.18, -0.55], look: [0.37, 0.9, 22],
+  roof: 1.45, hood: [0, 0.97, 1.6],
+};
+
+export const VEHICLES = [TRUCK, R12, P504];
 export const vehicleById = (id) => VEHICLES.find((v) => v.id === id) || TRUCK;

@@ -20,10 +20,10 @@ export class Colliders {
     return (cx + 500) * 1000 + (cz + 500);
   }
 
-  /** opts: { breakable, mesh, idx } — si mesh/idx están, el choque sólo cuenta mientras esa
+  /** opts: { breakable, mesh, idx, spikes (pincha), trip (muro bajo que hace volcar) } — si mesh/idx están, el choque sólo cuenta mientras esa
    *  instancia sea visible (en calidad baja se muestran menos objetos). */
   add(x, z, r, h, opts = {}) {
-    const c = { x, z, r, top: this.terrain.heightAt(x, z) + h, breakable: opts.breakable || null, mesh: opts.mesh || null, idx: opts.idx ?? 0, down: false };
+    const c = { x, z, r, top: this.terrain.heightAt(x, z) + h, spikes: !!opts.spikes, trip: !!opts.trip, breakable: opts.breakable || null, mesh: opts.mesh || null, idx: opts.idx ?? 0, down: false };
     if (c.breakable && c.breakable.kind !== 'stone') this.breakables.push(c);
     const cs = this.cell;
     // Se registra en todas las celdas que toca su radio + el radio del auto: así basta con
@@ -58,6 +58,7 @@ export class Colliders {
         if (d2 >= minD * minD) continue;
         const d = Math.sqrt(d2) || 0.001;
         const nx = dx / d, nz = dz / d;
+        if (c.spikes) { sim.spikeHit?.(s > 0); continue; } // banda de clavos: se pasa por arriba
         if (c.breakable?.kind === 'stone') { sim.stoneHit?.(c, c.breakable.size); continue; } // se pisa, no se mueve
         if (c.breakable) {
           c.down = true;
@@ -79,6 +80,7 @@ export class Colliders {
           sim.yawRate += side * -vn * 0.12 * s;
           sim.applyImpact?.(nx, nz, -vn);
           sim.rollImpulse?.(nx, nz, -vn);
+          if (c.trip) sim.curbTrip?.(nx, nz, -vn); // muro bajo: las ruedas pegan abajo y el auto rola
           hit = Math.max(hit, -vn);
         }
       }
