@@ -34,15 +34,19 @@
     #replayBar { position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); color: #fff; background: rgba(0,0,0,.5); padding: 8px 16px; border-radius: 10px; font-size: 14px; text-shadow: 0 1px 3px #000; white-space: nowrap; pointer-events: none; }
     #replayBar b { color: #ffd59a; }
     #replayBar .rec { color: #ff5a4a; font-weight: 900; letter-spacing: 1px; }
-    #notes { top: 218px; right: 14px; width: 200px; text-align: right; display: none; }
-    #notes .pn-card { background: rgba(20,14,8,.55); border-radius: 10px; padding: 6px 12px; margin-bottom: 6px; }
-    #notes .pn-next { font-size: 13px; opacity: .8; }
-    #notes .pn-big { font-size: 34px; font-weight: 900; vertical-align: middle; }
-    #notes .pn-grade { font-size: 30px; font-weight: 900; color: #ffd27a; vertical-align: middle; }
-    #notes .pn-word { font-size: 15px; font-weight: 700; }
-    #notes .pn-mod { display: block; font-size: 13px; color: #ffb36b; }
-    #notes .pn-dist { font-size: 12px; opacity: .75; }
-    #notes .pn-next .pn-big { font-size: 18px; } #notes .pn-next .pn-grade { font-size: 16px; } #notes .pn-next .pn-word { font-size: 12px; } #notes .pn-next .pn-mod { font-size: 11px; }
+    #topc { position: fixed; top: 10px; left: 50%; transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; gap: 6px; pointer-events: none; z-index: 3; }
+    #topc > .hud { position: static; }
+    #breaks { display: none; text-align: center; font-size: 13px; font-weight: 700; color: #ff9a7a; background: rgba(30,8,4,.32); border-radius: 12px; padding: 2px 12px; text-shadow: 0 1px 2px #000; white-space: nowrap; }
+    #carWarn { display: none; text-align: center; font-size: 13px; font-weight: 700; color: #ffd27a; text-shadow: 0 1px 3px #000; max-width: 560px; }
+    #notes { text-align: center; display: none; white-space: nowrap; }
+    #notes .pn-card { display: inline-block; background: rgba(20,14,8,.32); border-radius: 14px; padding: 1px 12px; margin: 0 3px; vertical-align: middle; }
+    #notes .pn-next { opacity: .75; }
+    #notes .pn-big { font-size: 20px; font-weight: 900; vertical-align: middle; }
+    #notes .pn-grade { font-size: 20px; font-weight: 900; color: #ffd27a; vertical-align: middle; }
+    #notes .pn-word { font-size: 14px; font-weight: 700; }
+    #notes .pn-mod { font-size: 12px; color: #ffb36b; }
+    #notes .pn-dist { font-size: 12px; opacity: .8; }
+    #notes .pn-next .pn-big, #notes .pn-next .pn-grade { font-size: 15px; } #notes .pn-next .pn-word { font-size: 12px; } #notes .pn-next .pn-mod { font-size: 11px; }
 
     /* Paneles (menú, sala, resultados) */
     .panel { position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%); width: min(420px, 92vw); max-height: 90vh; overflow: auto;
@@ -98,9 +102,9 @@
   <canvas id="crack"></canvas>
   <div id="speed" class="hud"><div class="val" id="speedVal">0</div><div class="unit"><span id="gearVal"></span>km/h</div><div id="signals" style="color:#7dff6a;font-size:22px;letter-spacing:4px;min-height:1.1em;text-align:center"></div></div>
   <div id="warn" class="hud">⚠ SENTIDO CONTRARIO</div>
-  <div id="notes" class="hud"></div>
+
   <div id="replayBar" style="display:none"></div>
-  <div id="carWarn" class="hud" style="display:none;position:fixed;right:20px;bottom:120px;max-width:340px;text-align:right;font-size:15px;font-weight:700;color:#ffd27a;text-shadow:0 1px 3px #000"></div>
+  <div id="topc"><div id="breaks" class="hud"></div><div id="carWarn" class="hud"></div><div id="notes" class="hud"></div></div>
   <div id="center" class="hud"><div id="msg"></div><div id="sub"></div></div>
   <div id="toast" class="hud"></div>
   <div id="credit" class="hud"></div>

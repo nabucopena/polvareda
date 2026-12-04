@@ -21,6 +21,7 @@ Leé esto primero si venís a continuar el trabajo. Actualizalo al terminar cada
   - `manual-check.mjs`: caja manual y frenos.
   - `downshift-check.mjs`: rebajes y freno motor.
   - `temp-check.mjs`: temperatura del motor.
+  - `lift-check.mjs`: en curva cerca del límite (`GRIP=0.95`), qué hace la cola al seguir acelerando, levantar el pie o frenar; y rebajes a lo bruto vs con punta-taco.
 - El servidor online es Render, plan gratis: https://polvareda.onrender.com/ (`RELAY_URL` en `src/netconfig.js`).
 
 ## Mapa del código
@@ -71,7 +72,12 @@ Hecho, falta que el usuario lo pruebe y diga qué le parece:
 13. Silueta del 504 sedán: medida sobre una foto de costado tomando la distancia entre ejes como regla. Parabrisas de z 0,62 a 0,20 (~45°), techo hasta −1,30, luneta hasta −1,72 con cola caída, capó convexo. Columna B en −0,49. El usuario mandó también un plano que es de un 505, no de un 504.
 14. Vidrios: desde la cabina el auto propio los tiene casi transparentes (`glassMat` propio por auto, opacidad 0,06); desde afuera siguen oscuros (0,38). El usuario se quejó de que el parabrisas oscuro era incómodo.
 
-Falta que el usuario pruebe el 504 y diga cómo se siente (sobre todo la cola acelerando en tierra).
+15. Física sin trucos (sin subir): la cola se cruza cuando a las de atrás les piden más de lo que pueden (`rearOver`), por transferencia de carga (`longAccel`) y círculo de fricción (tracción, freno motor `engBrake`, frenos `aBrake`). Se sacó el truco `liftT`. Rebajes: al soltar el embrague el motor sube de vueltas con su inercia (`syncing`) y eso retiene; si pasa el agarre patinan las motrices. Con acelerador mientras se pasa el cambio, el motor sube (punta-taco).
+16. Tren desalineado y pinchadas tiran mucho menos: entran como un ángulo de dirección torcido (`pull`).
+17. Carteles: arriba al medio debajo del espejo (`#topc`): roturas fijas hasta boxes (`#breaks`), avisos del momento (`#carWarn`) y copiloto en una línea. El usuario pidió que no tapen la vista.
+18. 504 de frente: cabina que se angosta hacia el techo (`taper` en p504Model), trompa del color del auto, faros más altos, giros abajo de los faros.
+
+El usuario probó el 504 y dice que se maneja muy bien (2026-12-04). Trompa alta de 1,4° (`rake` en MODELS de carView), medida en fotos.
 
 Otros pendientes viejos:
 

@@ -150,7 +150,7 @@ function updateRemoteBeams() {
   });
 }
 // posición de los faros en cada auto: [x, y, z]
-const LAMPS = { truck: [0.72, 1.22, 2.6], r12: [0.52, 0.63, 1.9], p504: [0.57, 0.645, 2.1] };
+const LAMPS = { truck: [0.72, 1.22, 2.6], r12: [0.52, 0.63, 1.9], p504: [0.6, 0.675, 2.1] };
 function attachHeadlights() {
   if (!view) return;
   for (const l of headlights) view.body.add(l, l.target);
@@ -1237,7 +1237,7 @@ function renderMirror() {
 // ---------- HUD ----------
 const $gear = $('gearVal');
 const $signals = $('signals');
-const $carWarn = $('carWarn');
+const $carWarn = $('carWarn'), $breaks = $('breaks'), $topc = $('topc');
 let lastGear = null, wiperMode = 0;
 const FLAT_NAMES = ['delantera derecha', 'delantera izquierda', 'trasera derecha', 'trasera izquierda'];
 const DUSTY = new Set(['tierra', 'ripio', 'arena', 'camino', 'pasto', 'monte', 'roca']);
@@ -1263,7 +1263,7 @@ function updatePaceNotes() {
       const look = 70 + sim.speed * 5; // se canta con ~5 s de anticipación
       if (d < look) {
         const dist = d > 8 ? `<span class="pn-dist">en ${Math.round(d / 10) * 10} m</span>` : '<span class="pn-dist">ahora</span>';
-        html = `<div class="pn-card">${noteHtml(o)}<br>${dist}</div>`;
+        html = `<div class="pn-card">${noteHtml(o)} &nbsp;${dist}</div>`;
         const nx = N[k + 1] || (tr.open ? null : N[0]);
         if (nx && o.gap != null && o.gap < 150) html += `<div class="pn-card pn-next"><span class="pn-dist">${gapText(o.gap)}</span> ${noteHtml(nx)}</div>`;
       }
@@ -1281,14 +1281,30 @@ function updateCarWarn() {
     else if (!sim.engineOn) t = 'Motor apagado · ' + input.bindings.ignition.map(keyName).join('/') + ' para arrancar';
     else if (sim.temp > 112) t = '⚠ Temperatura alta';
     else if (sim.wetIgn > 0.2) t = 'El motor falla: entró agua (se seca andando)';
-    if (sim.leakCoolant > 0) t += (t ? ' · ' : '') + 'Pierde agua el radiador';
     if (sim.brakeFade < 0.92) t += (t ? ' · ' : '') + '⚠ Frenos recalentados: frenan menos (usá el freno motor)';
     else if (sim.brakeT > 260) t += (t ? ' · ' : '') + 'Frenos calientes';
     const sp = input.bindings.spare.map(keyName).join('/');
     if (sim.changing > 0) t = `Cambiando la rueda… ${Math.ceil(sim.changing)} s`;
-    else if (sim.flat?.some((f) => f > 0.3)) t += (t ? ' · ' : '') + (sim.spare ? `Rueda pinchada · parado, ${sp} pone el auxilio` : 'Rueda pinchada y sin auxilio: andá así hasta boxes');
+    else if (sim.flat?.some((f) => f > 0.3) && sim.spare) t += (t ? ' · ' : '') + `Parado, ${sp} pone el auxilio`;
   }
   if ($carWarn.textContent !== t) { $carWarn.textContent = t; $carWarn.style.display = t ? 'block' : 'none'; }
+  // Roturas: quedan a la vista hasta que se arreglan en boxes (o se pone el auxilio)
+  const br = [];
+  if (mode !== 'menu') {
+    sim.flat?.forEach((f, k) => { if (f > 0.3) br.push(`pinchada ${FLAT_NAMES[k]}` + (sim.spare ? '' : ' (sin auxilio)')); });
+    if (sim.leakCoolant > 0) br.push('radiador roto');
+    const d = sim.damage;
+    if (d) {
+      if (d.susp > 0.6) br.push('suspensión rota'); else if (d.susp > 0.3) br.push('suspensión golpeada');
+      const al = d.left - d.right;
+      if (Math.abs(al) > 0.12) br.push(`desalineado, tira a la ${al > 0 ? 'izquierda' : 'derecha'}`);
+    }
+  }
+  // la columna de avisos va arriba al medio, debajo del espejo retrovisor si está a la vista
+  const top = mirrorVisible() ? Math.round(22 + Math.min(440, innerWidth * 0.34) / 4) + 'px' : '10px';
+  if ($topc.style.top !== top) $topc.style.top = top;
+  const bt = br.length ? '⚠ ' + br.join(' · ') : '';
+  if (bt !== $breaks.innerHTML) { $breaks.innerHTML = bt; $breaks.style.display = bt ? 'block' : 'none'; }
 }
 let lastBlink = false;
 const $race = $('race'), $speed = $('speedVal'), $msg = $('msg'), $sub = $('sub');

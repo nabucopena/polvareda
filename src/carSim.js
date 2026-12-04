@@ -86,7 +86,7 @@ export class CarSim {
     this.spec = spec;
     this.initMechanics(spec);
     this.gear = this.manual ? 0 : 1; this.rpm = spec.drive ? spec.drive.idle : 0; this.shiftT = 0; this.spin = 0; this.rearOver = 0;
-    this.liftT = 0; this.prevThrottle = 0; this.aDrive = 0; this.wheelDeg = 0;
+    this.prevThrottle = 0; this.aDrive = 0; this.aBrake = 0; this.engBrake = 0; this.syncing = false; this.wheelDeg = 0;
     // Ángulo de vuelco propio: el centro de gravedad pasa por encima de las ruedas de un costado.
     this.tipAngle = Math.atan2(spec.halfW, spec.cgH);
     this.wasContact = true;
@@ -635,27 +635,29 @@ export class CarSim {
       this.longAccel += (a - this.longAccel) * Math.min(1, dt * 6);
       if (!inp.throttle && !(this.manual ? inp.pedal : inp.brake) && Math.abs(vF) < 0.3) vF *= 0.9;
 
-      // Agarre lateral: con freno de mano o en arena el auto derrapa más; con poco apoyo, también.
-      // Levantar el pie en plena curva (R12): se descarga la cola y se cruza un poco.
-      if (D) {
-        const latUse = Math.abs(this.yawRate * vF) / Math.max(0.5, mu * gH);
-        if (this.prevThrottle > 0.5 && inp.throttle < 0.1 && latUse > 0.55 && vF > 12) this.liftT = 0.8;
-        this.liftT = Math.max(0, this.liftT - dt);
-      }
       this.prevThrottle = inp.throttle;
-      // Tracción trasera: lo que las ruedas de atrás gastan en empujar no les queda para sostener la
-      // cola de costado (círculo de fricción). A fondo en curva, o patinando en tierra, la cola sale.
+      // La cola se cruza cuando a las cubiertas de atrás les piden más de lo que pueden dar:
+      // - Transferencia de carga: acelerando el peso se va atrás; levantando el pie o frenando se va
+      //   adelante y la cola queda con menos carga para el mismo trabajo de costado (por eso un
+      //   tracción delantera liviano "cierra" la curva al soltar el acelerador o frenando en la curva).
+      // - Círculo de fricción: lo que las de atrás gastan en empujar (tracción trasera), en retener
+      //   (freno motor, un rebaje brusco) o en frenar no les queda para sostener el costado.
       let rearOver = 0;
-      if (D && !D.fwd && this.gear !== 0) {
-        const rf = clamp(1 - S.frontFrac + (Math.max(0, this.longAccel) / gH) * (S.cgH / S.wheelbase), 0.3, 0.8);
-        const u = Math.max(clamp(this.aDrive / Math.max(0.5, mu * gH * rf), 0, 1), this.spin || 0);
+      if (D) {
+        const rf0 = 1 - S.frontFrac;
+        const rf = clamp(rf0 + (this.longAccel / gH) * (S.cgH / S.wheelbase), 0.15, 0.8);
+        const cap = Math.max(0.5, mu * gH * rf);
+        const uDrive = D.fwd ? 0 : Math.max(this.aDrive / cap, this.spin || 0, this.engBrake / cap);
+        const uBrake = (this.aBrake * (D.rearBrake ?? 0.3)) / cap;
+        const u = clamp(Math.max(uDrive, uBrake), 0, 1);
         const rearCap = Math.sqrt(Math.max(0.05, 1 - u * u)); // lo que les queda para el costado
         const latUse = Math.abs(this.yawRate * vF) / Math.max(0.5, mu * gH);
-        rearOver = clamp((latUse - rearCap) / 0.4, 0, 1) * clamp((Math.abs(vF) - 3) / 5, 0, 1);
+        const rearUse = (latUse * rf0) / rf; // lo que les toca sostener, sobre la carga que tienen
+        rearOver = clamp((rearUse - rearCap) / 0.4, 0, 1) * clamp((Math.abs(vF) - 3) / 5, 0, 1);
       }
       this.rearOver += (rearOver - (this.rearOver || 0)) * Math.min(1, dt * 6); // la cola sale y vuelve de a poco
       const flatMax = Math.max(...this.flat), flatSum = this.flat[0] + this.flat[1] + this.flat[2] + this.flat[3];
-      const grip = (inp.handbrake ? (D ? 1.2 : 1.5) : S.grip * (D && this.liftT > 0 ? 0.5 : 1)) * (0.7 + 0.3 * road) * (1 - 0.3 * this.damage.susp) * (1 - 0.3 * flatMax) * wetK * lf * (1 - 0.5 * (this.rearOver || 0));
+      const grip = (inp.handbrake ? (D ? 1.2 : 1.5) : S.grip) * (0.7 + 0.3 * road) * (1 - 0.3 * this.damage.susp) * (1 - 0.3 * flatMax) * wetK * lf * (1 - 0.5 * (this.rearOver || 0));
       // cubiertas pinchadas: frenan (se arrastran) y tiran el auto hacia su lado
       if (flatSum > 0) vF -= Math.sign(vF) * Math.min(Math.abs(vF), flatSum * 0.9 * dt);
       const vRbefore = vR;
@@ -719,16 +721,14 @@ export class CarSim {
         let lim = (mu * gH * n.y) / Math.max(speed, 1);
         if (D.fwd) {
           // Acelerando a fondo en curva, las ruedas delanteras gastan agarre en traccionar: se abre más.
-          const use = clamp(this.aDrive / Math.max(0.5, mu * gH * S.frontFrac), 0, 1);
+          // (y un rebaje brusco que las hace patinar: la trompa se va derecho)
+          const use = Math.max(clamp(this.aDrive / Math.max(0.5, mu * gH * S.frontFrac), 0, 1), this.spin || 0);
           lim *= Math.sqrt(Math.max(0.3, 1 - use * use));
-        } else {
-          // Tracción trasera: sin agarre atrás la cola se cruza (sobreviraje de potencia); se corrige
-          // contravolanteando o levantando el pie.
-          const over = this.rearOver || 0;
-          target *= 1 + 0.7 * over;
-          lim *= 1 + 0.9 * over;
         }
-        if (this.liftT > 0) lim *= 1.2; // la cola acompaña
+        // Sin agarre atrás la cola se cruza; se corrige contravolanteando o con el acelerador.
+        const over = this.rearOver || 0;
+        target *= 1 + 0.7 * over;
+        lim *= 1 + 0.9 * over;
         // Freno de mano: las traseras se traban y la cola sale; el giro ya no lo limita el agarre de adelante.
         if (inp.handbrake) lim *= 3;
         target = clamp(target, -lim, lim) * (inp.handbrake ? 1.6 : 1);
@@ -738,10 +738,11 @@ export class CarSim {
         const lim = (inp.handbrake ? 34 : 19.5) / Math.max(speed, 1);
         target = clamp(target, -lim, lim) * (inp.handbrake ? 1.35 : 1);
       }
-      // Con un costado golpeado (tren delantero torcido) el auto tira hacia ese lado.
-      target += (this.damage.left - this.damage.right) * 0.2 * Math.min(1, speed / 15) * Math.sign(vF);
-      // pinchada de un lado: tira hacia ese lado (ruedas 1 y 3 son las izquierdas)
-      target += (this.flat[1] + this.flat[3] - this.flat[0] - this.flat[2]) * 0.18 * Math.min(1, speed / 12) * Math.sign(vF);
+      // Tren delantero desalineado por un golpe de costado, o una rueda pinchada (frena más de un lado):
+      // es como llevar el volante un poco torcido. Entra por la misma geometría de la dirección, así
+      // que tira poco y se corrige con una mano (un golpe fuerte: ~0,5° de convergencia).
+      const pull = (this.damage.left - this.damage.right) * 0.009 + (this.flat[1] + this.flat[3] - this.flat[0] - this.flat[2]) * 0.02;
+      if (pull) target += (vF * Math.tan(pull) * Math.min(1, speed / 8)) / (S.wheelbase + (S.understeer ?? 0.006) * vF * vF);
       // Autocorrección muy ligera: sin tocar el volante, endereza hacia la dirección de la ruta.
       if (this.assist && this.track && Math.abs(inp.steer) < 0.05 && vF > 8) {
         const q = this.track.nearest(pos.x, pos.z, 14);
@@ -797,17 +798,18 @@ export class CarSim {
     if (this.gear === 0 || !this.engineOn) { // punto muerto (o motor apagado): no empuja ni frena con el motor
       if (this.engineOn) this.updateRpmFree(dt, inp, 6);
       this.fuelFlow = this.engineOn ? 0.9 * (this.rpm / D.idle) ** 0.7 * (inp.throttle > 0 ? 2 : 1) : 0;
-      this.aDrive = 0;
+      this.aDrive = 0; this.engBrake = 0; this.syncing = false;
       const bk = this.manual ? (inp.pedal ?? inp.brake) : inp.brake;
       const aN = bk > 0 && Math.abs(vF) > 0.3 ? bk * D.brakeMu * (mu / S.latMu) * gH * lf * this.brakeFade : 0;
+      this.aBrake = aN;
       this.brakeP = S.mass * aN * Math.abs(vF);
       return -Math.sign(vF) * aN;
     }
     if (this.gear >= 1 && !this.manual) {
       const gr = D.gears, rpmAt = (g) => wheelRpm * gr[g - 1] * D.final;
       if (this.shiftT <= 0) {
-        if (this.gear < gr.length && rpmAt(this.gear) > D.upshift && vF > 0) { this.gear++; this.shiftT = D.shiftTime; }
-        else if (this.gear > 1 && rpmAt(this.gear) < D.downshift && rpmAt(this.gear - 1) < D.upshift - 400) { this.gear--; this.shiftT = D.shiftTime * 0.7; }
+        if (this.gear < gr.length && rpmAt(this.gear) > D.upshift && vF > 0) { this.gear++; this.shiftT = D.shiftTime; this.syncing = true; }
+        else if (this.gear > 1 && rpmAt(this.gear) < D.downshift && rpmAt(this.gear - 1) < D.upshift - 400) { this.gear--; this.shiftT = D.shiftTime * 0.7; this.syncing = true; }
       }
     }
     const ratio = (this.gear === -1 ? D.reverseRatio : D.gears[this.gear - 1]) * D.final;
@@ -817,10 +819,38 @@ export class CarSim {
     // (en manual el embrague lo maneja solo: patina en cualquier marcha hasta que el motor tira)
     if (this.gear === 1 || this.gear === -1 || this.manual) rpm = Math.max(rpm, D.idle + (D.launch - D.idle) * pedal);
     rpm = Math.max(rpm, D.idle);
-    if (this.shiftT > 0) rpm = Math.max(D.idle, this.rpm - 2500 * dt); // embragando: cae
-    this.rpm += (rpm - this.rpm) * Math.min(1, dt * 15);
+    // embragando: sin acelerar el motor cae; con un toque de acelerador sube (punta-taco)
+    const shifting = this.shiftT > 0;
+    if (shifting) this.rpm = rpm = pedal > 0.05 ? Math.min(D.redline, this.rpm + 9000 * pedal * dt) : Math.max(D.idle, this.rpm - 2500 * dt);
     let a = 0, Tm = 0;
     this.spin = 0;
+    // Al soltar el embrague después de un cambio, el motor tiene que ponerse en las vueltas nuevas: su
+    // inercia la llevan (o la frenan) las ruedas motrices. Rebajando sin igualar vueltas eso retiene
+    // al auto de golpe y, si pasa el agarre, las ruedas patinan hasta que el motor alcanza.
+    let synced = false;
+    if (this.syncing && this.shiftT <= 0 && this.gear >= 1) {
+      const mis = rpm - this.rpm;
+      // (subiendo de marcha el motor baja de vueltas solo y lo que sobra se va en calor en el embrague)
+      if (mis < 150 || Math.abs(vF) < 2) this.syncing = false;
+      else {
+        const Ie = 0.5 * (D.inertia ?? 0.0025) * S.mass * S.wheelR * S.wheelR; // kg·m²: motor y volante (sin las ruedas, ~la mitad)
+        const k = (D.eff * ratio) / (S.wheelR * S.mass); // de torque en el motor a aceleración del auto
+        let dRpm = mis * Math.min(1, dt / 0.25); // el embrague agarra en ~1/4 s
+        let aS = ((Ie * dRpm * TAU2) / 60 / dt) * k; // > 0: el auto retiene
+        const lt = (this.longAccel / gH) * (S.cgH / S.wheelbase);
+        const aMax = mu * gH * clamp(D.fwd ? S.frontFrac + lt : 1 - S.frontFrac - lt, 0.15, 0.85) * lf;
+        if (Math.abs(aS) > aMax) {
+          this.spin = clamp((Math.abs(aS) - aMax) / aMax, 0, 1); // patinan (o se traban un instante)
+          aS = Math.sign(aS) * aMax;
+          dRpm = ((aS / k) * dt * 60) / TAU2 / Ie;
+        }
+        this.rpm += dRpm;
+        a -= Math.sign(vF) * aS;
+        this.engBrake = Math.max(0, aS);
+        synced = true;
+      }
+    }
+    if (!synced) { if (!shifting) this.rpm += (rpm - this.rpm) * Math.min(1, dt * 15); this.engBrake = 0; }
     if (this.shiftT <= 0 && pedal > 0 && rpm < D.redline + 100) {
       const T = (Tm = torqueAt(D.torque, rpm) * pedal * (1 - 0.35 * this.damageTotal) * (this.misfire ?? 1));
       const rotF = 1.04 + (D.inertia ?? 0.0025) * ratio * ratio; // inercia del motor, la caja y las ruedas
@@ -843,14 +873,16 @@ export class CarSim {
     // 1,4 l), multiplicado por la relación de la marcha: en 2ª retiene el triple que en 4ª.
     if (!pedal && this.gear !== 0 && Math.abs(vF) > 1 && this.shiftT <= 0) {
       const Tb = (D.dragTorque ?? 15) + (D.dragPerRpm ?? 0.004) * this.rpm;
-      a -= Math.sign(vF) * (Tb * ratio * D.eff) / (S.wheelR * S.mass * (1.04 + 0.0025 * ratio * ratio)) * lf;
+      const aE = (Tb * ratio * D.eff) / (S.wheelR * S.mass * (1.04 + 0.0025 * ratio * ratio)) * lf;
+      a -= Math.sign(vF) * aE;
+      this.engBrake += aE;
     }
     // Frenos (discos adelante, tambores atrás, sin ABS): todo el agarre del suelo
     // Recalentados (más de ~300 °C) las pastillas pierden rozamiento: frenan cada vez menos.
     const brakeIn = this.manual ? (inp.pedal ?? inp.brake) : this.gear === -1 ? Math.max(inp.throttle, inp.noReverse ? inp.brake : 0) : inp.brake;
-    this.brakeP = 0;
+    this.brakeP = 0; this.aBrake = 0;
     if (brakeIn > 0 && Math.abs(vF) > 0.3) {
-      const aB = brakeIn * D.brakeMu * (mu / S.latMu) * gH * lf * this.brakeFade;
+      const aB = (this.aBrake = brakeIn * D.brakeMu * (mu / S.latMu) * gH * lf * this.brakeFade);
       a -= Math.sign(vF) * aB;
       this.brakeP = S.mass * aB * Math.abs(vF); // lo que se vuelve calor en los frenos
     }
@@ -884,6 +916,7 @@ export class CarSim {
     }
     this.gear = g;
     this.shiftT = g === 0 ? 0 : D.shiftTime * 0.6;
+    this.syncing = g >= 1;
     return true;
   }
 
