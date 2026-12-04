@@ -169,7 +169,7 @@ export class CarSim {
     if (k < 0) return 'noflat';
     if (!this.spare) return 'nospare';
     if (Math.abs(this.forwardSpeed) > 1 || this.overState !== 'ok') return 'moving';
-    this.changing = SPARE_TIME; this.changeWheel = k;
+    this.changing = SPARE_TIME; this.changeWheel = k; this.changeTotal = SPARE_TIME;
     return 'start';
   }
 
@@ -182,8 +182,15 @@ export class CarSim {
     if (!this.water) return 'nowater';
     if (this.temp < 100 && this.coolant > 0.95) return 'cold';
     if (Math.abs(this.forwardSpeed) > 1 || this.overState !== 'ok') return 'moving';
-    this.watering = WATER_TIME;
+    this.watering = WATER_TIME; this.waterTotal = WATER_TIME;
     return 'start';
+  }
+
+  /** Qué está haciendo el piloto afuera (para el dibujo, la red y la repetición): [tipo, avance, rueda]. */
+  get service() {
+    if (this.changing > 0) return [1, 1 - this.changing / (this.changeTotal || SPARE_TIME), this.changeWheel];
+    if (this.watering > 0) return [2, 1 - this.watering / (this.waterTotal || WATER_TIME), 0];
+    return null;
   }
 
   updateMechanics(dt) {

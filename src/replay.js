@@ -28,7 +28,7 @@ export class ReplayRecorder {
       const k = c.car;
       e.frames.push({
         t, p: [k.pos.x, k.pos.y, k.pos.z], v: [k.vel.x, k.vel.y, k.vel.z], y: k.yaw, st: k.steer || 0,
-        ro: k.roll || 0, os: k.overState || 'ok', li: c.lamps, dm: { ...k.damage }, fl: c.flat ? c.flat.slice() : [0, 0, 0, 0],
+        ro: k.roll || 0, os: k.overState || 'ok', li: c.lamps, dm: { ...k.damage }, fl: c.flat ? c.flat.slice() : [0, 0, 0, 0], sv: k.service ? k.service.slice() : null,
       });
       if (e.frames.length > 15 * 60 * 40) e.frames.shift(); // tope: 40 minutos
     }
@@ -59,6 +59,7 @@ export function sampleCar(entry, t, rc, cur, dt) {
   rc.overState = a.os;
   rc.lamps = a.li;
   rc.flat = a.fl;
+  rc.service = a.sv && b.sv && a.sv[0] === b.sv[0] ? [a.sv[0], a.sv[1] + (b.sv[1] - a.sv[1]) * u, a.sv[2]] : a.sv || null;
   Object.assign(rc.damage, a.dm);
   rc.contact = true;
   rc.forwardSpeed = rc.vel.x * Math.sin(rc.yaw) + rc.vel.z * Math.cos(rc.yaw);

@@ -23,6 +23,7 @@ Leé esto primero si venís a continuar el trabajo. Actualizalo al terminar cada
   - `temp-check.mjs`: temperatura del motor.
   - `alt-check.mjs`: la altura (0–100, máxima, subida al 8 %, temperatura) a 0, 2.200 y 3.322 m.
   - `hydro-check.mjs`: hidroplaneo con un charco de un solo lado y de lado a lado, a varias velocidades.
+  - `crowd-check.mjs`: el público con autos que pasan, se salen hacia la gente o vienen de a tres.
   - `roll-check.mjs`: vuelcos con freno de mano y derrapando de costado en cada suelo.
   - `cuesta-bot.mjs`: piloto automático con la física del juego; se usa desde la consola del navegador con la pista cargada (`(await import('/tools/cuesta-bot.mjs')).run(__game.W, 'p504')`). Tiempos en la Cuesta completa (2026-12-04): R12 ~22:50, 504 ~22:00 (descontando dos trabadas del piloto contra pircas en el km 6,9 y el 23,45).
   - `lift-check.mjs`: en curva cerca del límite (`GRIP=0.95`), qué hace la cola al seguir acelerando, levantar el pie o frenar; y rebajes a lo bruto vs con punta-taco.
@@ -67,6 +68,7 @@ Le gustaron (hacer primero):
 2. ✔ (hecho, falta que lo pruebe el usuario) Charcos en `src/puddles.js`: en los bajos del perfil, adentro de las curvas y en manchas sueltas, sólo en asfalto, dentro del camino. `filmAt(x, z)` da los mm de agua; `sim.waterFilm` lo usa por rueda. Cada cubierta flota según la profundidad (desde ~1 mm) y la velocidad (fórmula de la NASA, ~85 km/h con 180 kPa): adelante flotando el volante no hace nada, atrás la cola se va, y el agua frena cada rueda (un charco de un lado tira hacia ese lado, ~2° en 20 m a 95 km/h). Se ven como un brillo claro (de noche oscuro) y las ruedas levantan agua. Prueba: `tools/hydro-check.mjs`. En la Cuesta km 0–5 hay 12 charcos.
    Pedido original — **Hidroplaneo:** con lluvia fuerte, en asfalto, a más de ~90 km/h una rueda flota sobre el agua y el auto tira para ese lado. Que dependa de la velocidad, del agua en el camino (`sim.wet`) y de cada rueda.
 3. ✔ (hecho, falta que lo pruebe el usuario) `src/crowd.js`: grupos de 4 a 9 personas en curvas de más de ~50° (cada ~200 m como mínimo, no en todas), 3/4 del lado de afuera, a 3–7 m del borde, nunca en barrancos (±2,5 m de la altura del camino). Igual en toda la sala (pista + `raceSeed`). Miran la trayectoria de cada auto 1,6 s adelante (propio, de la sala, automático y en la repetición): si va a pasar a menos de ~4,5 m, corren de costado; si igual se acerca, se tiran. No hay choque con la gente. Saludan con los brazos y saltan cuando pasa un auto. Cuesta km 0–5: 31 personas; tirando el auto derecho a 80 km/h, nadie queda a menos de 6 m.
+   Arreglo (el usuario vio gente corriendo al camino y autos que la pisaban): ahora escapan siempre hacia afuera del camino (y a lo largo, lejos de donde pasa el auto), sumando el escape de todos los autos que vienen (pesa más el que llega antes); a último momento se tiran de costado a la trayectoria; y nunca quedan a menos de 1,45 m del eje de una carrocería. Prueba: `tools/crowd-check.mjs` (12 casos, incluidos tres autos seguidos: nadie pisa el camino, lo más cerca 2,8 m).
    Pedido original — **Público en las curvas:** gente en las horquillas que se corre si te abrís. Que no sea macabro: siempre llegan a correrse. En multijugador, igual para todos (como los animales: semilla común).
 4. ✔ (hecho, falta que lo pruebe el usuario) `DustCloud` en effects.js: vive de 15 a 45 s según la tierra (arena y tierra suelta, más), se abre y se ralea (el mismo polvo en más aire: alfa × (tamaño inicial/tamaño)^1,5), sube 2 s y después se asienta sin pasar el piso. 1.400 partículas. La brisa sale de `raceSeed` y la hora de carrera: igual para toda la sala. De paso: el automático se caía en pistas sin `surfaceAt` (el desierto) y no aparecía.
    Pedido original — **Polvo que queda flotando:** el polvo del de adelante ya existe (`DustCloud`, ítem 2 del plan anterior). Lo nuevo: que quede suspendido más tiempo, que lo mueva el viento y que se asiente de a poco, así pasar a alguien depende de cuánto polvo levanta.
@@ -83,7 +85,7 @@ Pueden ser (después de las de arriba):
 
 Descartada: largadas escalonadas en multijugador ("la idea es que los otros estén ahí").
 
-Otros pendientes de antes: animación del cambio de rueda (y del bidón), faros de los autos de los otros jugadores, mejorar la línea del automático (se traba contra pircas en el km 6,9 y el 23,45 de la Cuesta), Yaguareté y Colorados.
+Otros pendientes de antes: faros de los autos de los otros jugadores, mejorar la línea del automático (se traba contra pircas en el km 6,9 y el 23,45 de la Cuesta), Yaguareté y Colorados.
 
 ## Plan en curso (pedido el 2026-12-04)
 
@@ -111,7 +113,8 @@ Hecho, falta que el usuario lo pruebe y diga qué le parece:
 19. Vuelco: el suelo blando "ara" (`DIG`, en g) y esa fuerza entra al rolido con la gravedad en contra; antes se sumaba un giro directo y volcaba igual en cualquier tierra. Camino compactado y ripio ya no vuelcan con freno de mano; tierra suelta y arena sí, cruzado y rápido.
 20. Correr contra el automático (opción del menú, sólo práctica): `src/bot.js` maneja el mismo auto con la misma física, como fantasma (no choca). Tablero: "Automático adelante/atrás: x s" en tramos; en circuitos, en qué vuelta va. Su tiempo sale en los resultados.
 21. Bidón de agua (tecla O, parado): en 8 s baja el motor recalentado a ~86 °C y rellena el radiador. Uno por carrera, se recarga en boxes. Sin bidón, enfriar solo tarda ~45 s (~3 min con el radiador roto).
-    - Pendiente: animación del cambio de rueda (y quizás la del bidón).
+    - Animaciones (`updateService` en carView; `sim.service` = [tipo, avance, rueda]): el piloto se baja por su puerta y rodea el auto por la trompa o la cola si hace falta. Rueda: se agacha, el gato levanta esa esquina (la diagonal queda apoyada), la pinchada sale y queda acostada en el piso, entra el auxilio, baja y vuelve. Bidón: va adelante, lo levanta y lo inclina, sale vapor del capó. Viaja por la red (`sv` en el mensaje `s`) y se graba en la repetición.
+22. Volante: la inclinación estaba al revés en los dos autos (arriba del aro hacia el piloto). Ahora `COLUMN_TILT` = +0,42 y la columna va dentro de la geometría del volante, en su eje, desde atrás de la maza hacia el tablero (antes era un tubo aparte que asomaba abajo del centro).
 18. 504 de frente: cabina que se angosta hacia el techo (`taper` en p504Model), trompa del color del auto, faros más altos, giros abajo de los faros.
 
 El usuario probó el 504 y dice que se maneja muy bien (2026-12-04). Trompa alta de 1,4° (`rake` en MODELS de carView), medida en fotos.

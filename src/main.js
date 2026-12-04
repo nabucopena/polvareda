@@ -1951,6 +1951,8 @@ function frame(now) {
   if (sim.waterDone) { toast('Motor frío: ya podés arrancar' + (sim.leakCoolant > 0 ? ' (el radiador sigue perdiendo)' : '')); sim.waterDone = false; }
   if (sim.spareDone) { toast('Auxilio puesto. Si pinchás otra, vas así hasta boxes'); sim.spareDone = false; }
   // radiador roto y caliente: sale vapor del capó
+  // echándole agua al motor caliente: vapor que sube del capó
+  if (view?.pourPoint(_hood) && Math.random() < 0.3) splash.emit(_hood, (Math.random() - 0.5) * 0.5, 0.9 + Math.random() * 0.6, (Math.random() - 0.5) * 0.5, 0.45 + Math.random() * 0.3, 1.1);
   if (sim.leakCoolant > 0 && sim.temp > 96 && view) {
     _hood.set(...(view.spec.hood || [0, 1.7, 1.9])).applyMatrix4(view.root.matrixWorld);
     if (Math.random() < Math.min(1, (sim.temp - 96) / 15) * 0.8) splash.emit(_hood, sim.vel.x * 0.3, 1.4, sim.vel.z * 0.3, 0.7, 1.8);

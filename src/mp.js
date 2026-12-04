@@ -98,6 +98,8 @@ export class RemoteCar {
       // segundo plano no pasa)
       if (this.lamps.horn !== !!this.hornWas) { this.hornWas = this.lamps.horn; this.onHorn?.(this.lamps.horn); }
     }
+    // el piloto afuera: cambiando una rueda o echándole agua al motor
+    this.service = Array.isArray(m.sv) && m.sv.length === 3 && (m.sv[0] === 1 || m.sv[0] === 2) ? [m.sv[0], Math.min(1, Math.max(0, +m.sv[1] || 0)), (m.sv[2] | 0) & 3] : null;
     if (Array.isArray(m.dm) && m.dm.length === 5) {
       const [f, r, l, rt, su] = m.dm.map((v) => (Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : 0));
       Object.assign(this.damage, { front: f, rear: r, left: l, right: rt, susp: su });
@@ -198,7 +200,7 @@ export class Session {
     if (m.t === 'ping' && Number.isFinite(m.c)) { h.send(id, { t: 'pong', c: m.c, h: performance.now() }); return; }
     if (m.t === 'car') { p.car = okCar(m.car); this.broadcastLobby(); return; }
     if (m.t === 's' && ok3(m.p) && ok3(m.v)) {
-      const out = { t: 's', id, p: m.p, v: m.v, y: num(m.y), st: num(m.st), pr: num(m.pr), dm: Array.isArray(m.dm) ? m.dm.slice(0, 5).map(num) : undefined, ro: Array.isArray(m.ro) ? m.ro.slice(0, 3).map(num) : undefined, li: num(m.li) };
+      const out = { t: 's', id, p: m.p, v: m.v, y: num(m.y), st: num(m.st), pr: num(m.pr), dm: Array.isArray(m.dm) ? m.dm.slice(0, 5).map(num) : undefined, ro: Array.isArray(m.ro) ? m.ro.slice(0, 3).map(num) : undefined, li: num(m.li), sv: Array.isArray(m.sv) ? m.sv.slice(0, 3).map(num) : undefined };
       p.progress = out.pr;
       this.onPlayerState?.(id, out);
       h.broadcast(out, id);
@@ -372,6 +374,7 @@ export class Session {
       // + 128 bocina, + 256 × limpiaparabrisas (0–2), + 1024 × ruedas pinchadas (un bit por rueda)
       li: (sim.lights || 0) + (sim.highBeam ? 4 : 0) + (sim.braking ? 8 : 0) + (sim.reversing ? 16 : 0) + (sim.sigBits || 0) * 32
         + (sim.hornOn ? 128 : 0) + (sim.wiperMode || 0) * 256 + (sim.flat || []).reduce((b, f, k) => b + (f > 0.3 ? 1024 << k : 0), 0),
+      sv: sim.service ? sim.service.map((v) => Math.round(v * 100) / 100) : undefined, // cambiando la rueda o echando agua
     };
     if (this.isHost) this.net.broadcast({ ...msg, id: 'host' });
     else this.net.send(msg);

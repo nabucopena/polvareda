@@ -10,7 +10,7 @@ const SHIRTS = [0xc0392b, 0x2e86c1, 0xf1c40f, 0x27ae60, 0xe67e22, 0xecf0f1, 0x8e
 const PANTS = [0x2c3e50, 0x34495e, 0x5d4e37, 0x1b2631, 0x6e6255, 0x283747];
 const SKIN = [0xe0b48a, 0xc68e5e, 0xa8714a, 0x8d5a36, 0xf0c8a0];
 const HATS = [0xf4f1ea, 0xc0392b, 0x1f3a93, 0x2c2c2c, 0xd9c08a];
-const RUN = 5.5, WALK = 1.1, LOOK = 1.6, SAFE = 4.5;
+const RUN = 5.5, WALK = 1.1, LOOK = 1.8, SAFE = 4.5, DIVE = 7;
 
 function buildPerson(rnd) {
   const g = new THREE.Group();
@@ -95,7 +95,7 @@ export class Crowd {
         const dh = terrain.heightAt(hx, hz) - track.h[j];
         if (Math.abs(dh) > 2.5) continue;
         this.people.push({
-          hx, hz, x: hx, z: hz, nx: track.tz[j] * Math.sign(s), nz: -track.tx[j] * Math.sign(s), // hacia afuera del camino
+          hx, hz, x: hx, z: hz, nx: track.tz[j] * Math.sign(s), nz: -track.tx[j] * Math.sign(s), ax: track.tx[j], az: track.tz[j], // hacia afuera del camino y a lo largo
           face: Math.atan2(-track.tz[j] * Math.sign(s), track.tx[j] * Math.sign(s)), // mirando al camino
           yaw: 0, state: 'idle', tx: 0, tz: 0, scared: 0, cheer: 0, phase: rnd() * 6, seed: rnd() * 1e9 | 0, mesh: null,
         });
@@ -116,34 +116,54 @@ export class Crowd {
         p.mesh = buildPerson(r); this.scene.add(p.mesh.group);
       } else if (dc > 340 && p.mesh) this.drop(p);
       if (dc > 400) continue; // lejos de la cámara no pasa nada que se vea
-      // ¿algún auto viene hacia acá?
-      let threat = null, near = Infinity;
+      // ¿algún auto viene hacia acá? Se suma el escape de cada uno (más el que llega antes)
+      let ex = 0, ez = 0, threat = false, dive = null, near = Infinity;
       for (const c of cars) {
         const vx = c.vel.x, vz = c.vel.z, v = Math.hypot(vx, vz);
         const rx = p.x - c.pos.x, rz = p.z - c.pos.z, d = Math.hypot(rx, rz);
         near = Math.min(near, d);
-        if (v < 4 || d > 80) continue;
+        if (v < 4 || d > 90) continue;
         const tc = Math.max(0, Math.min(LOOK, (rx * vx + rz * vz) / (v * v))); // cuándo pasa más cerca
-        const mx = c.pos.x + vx * tc - p.x, mz = c.pos.z + vz * tc - p.z, md = Math.hypot(mx, mz);
-        if (md < SAFE + v * 0.05 && (!threat || tc < threat.tc)) threat = { tc, vx: vx / v, vz: vz / v, mx, mz, d };
+        const mx = p.x - (c.pos.x + vx * tc), mz = p.z - (c.pos.z + vz * tc), md = Math.hypot(mx, mz); // del paso más cerca hacia mí
+        if (md > SAFE + v * 0.06) continue;
+        threat = true;
+        // a último momento: tirarse de costado a la trayectoria, para el lado que más lo aleja
+        if (tc < 0.7 && md < 3 && (!dive || tc < dive.tc)) {
+          let px = -vz / v, pz = vx / v;
+          if (px * mx + pz * mz < 0) { px = -px; pz = -pz; }
+          dive = { tc, x: px, z: pz };
+        }
+        // si no: hacia afuera del camino, corriéndose a lo largo para el lado contrario al auto
+        const along = Math.sign(mx * p.ax + mz * p.az) || 1;
+        const w = 1 / (tc + 0.3);
+        ex += (p.nx + p.ax * along * 0.6) * w; ez += (p.nz + p.az * along * 0.6) * w;
       }
       if (near < 30) p.cheer = Math.min(1, p.cheer + dt * 3); else p.cheer = Math.max(0, p.cheer - dt);
-      if (threat) {
-        // escapar de costado a la trayectoria, para el lado donde no va a pasar el auto
-        let ex = -threat.vz, ez = threat.vx;
-        if (ex * -threat.mx + ez * -threat.mz < 0) { ex = -ex; ez = -ez; }
-        if (p.state !== 'run' || p.scared < 0.5) { p.tx = p.x + ex * 9; p.tz = p.z + ez * 9; }
-        p.state = 'run'; p.scared = 3;
-        if (threat.d < 3.2) { p.x += ex * Math.min(1.5, 9 * dt); p.z += ez * Math.min(1.5, 9 * dt); } // se tira a un costado
-      }
       let speed = 0;
-      if (p.state === 'run') {
+      if (dive) {
+        p.x += dive.x * DIVE * dt; p.z += dive.z * DIVE * dt; speed = DIVE;
+        p.tx = p.x + dive.x * 2; p.tz = p.z + dive.z * 2;
+        p.state = 'run'; p.scared = 3;
+      } else if (threat) {
+        const L = Math.hypot(ex, ez) || 1;
+        p.tx = p.x + (ex / L) * 6; p.tz = p.z + (ez / L) * 6; // se va recalculando con cada auto
+        p.state = 'run'; p.scared = 3;
+      }
+      if (!dive && p.state === 'run') {
         p.scared -= dt;
         speed = this.moveTo(p, p.tx, p.tz, RUN, dt);
         if (p.scared <= 0 && !threat) p.state = 'back';
       } else if (p.state === 'back') {
         speed = this.moveTo(p, p.hx, p.hz, WALK, dt);
         if (Math.hypot(p.x - p.hx, p.z - p.hz) < 0.2) p.state = 'idle';
+      }
+      // nunca adentro de un auto: si igual quedó pegado, se corre lo justo
+      for (const c of cars) {
+        const fx = Math.sin(c.yaw), fz = Math.cos(c.yaw);
+        const rx = p.x - c.pos.x, rz = p.z - c.pos.z;
+        const u = Math.max(-2.2, Math.min(2.2, rx * fx + rz * fz)); // a lo largo de la carrocería
+        const qx = rx - fx * u, qz = rz - fz * u, q = Math.hypot(qx, qz);
+        if (q < 1.45) { const k = (1.45 - q) / (q || 1); p.x += (q ? qx : -fz) * k; p.z += (q ? qz : fx) * k; }
       }
       if (!p.mesh) continue;
       // dibujo

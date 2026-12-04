@@ -179,7 +179,6 @@ export function p504Body(paint) {
   for (const dx of [-0.08, 0.08]) part(p, new THREE.CylinderGeometry(0.056, 0.056, 0.022, 16).rotateX(Math.PI / 2 - 0.36), 0x2a2827, 0.37 + dx, 0.915, 0.126); // biseles de los relojes
   part(p, B(0.3, 0.12, 0.05), 0x242120, -0.05, 0.82, 0.13); // consola de la radio (sin radio, con tapa) y la calefacción
   part(p, B(0.18, 0.03, 0.03), 0x3a3634, -0.05, 0.85, 0.105);
-  { const col = new THREE.CylinderGeometry(0.028, 0.034, 0.42, 6); col.rotateX(Math.PI / 2 - 0.42 + Math.PI); part(p, col, 0x1a1817, 0.37, 0.82, 0.13); } // columna
   slab(p, [0.19, 1.395], [-1.3, 1.415], CX * 2 - 0.06, 0.012, LINER); // tapizado del techo
   part(p, B(CX * 2 - 0.02, 0.07, 0.09), LINER, 0, 1.39, 0.15); // travesaño del techo
   for (const x of [0.37, -0.37]) { const v = B(0.42, 0.015, 0.17); v.rotateX(0.25); part(p, v, LINER, x, 1.375, 0.07); } // parasoles
@@ -210,6 +209,8 @@ export function p504SteeringWheel() {
   part(p, new THREE.TorusGeometry(0.195, 0.015, 5, 20), 0x1a1817);
   for (const s of [-1, 1]) { const g = B(0.15, 0.03, 0.018); g.rotateZ(s * -0.32); part(p, g, 0x1a1817, s * 0.105, -0.03, 0); }
   part(p, B(0.12, 0.085, 0.045), 0x242120, 0, -0.01, 0);
+  // columna de dirección: sale de atrás de la maza, en el mismo eje, hasta abajo del tablero (gira con el volante, pero es redonda)
+  part(p, new THREE.CylinderGeometry(0.024, 0.03, 0.34, 12).rotateX(Math.PI / 2), 0x1a1817, 0, -0.015, 0.19);
   return mergeGeometries(p);
 }
 
@@ -237,7 +238,7 @@ export function p504GearLever() {
 }
 export const P504_LEVER_BASE = [0.04, 0.53, -0.12];
 export const p504Arm = r12Arm, p504Hand = r12Hand;
-export const P504_WHEEL_HUB = [0.37, 0.9, -0.06], P504_COLUMN_TILT = -0.42;
+export const P504_WHEEL_HUB = [0.37, 0.9, -0.06], P504_COLUMN_TILT = 0.42; // el aro con la parte de arriba más lejos y la columna bajando al tablero
 
 export function p504Glass() {
   const p = [];

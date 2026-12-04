@@ -135,7 +135,6 @@ export function r12Body(paint) {
   part(p, B(CX * 2 - 0.06, 0.12, 0.4), DASH, 0, 0.88, 0.22); // tablero
   part(p, B(0.36, 0.07, 0.1), DASH, 0.36, 0.955, 0.07); // capelina de los relojes
   for (const dx of [-0.075, 0.075]) part(p, new THREE.CylinderGeometry(0.047, 0.047, 0.02, 14).rotateX(Math.PI / 2 - 0.36), CHROME, 0.36 + dx, 0.915, 0.025); // aros de los relojes (las caras van aparte: se iluminan)
-  { const col = new THREE.CylinderGeometry(0.025, 0.03, 0.4, 6); col.rotateX(Math.PI / 2 - 0.42 + Math.PI); part(p, col, 0x1a1817, 0.36, 0.83, 0.02); } // columna
   part(p, B(CX * 2 - 0.02, 0.07, 0.09), 0xb3a996, 0, 1.36, -0.2); // travesaño del techo sobre el parabrisas
   for (const x of [0.36, -0.36]) { const v = B(0.4, 0.015, 0.17); v.rotateX(0.25); part(p, v, LINER, x, 1.34, -0.12); } // parasoles
   part(p, B(0.02, 0.05, 0.02), BLACK, 0, 1.335, -0.13); // pie del espejo (el espejo va aparte: refleja)
@@ -162,6 +161,8 @@ export function r12SteeringWheel() {
   part(p, new THREE.TorusGeometry(0.185, 0.017, 5, 18), 0x1a1817);
   for (const s of [-1, 1]) { const g = B(0.17, 0.028, 0.018); g.rotateZ(s * -0.18); part(p, g, 0x1a1817, s * 0.095, -0.015, 0); }
   part(p, new THREE.CylinderGeometry(0.045, 0.05, 0.04, 8).rotateX(Math.PI / 2), 0x242120);
+  // columna de dirección: sale de atrás de la maza, en el mismo eje, hasta abajo del tablero (gira con el volante, pero es redonda)
+  part(p, new THREE.CylinderGeometry(0.03, 0.036, 0.34, 12).rotateX(Math.PI / 2), 0x1a1817, 0, 0, 0.19);
   return mergeGeometries(p);
 }
 /**
@@ -238,7 +239,7 @@ export function r12Hand() {
   return mergeGeometries(p);
 }
 
-export const R12_WHEEL_HUB = [0.36, 0.9, -0.16], R12_COLUMN_TILT = -0.42;
+export const R12_WHEEL_HUB = [0.36, 0.9, -0.16], R12_COLUMN_TILT = 0.42; // el aro con la parte de arriba más lejos y la columna bajando al tablero
 
 /** Vidrios (malla aparte, semitransparente: desde la cabina se ve a través del parabrisas). */
 export function r12Glass() {

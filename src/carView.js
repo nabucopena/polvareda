@@ -97,6 +97,8 @@ function tube(list, a, b, r, hex, seg = 6) {
 }
 
 /** Placa plana entre dos puntos del perfil ([z, y]), con ancho en x. */
+const smooth01 = (u) => { const k = Math.min(1, Math.max(0, u)); return k * k * (3 - 2 * k); };
+
 function slab(list, [z1, y1], [z2, y2], width, thick, hex, x = 0, out = 0) {
   const dz = z2 - z1, dy = y2 - y1, len = Math.hypot(dz, dy);
   const nY = dz / len, nZ = -dy / len; // normal hacia "afuera"
@@ -503,6 +505,7 @@ export class CarView {
     shockMat ??= new THREE.MeshLambertMaterial({ color: 0xd9a21b });
     this.wheels = [];
     const wg = isR12 ? (sh.wheel ??= kit.wheel()) : getWheelGeo();
+    this.wheelGeoRef = wg; this.wheelMat = mat;
     const wx = isR12 ? spec.track : WX, wzF = isR12 ? spec.axleF : WZ, wzR = isR12 ? spec.axleR : WZ, wr = M.wheelR;
     for (const [x, z, front] of [[wx, wzF, true], [-wx, wzF, true], [wx, -wzR, false], [-wx, -wzR, false]]) {
       const pivot = new THREE.Group();
@@ -797,6 +800,19 @@ export class CarView {
       this._leanE.set(-(dm.front - dm.rear) * 0.05 - sag * 0.4, 0, (dm.right - dm.left) * 0.07 + sag * 0.5);
       root.quaternion.multiply(this._lean.setFromEuler(this._leanE));
     }
+    // --- Cambiando una rueda: el gato levanta esa esquina (la de la diagonal queda apoyada)
+    const svc = sim.service || null;
+    this.svc = svc;
+    if (svc && svc[0] === 1 && this.wheels.length === 4) {
+      const t = svc[1], w = this.wheels[(svc[2] | 0) ^ 1];
+      const L = 0.09 * smooth01((t - 0.25) / 0.1) * (1 - smooth01((t - 0.75) / 0.1));
+      if (L > 0) {
+        const halfT = Math.abs(w.attach.x), halfL = Math.max(0.5, (this.wheels[0].attach.z - this.wheels[2].attach.z) / 2);
+        this._leanE.set((-Math.sign(w.attach.z) * L) / (4 * halfL), 0, (Math.sign(w.attach.x) * L) / (4 * halfT));
+        root.quaternion.multiply(this._lean.setFromEuler(this._leanE));
+        root.position.y += L / 2;
+      }
+    }
     // --- Vuelco: rotar alrededor del eje longitudinal y levantar para que la parte más baja toque el suelo.
     const roll = sim.roll || 0;
     if (roll !== 0) {
@@ -857,7 +873,15 @@ export class CarView {
     // --- Ruedas: buscan el suelo; los amortiguadores se estiran entre rueda y chasis.
     this.wheels.forEach((w, i) => {
       const p = this._w.copy(w.attach).applyMatrix4(root.matrixWorld);
-      const flat = sim.flat ? sim.flat[i ^ 1] : 0; // (la física numera derecha/izquierda al revés)
+      let flat = sim.flat ? sim.flat[i ^ 1] : 0; // (la física numera derecha/izquierda al revés)
+      // cambio de rueda: la pinchada sale hacia afuera y entra el auxilio (sano)
+      let out = 0;
+      if (svc && svc[0] === 1 && ((svc[2] | 0) ^ 1) === i) {
+        const t = svc[1];
+        out = t < 0.5 ? 0.45 * smooth01((t - 0.35) / 0.13) : 0.45 * (1 - smooth01((t - 0.5) / 0.15));
+        if (t >= 0.5) flat = 0;
+      }
+      w.spinner.position.x = Math.sign(w.attach.x) * out;
       const ground = terrain.heightAt(p.x, p.z) + roughAt(p.x, p.z, sim.roughAmp) + this.M.wheelR - flat * (this.spec.flatDrop ?? 0.07);
       const target = Math.abs(roll) > 0.3 ? this.M.wheelMin : clamp((ground - p.y) / Math.max(up.y, 0.5), this.M.wheelMin, this.M.wheelMax); // volcado: ruedas colgando
       w.offset += (target - w.offset) * Math.min(1, dt * 22);
@@ -907,6 +931,9 @@ export class CarView {
    * el techo y lo empuja con las manos apoyadas, siguiéndolo mientras el auto se endereza.
    */
   updateDriver(sim, terrain, dt) {
+    if (this.updateService(sim, terrain, dt)) return;
+    if (this.oldWheel) this.oldWheel.visible = false;
+    if (this.can) this.can.visible = false;
     const st = sim.overState;
     const exiting = st === 'over' && sim.overTimer < 0.9;
     if (!exiting && st !== 'push') { if (this.driver) { this.driver.visible = false; this.driver.userData.wasVisible = false; } return; }
@@ -959,6 +986,116 @@ export class CarView {
     const aim = Math.atan2(P.y - shoulderY, Math.max(0.3, reach));
     const target = walk === 1 || crouch > 0 ? 1.2 : -aim - lean; // -x levanta los brazos
     U.arms.rotation.x += (target - U.arms.rotation.x) * Math.min(1, dt * 10);
+  }
+
+  /**
+   * El piloto afuera del auto: cambiando una rueda (se baja, va a la rueda, se agacha, el gato
+   * levanta, sale la pinchada y entra el auxilio, baja y vuelve) o echándole agua al motor con el
+   * bidón (va adelante del auto, echa el agua y vuelve). Devuelve si está afuera.
+   */
+  updateService(sim, terrain, dt) {
+    const svc = this.svc;
+    if (!svc) return false;
+    const kind = svc[0], t = svc[1];
+    const tire = kind === 1;
+    const P = tire ? [0.1, 0.25, 0.85, 0.97] : [0.08, 0.25, 0.85, 0.97]; // se baja · llega · termina · se sube
+    if (t >= P[3]) { if (this.driver) this.driver.visible = false; this.svcHide(); return true; }
+    if (!this.driver) { this.driver = makeDriver(this.suitColor); this.object.add(this.driver); }
+    const d = this.driver, U = d.userData;
+    d.visible = true;
+    // lugares, en coordenadas del auto (x + a la izquierda, z + adelante)
+    const side = Math.sign(this.spec.eye?.[0] || 0.36) || 1;
+    const door = [side * (this.M.halfW + 0.45), -0.2];
+    let spot, face;
+    if (tire) {
+      const w = this.wheels[(svc[2] | 0) ^ 1];
+      spot = [Math.sign(w.attach.x) * (Math.abs(w.attach.x) + 0.75), w.attach.z];
+      face = [-Math.sign(w.attach.x), 0];
+    } else {
+      spot = [side * 0.25, this.M.blob[1] / 2 + 0.45];
+      face = [0, -1];
+    }
+    // camino: si el lugar queda del otro lado o adelante, rodea el auto por la trompa o por la cola
+    const path = [door];
+    const endZ = this.M.blob[1] / 2 + 0.5, cornerX = this.M.halfW + 0.45;
+    if (Math.sign(spot[0]) !== side || !tire) {
+      const zz = (tire ? Math.sign(spot[1]) : 1) * endZ;
+      path.push([side * cornerX, zz]);
+      if (tire) path.push([-side * cornerX, zz]);
+    }
+    path.push(spot);
+    let lx, lz, walk = 0, crouch = 0, lean = 0, arms = 1.2, fx = face[0], fz = face[1];
+    if (t < P[0]) { [lx, lz] = door; crouch = 1 - t / P[0]; fx = side; fz = 0; }
+    else if (t < P[1] || t >= P[2]) {
+      const going = t < P[1];
+      const k = going ? (t - P[0]) / (P[1] - P[0]) : 1 - (t - P[2]) / (P[3] - P[2]);
+      // recorrer la polilínea según la fracción del largo total
+      let total = 0; const seg = [];
+      for (let q = 1; q < path.length; q++) { const L = Math.hypot(path[q][0] - path[q - 1][0], path[q][1] - path[q - 1][1]); seg.push(L); total += L; }
+      let dist = k * total, q = 0;
+      while (q < seg.length - 1 && dist > seg[q]) { dist -= seg[q]; q++; }
+      const a = path[q], b = path[q + 1], u = seg[q] ? Math.min(1, dist / seg[q]) : 1;
+      lx = a[0] + (b[0] - a[0]) * u; lz = a[1] + (b[1] - a[1]) * u;
+      walk = 1;
+      const dx = (b[0] - a[0]) * (going ? 1 : -1), dz = (b[1] - a[1]) * (going ? 1 : -1), L = Math.hypot(dx, dz) || 1;
+      fx = dx / L; fz = dz / L;
+    } else {
+      [lx, lz] = spot;
+      const ph = performance.now() / 180;
+      if (tire) { crouch = 0.75; lean = 0.35; arms = 0.75 + Math.sin(ph) * 0.12; } // agachado trabajando con la llave
+      else { lean = 0.2; arms = -0.15; } // parado, con el bidón levantado
+    }
+    // a coordenadas del mundo (girando con el auto; el gato no lo inclina)
+    const c = Math.cos(sim.yaw), s = Math.sin(sim.yaw);
+    const x = sim.pos.x + lx * c + lz * s, z = sim.pos.z - lx * s + lz * c;
+    const wfx = fx * c + fz * s, wfz = -fx * s + fz * c;
+    const gy = terrain.heightAt(x, z);
+    d.position.set(x, gy - crouch * 0.45, z);
+    d.rotation.y = Math.atan2(wfx, wfz);
+    const ph = performance.now() / 160;
+    U.legs.forEach((l, k) => { l.rotation.x = (k ? 1 : -1) * Math.sin(ph) * 0.55 * walk - crouch * 1.2; });
+    U.body.rotation.x = lean + crouch * 0.5;
+    U.arms.rotation.x += (arms - U.arms.rotation.x) * Math.min(1, dt * 8);
+    // la rueda pinchada, acostada en el piso al lado del auto (después va al baúl)
+    if (tire && t >= 0.5) {
+      if (!this.oldWheel) {
+        this.oldWheel = new THREE.Mesh(this.wheelGeoRef, this.wheelMat);
+        this.oldWheel.castShadow = true;
+        this.object.add(this.oldWheel);
+      }
+      const w = this.wheels[(svc[2] | 0) ^ 1];
+      const ox = Math.sign(w.attach.x) * (Math.abs(w.attach.x) + 0.95), oz = w.attach.z - 0.7;
+      const wx = sim.pos.x + ox * c + oz * s, wz = sim.pos.z - ox * s + oz * c;
+      this.oldWheel.visible = true;
+      this.oldWheel.position.set(wx, terrain.heightAt(wx, wz) + 0.1, wz);
+      this.oldWheel.rotation.set(0, sim.yaw, Math.PI / 2); // el eje para arriba: acostada
+    } else if (this.oldWheel) this.oldWheel.visible = false;
+    // el bidón: en las manos, inclinado mientras echa el agua
+    if (!tire) {
+      if (!this.can) {
+        const g = new THREE.BoxGeometry(0.17, 0.3, 0.26);
+        this.can = new THREE.Mesh(g, new THREE.MeshLambertMaterial({ color: 0xc0392b }));
+        this.can.castShadow = true;
+        this.can.position.set(0, 0, 0.66);
+      }
+      if (this.can.parent !== U.arms) U.arms.add(this.can);
+      this.can.visible = true;
+      const pouring = t >= P[1] && t < P[2];
+      this.can.rotation.x += ((pouring ? 1.1 : 0) - this.can.rotation.x) * Math.min(1, dt * 4);
+    } else if (this.can) this.can.visible = false;
+    return true;
+  }
+
+  svcHide() {
+    if (this.oldWheel) this.oldWheel.visible = false;
+    if (this.can) this.can.visible = false;
+  }
+
+  /** Echando agua (para el vapor): dónde cae el agua, o null. */
+  pourPoint(out) {
+    const svc = this.svc;
+    if (!svc || svc[0] !== 2 || svc[1] < 0.25 || svc[1] >= 0.85) return null;
+    return out.set(0, (this.spec.hood?.[1] ?? 1) - 0.05, this.M.blob[1] / 2 - 0.4).applyMatrix4(this.root.matrixWorld);
   }
 
   /** Posición mundial de las ruedas delanteras (humo de los frenos recalentados). */
