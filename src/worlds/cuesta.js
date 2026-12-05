@@ -819,6 +819,16 @@ function ichuGeo() {
  * Vegetación y rocas a los costados del camino según el tipo de terreno y la altura:
  * pajonal arriba, cardones en las laderas secas del medio, monte y árboles abajo, rocas en la roca.
  */
+/**
+ * Ordena los objetos de un bloque con los que chocan primero (items: [x, z, escala, ...]) y devuelve
+ * cuántos son: la calidad baja sólo saca de los demás, así los obstáculos no cambian con la calidad.
+ */
+function solidFirst(items, isSolid) {
+  const a = items.filter((it) => isSolid(it[2])), b = items.filter((it) => !isSolid(it[2]));
+  items.length = 0; items.push(...a, ...b);
+  return a.length;
+}
+
 function buildScatter(track, terrain, colliders, list, decor) {
   const n = track.n;
   const rnd = mulberry32(77);
@@ -865,6 +875,7 @@ function buildScatter(track, terrain, colliders, list, decor) {
       }
     }
     for (const { items, cx, cz } of byBlock.values()) {
+      const solid = solidFirst(items, (sc) => kd.plant || kd.stone || (kd.collide && kd.collide(sc)));
       const mesh = new THREE.InstancedMesh(kd.geo, mat, items.length);
       items.forEach(([x, z, sc, rot, r2, h], idx) => {
         dummy.position.set(x, h - (kd.tumble ? sc * 0.3 : 0.15), z);
@@ -881,7 +892,7 @@ function buildScatter(track, terrain, colliders, list, decor) {
       mesh.castShadow = true;
       mesh.computeBoundingSphere();
       list.push({ obj: mesh, cx, cz, range: 'decor' });
-      decor.push({ mesh, total: items.length });
+      decor.push({ mesh, total: items.length, solid });
     }
   }
 }
@@ -974,6 +985,7 @@ function buildBiomeScatter(track, terrain, colliders, list, decor, biomes) {
   for (const [kind, bk] of Object.entries(byKind)) {
     const kd = KINDS[kind];
     for (const { items, cx, cz } of bk.values()) {
+      const solid = solidFirst(items, (sc) => kd.plant || kd.stone || (kd.collide && kd.collide(sc)));
       const mesh = new THREE.InstancedMesh(kd.geo, mat, items.length);
       items.forEach(([x, z, s2, rot, r2, h], idx) => {
         dummy.position.set(x, h - (kd.tumble ? s2 * 0.3 : 0.15), z);
@@ -989,7 +1001,7 @@ function buildBiomeScatter(track, terrain, colliders, list, decor, biomes) {
       mesh.castShadow = true;
       mesh.computeBoundingSphere();
       list.push({ obj: mesh, cx, cz, range: 'decor' });
-      decor.push({ mesh, total: items.length });
+      decor.push({ mesh, total: items.length, solid });
     }
   }
 }
@@ -1091,6 +1103,7 @@ function buildOffroadScatter(track, terrain, colliders, list, decor, biomes, pat
   const tint = new THREE.Color(), rockA = C(0x8f7766), rockB = C(0x9b948a);
   for (const [kd, bk] of byKind) {
     for (const { items, cx, cz } of bk.values()) {
+      const solid = solidFirst(items, (sc) => kd.plant || kd.stone || (kd.collide && kd.collide(sc)));
       const mesh = new THREE.InstancedMesh(kd.geo, mat, items.length);
       items.forEach(([x, z, sc, rot, r2, h], idx) => {
         dummy.position.set(x, h - (kd.tumble ? sc * (kd.stone ? 0.35 : 0.3) : 0.15), z);
@@ -1107,7 +1120,7 @@ function buildOffroadScatter(track, terrain, colliders, list, decor, biomes, pat
       mesh.castShadow = !kd.stone;
       mesh.computeBoundingSphere();
       list.push({ obj: mesh, cx, cz, range: 'decor' });
-      decor.push({ mesh, total: items.length });
+      decor.push({ mesh, total: items.length, solid });
     }
   }
 }
@@ -1646,7 +1659,7 @@ export function buildCuesta(data) {
       mist: data.clouds && data.name !== 'Cuesta del Obispo' ? { belowY: data.clouds.maxAlt - 3350, color: 0xc9ced3 } : null,
     },
     setDensity(d) {
-      for (const { mesh, total } of decor) mesh.count = Math.floor(total * d);
+      for (const { mesh, total, solid = 0 } of decor) mesh.count = solid + Math.floor((total - solid) * d); // los que chocan, siempre
     },
     resetBreakables() {
       for (const c of colliders.breakables) {

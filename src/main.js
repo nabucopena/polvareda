@@ -1059,6 +1059,7 @@ function replayFrame(dt, now) {
     fov = 60;
   }
   if (Math.abs(camera.fov - fov) > 0.05) { camera.fov += (fov - camera.fov) * Math.min(1, dt * 6); camera.updateProjectionMatrix(); }
+  camera.up.set(0, 1, 0);
   camera.lookAt(_rpLook);
   updateAtmosphere();
   updateWeather(dt, now);
@@ -1200,6 +1201,7 @@ const _v = new THREE.Vector3();
 
 function updateCamera(dt) {
   const speed = sim.speed;
+  camera.up.set(0, 1, 0);
   if (mode === 'menu') {
     cam.orbit += dt * 0.12;
     camera.position.set(sim.pos.x + Math.sin(cam.orbit) * 8.5, sim.pos.y + 2.6, sim.pos.z + Math.cos(cam.orbit) * 8.5);
@@ -1218,6 +1220,8 @@ function updateCamera(dt) {
     // con el capó a la vista abajo. Sigue el chasis (no el cabeceo de la carrocería).
     const S = view.spec;
     camera.position.copy(_v.set(...S.eye).applyMatrix4(view.root.matrixWorld));
+    // la vista gira con la carrocería: se inclina con ella y, si vuelca, queda dada vuelta
+    camera.up.set(0, 1, 0).transformDirection(view.root.matrixWorld);
     camera.lookAt(_v.set(...S.look).applyMatrix4(view.root.matrixWorld));
   } else {
     // La cámara va más alta que el techo (2,5 m) y apunta lejos: el auto queda en el tercio
@@ -1711,40 +1715,7 @@ function updateRepair(dt) {
   }
 }
 
-// ---------- Daño visible desde la cabina: parabrisas rajado ----------
-// (el daño se ve en el auto; desde adentro, el vidrio se raja con los golpes de adelante)
-const crackCv = $('crack'), crackG = crackCv.getContext('2d');
-function drawCracks() {
-  const w = (crackCv.width = innerWidth), h = (crackCv.height = innerHeight);
-  crackG.clearRect(0, 0, w, h);
-  let seed = 7;
-  const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
-  crackG.save(); crackG.beginPath(); crackG.rect(0, 0, w, h * 0.7); crackG.clip(); // sólo el parabrisas
-  crackG.strokeStyle = 'rgba(235,242,245,.85)';
-  crackG.shadowColor = 'rgba(0,0,0,.35)';
-  crackG.shadowBlur = 2;
-  for (const [cx, cy, n] of [[0.28, 0.3, 11], [0.71, 0.22, 8], [0.52, 0.42, 6]]) {
-    const ox = cx * w, oy = cy * h;
-    for (let k = 0; k < n; k++) {
-      let x = ox, y = oy, a = (k / n) * Math.PI * 2 + rnd() * 0.5;
-      crackG.lineWidth = 1.6;
-      crackG.beginPath(); crackG.moveTo(x, y);
-      const L = (0.12 + rnd() * 0.25) * w;
-      for (let s = 0; s < L; s += 14) { a += (rnd() - 0.5) * 0.5; x += Math.cos(a) * 14; y += Math.sin(a) * 14; crackG.lineTo(x, y); }
-      crackG.stroke();
-    }
-    // anillos alrededor del impacto
-    crackG.lineWidth = 1;
-    for (const r of [18, 34]) { crackG.beginPath(); for (let t = 0; t <= 1.001; t += 0.08) { const rr = r * (0.8 + rnd() * 0.4), aa = t * Math.PI * 2; crackG.lineTo(ox + Math.cos(aa) * rr, oy + Math.sin(aa) * rr); } crackG.stroke(); }
-  }
-  crackG.restore();
-}
-drawCracks();
-addEventListener('resize', drawCracks);
-function drawDamage() {
-  const f = mode !== 'menu' && sim.damageOn && cam.mode === 2 ? clamp((sim.damage.front - 0.12) * 1.5, 0, 0.9) : 0;
-  crackCv.style.opacity = f.toFixed(2);
-}
+// (el parabrisas rajado está dibujado en el vidrio del auto: ver carView)
 
 // ---------- Bucle principal ----------
 const idle = { throttle: 0, brake: 0, steer: 0, handbrake: false };
@@ -1967,7 +1938,6 @@ function frame(now) {
   updatePaceNotes();
   updatePassLog();
   updateHud(dt);
-  drawDamage();
   renderer.render(scene, camera);
   renderMirror();
 }

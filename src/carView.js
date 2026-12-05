@@ -114,6 +114,36 @@ function tube(list, a, b, r, hex, seg = 6) {
 }
 
 /** Placa plana entre dos puntos del perfil ([z, y]), con ancho en x. */
+/** Rajaduras de un parabrisas (textura con transparencia): tres impactos con rayos y anillos. */
+function crackTexture() {
+  const c = document.createElement('canvas');
+  const w = (c.width = 1024), h = (c.height = 512);
+  const g = c.getContext('2d');
+  let seed = 7;
+  const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+  g.strokeStyle = 'rgba(235,242,245,.9)';
+  g.shadowColor = 'rgba(0,0,0,.4)';
+  g.shadowBlur = 2;
+  // (u desde la izquierda del vidrio vista de afuera, v desde arriba)
+  for (const [cx, cy, n] of [[0.7, 0.42, 11], [0.3, 0.3, 8], [0.5, 0.6, 6]]) {
+    const ox = cx * w, oy = cy * h;
+    for (let k = 0; k < n; k++) {
+      let x = ox, y = oy, a = (k / n) * Math.PI * 2 + rnd() * 0.5;
+      g.lineWidth = 2.2;
+      g.beginPath(); g.moveTo(x, y);
+      const L = (0.12 + rnd() * 0.25) * w;
+      for (let s = 0; s < L; s += 16) { a += (rnd() - 0.5) * 0.5; x += Math.cos(a) * 16; y += Math.sin(a) * 16; g.lineTo(x, y); }
+      g.stroke();
+    }
+    g.lineWidth = 1.4;
+    for (const r of [22, 42]) { g.beginPath(); for (let t = 0; t <= 1.001; t += 0.08) { const rr = r * (0.8 + rnd() * 0.4), aa = t * Math.PI * 2; g.lineTo(ox + Math.cos(aa) * rr, oy + Math.sin(aa) * rr); } g.stroke(); }
+  }
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = 4;
+  return t;
+}
+
 const smooth01 = (u) => { const k = Math.min(1, Math.max(0, u)); return k * k * (3 - 2 * k); };
 
 function slab(list, [z1, y1], [z2, y2], width, thick, hex, x = 0, out = 0) {
@@ -460,6 +490,16 @@ export class CarView {
         return w;
       });
       this.wiperT = 0; this.wiperAng = 0;
+      // Parabrisas rajado: las rajaduras están dibujadas en el vidrio (se ven desde adentro y desde
+      // afuera) y aparecen con los golpes de adelante.
+      sh.crackTex ??= crackTexture();
+      const wsLen = Math.hypot(WS.top[1] - WS.bottom[1], WS.top[0] - WS.bottom[0]);
+      this.crackMat = new THREE.MeshBasicMaterial({ map: sh.crackTex, transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide });
+      this.crack = new THREE.Mesh(new THREE.PlaneGeometry(WS.width * 0.96, wsLen * 0.94), this.crackMat);
+      this.crack.position.set(0, wsLen / 2, 0.002);
+      this.crack.renderOrder = 3;
+      this.crack.visible = false;
+      this.wsFrame.add(this.crack);
       // Espejos: interior (arriba al centro del parabrisas) y exterior del lado del piloto. Acá van la
       // carcasa y un vidrio oscuro; en el auto propio main.js le pone al vidrio lo que refleja.
       sh.mirrorBox ??= new THREE.BoxGeometry(1, 1, 1);
@@ -842,6 +882,11 @@ export class CarView {
       let low = Infinity;
       for (const x of [-this.M.halfW, this.M.halfW]) for (const y of [0, this.M.top]) low = Math.min(low, x * sn + y * cs);
       root.position.y += Math.max(0, -low);
+    }
+    if (this.crack) { // parabrisas rajado según el golpe de adelante
+      const f = sim.damage ? clamp(((sim.damage.front || 0) - 0.12) * 1.5, 0, 0.9) : 0;
+      this.crackMat.opacity = f;
+      this.crack.visible = f > 0.01;
     }
     if (this.needles) { // agujas, con algo de inercia (sin contacto, la de temperatura cae)
       const ign = sim.ignition !== false;

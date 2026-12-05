@@ -101,6 +101,7 @@ export function buildProps(scene, terrain, track, checkpoints, colliders) {
   function scatter(geo, max, density, minRoad, scaleFn, opts = {}) {
     const mesh = new THREE.InstancedMesh(geo, mat, max);
     let n = 0;
+    const items = [];
     for (let k = 0; k < max * 40 && n < max; k++) {
       const x = (rand() - 0.5) * 900, z = (rand() - 0.5) * 900;
       terrain.biomeW(x, z, w);
@@ -116,16 +117,23 @@ export function buildProps(scene, terrain, track, checkpoints, colliders) {
       const sy = opts.flat ? s * (0.5 + rand() * 0.4) : s * (0.85 + rand() * 0.3);
       dummy.scale.set(s, sy, s);
       dummy.updateMatrix();
-      mesh.setMatrixAt(n, dummy.matrix);
-      if (opts.color) mesh.setColorAt(n, opts.color(w));
-      opts.collide?.(x, z, s, mesh, n);
+      items.push({ x, z, s, m: dummy.matrix.clone(), c: opts.color ? opts.color(w).clone() : null });
       n++;
     }
+    // Los que chocan van primero: la calidad baja sólo saca de los de atrás (pura decoración), así
+    // los obstáculos son los mismos en todas las calidades.
+    const solidOf = (it) => (opts.solid ? opts.solid(it.s) : !!opts.collide);
+    const solids = items.filter(solidOf), rest = items.filter((it) => !solidOf(it));
+    [...solids, ...rest].forEach((it, idx) => {
+      mesh.setMatrixAt(idx, it.m);
+      if (it.c) mesh.setColorAt(idx, it.c);
+      opts.collide?.(it.x, it.z, it.s, mesh, idx);
+    });
     mesh.count = n;
     mesh.castShadow = !!opts.shadow;
     mesh.receiveShadow = !!opts.receive;
     scene.add(mesh);
-    if (opts.decor !== false) decor.push({ mesh, total: n });
+    if (opts.decor !== false) decor.push({ mesh, total: n, solid: solids.length });
     return mesh;
   }
 
@@ -143,6 +151,7 @@ export function buildProps(scene, terrain, track, checkpoints, colliders) {
       for (let b = 0; b < 4; b++) { rc.r += rockCols[b].r * wt[b]; rc.g += rockCols[b].g * wt[b]; rc.b += rockCols[b].b * wt[b]; }
       return rc;
     },
+    solid: (s) => s > 1.0,
     collide: (x, z, s, mesh, idx) => { if (s > 1.0) colliders.add(x, z, s * 0.85, s * 0.7, { mesh, idx }); },
   });
 
@@ -237,7 +246,7 @@ export function buildProps(scene, terrain, track, checkpoints, colliders) {
   }
 
   function setDensity(d) {
-    for (const { mesh, total } of decor) mesh.count = Math.floor(total * d);
+    for (const { mesh, total, solid = 0 } of decor) mesh.count = solid + Math.floor((total - solid) * d);
   }
 
   return { setDensity, resetBreakables };
