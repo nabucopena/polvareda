@@ -296,5 +296,129 @@ export const FALCON = {
   roof: 1.4, hood: [0, 0.92, 1.7],
 };
 
-export const VEHICLES = [TRUCK, R12, P504, C3CV, FALCON];
+/**
+ * Lada Niva 1600 (VAZ-2121), el que se vendió mucho en Argentina en los 90.
+ * Fuentes: Wikipedia en/de/ru (ВАЗ-2121), con datos de fábrica.
+ * - Motor 1570 cc (79 × 80), 8,5:1, carburador de doble boca: 80 CV DIN (58,8 kW) a 5400 rpm,
+ *   116–118 Nm a 3000–3400.
+ * - Caja de 4 (la del 2106): 3,242 · 1,989 · 1,289 · 1:1, reversa 3,34. Caja de transferencia de
+ *   dos velocidades: alta 1,2 y reductora 2,135. Diferencial 4,3.
+ * - 4x4 PERMANENTE con diferencial central (de engranajes, reparte 50/50) que se traba con una
+ *   palanca. Los diferenciales de los ejes son libres.
+ * - Adelante parrillas con espirales y barra; atrás eje rígido con espirales, cuatro brazos y barra
+ *   Panhard. Discos adelante con servo, tambores atrás. Dirección de tornillo sin asistencia; giro de
+ *   ~11 m.
+ * - 2,20 m entre ejes, trochas 1,43 / 1,40 m, largo 3,74, ancho 1,68, alto 1,64 m, despeje 220 mm,
+ *   1150 kg (~640 adelante / 510 atrás). Cubiertas 175/80 R16. Cd 0,536.
+ * - Máxima 130–132 km/h, 0–100 en 20–23 s. Trepa 58 %, ángulos de ataque/salida 32°/37°, vadea 51 cm.
+ */
+export const NIVA = {
+  id: 'niva',
+  name: 'Lada Niva 1600 4x4',
+  model: 'niva',
+  mass: 1225, // 1150 kg + piloto
+  // Monocasco, pero hecho para caminos rusos: chapa gruesa y suspensión dura de matar
+  tough: { body: 1.15, susp: 1.4 },
+  gH: 9.81,
+  // ~55 % adelante, 2,20 m entre ejes: corto, cabecea y salta más que un sedán
+  axleF: 0.99, axleR: 1.21, track: 0.71, frontFrac: 0.55,
+  // Recorrido largo y resortes medianos (~1,3 Hz), amortiguado firme
+  sag: 0.15, travel: 0.4, bump: 230, dampC: 1.3, dampR: 2.0,
+  pitchI: 1.15, rollSI: 0.5, longTransfer: 0.55, latTransfer: 0.5,
+  // Alto (1,64 m) y angosto: centro de gravedad a ~0,66 m, vuelca antes que un sedán
+  cgH: 0.66, halfW: 0.71, rollI: 1.3, tripG: 2.4,
+  dig: 0.9,
+  rigidRear: true,
+  flatDrop: 0.09,
+  engine: 0, brake: 0, reverse: 0, maxReverse: 7, aero: 0,
+  wheelbase: 2.2,
+  steerMaxAngle: 0.56, // ~32°: ~11 m de giro con 2,2 m entre ejes
+  steerWheel: { turns: 3.3, rate: 560, rateBack: 680, parked: 0.5 }, // sin asistencia: pesada parado
+  understeer: 0.009, // alto y con las cuatro empujando: subvira
+  latMu: 0.74, // 175/80 R16 de dibujo mixto: en asfalto agarra menos, en tierra bien
+  grip: 6, airSteer: 0.4,
+  wheelR: 0.335,
+  drive: {
+    fwd: false, awd: true, split: 0.5, // diferencial central 50/50, se traba (tecla)
+    transfer: [1.2, 2.135], // alta / reductora
+    gears: [3.242, 1.989, 1.289, 1.0], reverseRatio: 3.34, final: 4.3,
+    // par neto (Nm): ~116 a 3000–3400, 80 CV DIN a 5400
+    torque: [[800, 80], [1500, 98], [2500, 112], [3200, 117], [4000, 114], [4800, 108], [5400, 102], [5900, 90], [6200, 78]],
+    idle: 850, redline: 6000, upshift: 5600, downshift: 2400, launch: 2400, shiftTime: 0.5,
+    eff: 0.82, // caja de transferencia y dos diferenciales: pierde más que un 4x2
+    inertia: 0.0016, // las ruedas grandes y los árboles de transmisión pesan
+    roll: 0.2, // cubiertas de taco
+    aero: 0.00055, // Cd 0,536 × 2,3 m² / 1225 kg: una heladera
+    offroad: 0.16, // cubiertas altas y finas, ruedas grandes: se hunde poco en la arena
+    brakeMu: 0.66,
+    dragTorque: 16, dragPerRpm: 0.004,
+    voice: { bright: 0.95, body: 1.05, cyl: 4 },
+  },
+  carR: 0.84, colF: 0.8, colR: -0.85,
+  eye: [0.36, 1.43, -0.48], look: [0.36, 1.1, 22],
+  roof: 1.64, hood: [0, 1.12, 1.25],
+};
+
+/**
+ * Chevrolet C-10 argentina de 1966 (General Motors Argentina, San Martín), la de la prueba de
+ * Parabrisas n.º 63 (febrero–marzo de 1966), según la ficha y la nota de archivodeautos.
+ * - Motor 230: seis en línea, 3789 cc (98,43 × 82,55), 7:1, siete bancadas, 125 HP SAE a 4000 rpm
+ *   (unos 95 CV netos).
+ * - Caja de 3 en la columna, primera sin sincronizar: 2,798 · 1,687 · 1:1, reversa 3,798.
+ *   Diferencial 3,73. Cubiertas 6.50 × 16.
+ * - Adelante independiente (parrillas desiguales con espirales); atrás eje rígido con DOS BRAZOS,
+ *   barra Panhard y espirales (no elásticos, a diferencia de la F-100). Tambores en las cuatro.
+ * - 2,92 m entre ejes, largo 4,91, ancho 2,0, alto 1,86 m, despeje 208 mm, carga 598 kg.
+ * - En la prueba: 0–100 en 18 s, máxima 129,6 km/h (61 y 110 km/h en 1ª y 2ª), de 100 a 0 en
+ *   71,8 m (tambores), ~7 km/l. "Más parecida a un auto grande que a un camión liviano"; muy
+ *   estable; dirección muy desmultiplicada (muchas vueltas para estacionar) pero liviana.
+ */
+export const C10 = {
+  id: 'c10',
+  name: 'Chevrolet C-10 (1966)',
+  model: 'c10',
+  mass: 1640, // ~1565 kg vacía + piloto
+  // Chasis de largueros y chapa de camioneta
+  tough: { body: 1.5, susp: 1.35 },
+  gH: 9.81,
+  // Vacía: ~58 % adelante (el seis largo y la cabina; la caja pesa poco)
+  axleF: 1.23, axleR: 1.69, track: 0.8, frontFrac: 0.58,
+  // Blanda adelante y atrás (espirales, "como un auto grande"); vacía, la cola salta en los pozos
+  sag: 0.17, travel: 0.32, bump: 280, dampC: 1.05, dampR: 1.55,
+  pitchI: 2.6, rollSI: 0.6, longTransfer: 0.6, latTransfer: 0.58,
+  // Alta: centro de gravedad a ~0,72 m
+  cgH: 0.72, halfW: 0.8, rollI: 1.6, tripG: 2.4,
+  dig: 1,
+  rigidRear: true,
+  flatDrop: 0.1,
+  engine: 0, brake: 0, reverse: 0, maxReverse: 7, aero: 0,
+  wheelbase: 2.92,
+  steerMaxAngle: 0.45, // ~13 m de giro
+  // "gran desmultiplicación": unas 5,5 vueltas de tope a tope, liviana
+  steerWheel: { turns: 5.5, rate: 640, rateBack: 700, parked: 0.6 },
+  understeer: 0.011,
+  latMu: 0.7, // cubiertas de lona de camioneta
+  grip: 6, airSteer: 0.4,
+  wheelR: 0.36,
+  drive: {
+    fwd: false, // tracción trasera
+    gears: [2.798, 1.687, 1.0], reverseRatio: 3.798, final: 3.73,
+    // par neto (Nm): ~240 a 1800–2000, ~95 CV a 4000
+    torque: [[600, 195], [1200, 240], [2000, 252], [2800, 242], [3500, 220], [4000, 188], [4500, 150], [4800, 118]],
+    idle: 550, redline: 4700, upshift: 4400, downshift: 1500, launch: 1600, shiftTime: 0.6,
+    eff: 0.88,
+    inertia: 0.0016,
+    roll: 0.18,
+    aero: 0.00068, // Cd ~0,6 × 3,1 m² / 1640 kg: una pared
+    offroad: 0.22,
+    brakeMu: 0.55, // tambores y la cola liviana que se traba: 72 m de 100 a 0
+    dragTorque: 26, dragPerRpm: 0.006,
+    voice: { bright: 0.62, body: 1.4, cyl: 6 },
+  },
+  carR: 0.98, colF: 1.1, colR: -1.9,
+  eye: [0.4, 1.53, -0.45], look: [0.4, 1.2, 22],
+  roof: 1.86, hood: [0, 1.2, 1.6],
+};
+
+export const VEHICLES = [TRUCK, R12, P504, C3CV, FALCON, NIVA, C10];
 export const vehicleById = (id) => VEHICLES.find((v) => v.id === id) || TRUCK;

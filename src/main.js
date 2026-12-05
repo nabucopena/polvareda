@@ -108,7 +108,7 @@ const HIGH_PATTERN = (h, v) => g2(h, 4.5) * g2(v, 2) + 0.25 * g2(h, 13) * g2(v +
 const LOW_HALF = 0.72, HIGH_HALF = 0.36; // medio ángulo de cada máscara (rad)
 const lowCookie = beamCookie(LOW_PATTERN, LOW_HALF, 512), highCookie = beamCookie(HIGH_PATTERN, HIGH_HALF, 256);
 // Intensidad máxima por faro (candelas) de cada auto. El trophy truck lleva además una barra de luces.
-const BEAM_CD = { falcon: { low: 20000, high: 50000 }, c3cv: { low: 14000, high: 34000 }, r12: { low: 18000, high: 45000 }, p504: { low: 20000, high: 52000 }, truck: { low: 26000, high: 160000 } };
+const BEAM_CD = { c10: { low: 18000, high: 42000 }, niva: { low: 18000, high: 45000 }, falcon: { low: 20000, high: 50000 }, c3cv: { low: 14000, high: 34000 }, r12: { low: 18000, high: 45000 }, p504: { low: 20000, high: 52000 }, truck: { low: 26000, high: 160000 } };
 const CD_TO_GAME = 0.18; // de candelas a la escala de luz del juego (calibrado a ojo con la noche)
 // Luces: L recorre apagadas → posición → bajas; K prende/apaga las altas. Los focos existen siempre
 // (cantidad fija: no se recompilan los materiales); sólo cambia su intensidad.
@@ -153,7 +153,7 @@ function updateRemoteBeams() {
   });
 }
 // posición de los faros en cada auto: [x, y, z]
-const LAMPS = { falcon: [0.715, 0.6, 2.15], c3cv: [0.49, 0.86, 1.45], truck: [0.72, 1.22, 2.6], r12: [0.52, 0.63, 1.9], p504: [0.6, 0.675, 2.1] };
+const LAMPS = { c10: [0.72, 0.88, 2.02], niva: [0.6, 0.83, 1.72], falcon: [0.715, 0.6, 2.15], c3cv: [0.49, 0.86, 1.45], truck: [0.72, 1.22, 2.6], r12: [0.52, 0.63, 1.9], p504: [0.6, 0.675, 2.1] };
 function attachHeadlights() {
   if (!view) return;
   for (const l of headlights) view.body.add(l, l.target);
@@ -224,7 +224,7 @@ let myCarColor = null, myCarId = null;
 function setMyCar(color, carId = prefs.car) {
   if (view && color === myCarColor && carId === myCarId) return;
   myCarColor = color;
-  if (carId !== myCarId) { myCarId = carId; sim.setSpec(vehicleById(carId)); }
+  if (carId !== myCarId) { myCarId = carId; sim.setSpec(vehicleById(carId)); sim.centerLock = sim.lowRange = false; queueMicrotask(renderHelp); }
   const old = view;
   if (old) { scene.remove(old.object); old.dispose(); }
   view = new CarView(hex(color), accentFor(color), numberFor(color), sim.spec);
@@ -761,6 +761,7 @@ function renderHelp() {
     `${k('signalL')} ${k('signalR')} guiños · ${k('hazard')} balizas`,
     `${k('ignition')} llave · ${k('horn')} bocina`,
     `${k('spare')} auxilio · ${k('water')} agua · ${k('wipers')} limpia`,
+    ...(sim?.spec?.drive?.awd ? [`${k('diff')} diferencial / reductora`] : []),
     `${k('reset')} a la pista · ${k('camera')} cámara`,
     `${k('mirror')} espejo · ${k('assist')} autocorr.`,
     `${k('notes')} copiloto`,
@@ -778,6 +779,8 @@ renderHelp();
 const CAR_DESC = {
   truck: 'Camioneta de desierto: 220 km/h, suspensión larguísima. Arcade.',
   r12: 'IKA-Renault 1977, como el de verdad: 1.4 de 74 CV, 0 a 100 en 15 s, 150 km/h, tracción delantera, caja de 4 (automática en el juego). Cómodo, se va de trompa.',
+  c10: 'General Motors Argentina, 1966: seis en línea 230 de 125 HP, 0 a 100 en 18 s, 130 km/h, caja de 3 en la columna, caja Stepside. Cómoda como un auto grande; frena con tambores (72 m de 100 a 0) y vacía la cola es liviana.',
+  niva: 'VAZ (URSS), el de los 90: 1600 de 80 CV, 0 a 100 en ~21 s, 132 km/h. Doble tracción permanente: con Y trabás el diferencial central y, parado, ponés la reductora. Sube lo que los otros no.',
   falcon: 'Ford Motor Argentina, 1978–81: seis en línea 3.0 de 84 CV, 0 a 100 en ~17 s, 155 km/h, tracción trasera, caja de 3 en la columna y banco corrido. Muy cómodo y blando; en tierra la cola se va.',
   c3cv: 'Citroën Argentina, años 70: bóxer de 602 cc enfriado por aire, 32 CV, 0 a 100 en ~38 s, 110 km/h, tracción delantera. Suspensión interconectada: copia los pozos, cabecea y se inclina muchísimo.',
   p504: 'SAFRAR 1980, como el de verdad: 2.0 de 96 CV SAE, 0 a 100 en 14,4 s, 158 km/h, tracción trasera, caja de 4. Va siempre derecho; a fondo en curva la cola sale.',
@@ -1518,7 +1521,8 @@ function updateHud(dt) {
   if (!inGame) { $msg.textContent = ''; $sub.textContent = ''; $warn.style.display = 'none'; return; }
 
   $speed.textContent = Math.round(sim.speed * 3.6);
-  const gtxt = sim.spec.drive ? (sim.gear === -1 ? 'R' : sim.gear === 0 ? 'N' : sim.gear + 'ª') + (sim.manual ? ' man · ' : ' · ') : '';
+  const awd = sim.spec.drive?.awd ? (sim.lowRange ? ' 4L' : ' 4H') + (sim.centerLock ? '🔒' : '') : '';
+  const gtxt = sim.spec.drive ? (sim.gear === -1 ? 'R' : sim.gear === 0 ? 'N' : sim.gear + 'ª') + awd + (sim.manual ? ' man · ' : ' · ') : '';
   if ($gear.textContent !== gtxt) $gear.textContent = gtxt;
   hudTimer -= dt;
   if (hudTimer <= 0) {
@@ -1756,6 +1760,17 @@ function handleKeys() {
       localStorage.setItem('polvareda.manual', sim.manual ? '1' : '0');
       const k = (id) => input.bindings[id].map(keyName).join('/');
       toast(sim.manual ? `Caja manual: ${k('shiftUp')} sube, ${k('shiftDown')} baja (R · N · ${(sim.spec.drive?.gears || [1, 2, 3, 4]).map((_, i) => i + 1).join(' · ')})` : 'Caja automática');
+    }
+  }
+  if (input.action('diff')) {
+    if (!sim.spec.drive?.awd) toast('Este auto no tiene doble tracción');
+    else {
+      // libre (4H) → trabado (4H🔒) → trabado con reductora (4L🔒, sólo parado) → libre
+      const stopped = Math.abs(sim.forwardSpeed) < 1;
+      if (!sim.centerLock) { sim.centerLock = true; toast('Diferencial central trabado: los dos ejes juntos (en asfalto cuesta doblar)'); }
+      else if (!sim.lowRange && stopped) { sim.lowRange = true; toast('Reductora puesta (4L): más fuerza, menos velocidad'); }
+      else if (sim.lowRange && !stopped) toast('Pará el auto para sacar la reductora');
+      else { sim.lowRange = false; sim.centerLock = false; toast(stopped ? 'Doble tracción normal (4H): diferencial central libre' : 'Diferencial central libre (la reductora se pone parado)'); }
     }
   }
   if (sim.manual && input.action('shiftUp')) sim.shift(1);

@@ -8,6 +8,8 @@ import { r12Body, r12Glass, r12Lights, r12Wheel, r12SteeringWheel, R12_WHEEL_HUB
 import * as P5 from './p504Model.js';
 import * as C3 from './c3cvModel.js';
 import * as FA from './falconModel.js';
+import * as NV from './nivaModel.js';
+import * as CD from './c10Model.js';
 
 const clampN = (v, a, b) => Math.min(b, Math.max(a, v));
 // Halos de luces por modelo: [x, y, z] (x + = izquierda). Los giros van por lado.
@@ -24,6 +26,14 @@ const GLOWS = {
   c3cv: {
     head: mirrorX([[0.49, 0.86, 1.45]]), tail: mirrorX([[0.5, 0.6, -2.07]]), rev: mirrorX([[0.12, 0.53, -2.07]]),
     amberL: [[0.66, 0.66, 1.64], [0.5, 0.68, -2.05]], amberR: [[-0.66, 0.66, 1.64], [-0.5, 0.68, -2.05]],
+  },
+  c10: {
+    head: mirrorX([[0.72, 0.88, 2.05]]), tail: mirrorX([[0.83, 0.8, -2.28]]), rev: [[-0.83, 0.66, -2.31]],
+    amberL: [[0.54, 0.77, 2.03], [0.83, 0.66, -2.31]], amberR: [[-0.54, 0.77, 2.03], [-0.83, 0.66, -2.31]],
+  },
+  niva: {
+    head: mirrorX([[0.6, 0.83, 1.76]]), tail: mirrorX([[0.69, 0.68, -2.05]]), rev: mirrorX([[0.56, 0.64, -2.05]]),
+    amberL: [[0.62, 0.635, 1.74], [0.56, 0.72, -2.05], [0.85, 0.72, 1.45]], amberR: [[-0.62, 0.635, 1.74], [-0.56, 0.72, -2.05], [-0.85, 0.72, 1.45]],
   },
   falcon: {
     head: mirrorX([[0.715, 0.6, 2.2]]), tail: mirrorX([[0.71, 0.68, -2.63]]), rev: [[-0.43, 0.68, -2.63]],
@@ -51,6 +61,16 @@ export const C3CV_MIRRORS = [
   { name: 'inner', pos: [0, 1.39, 0.17], size: [0.18, 0.055], aim: [0, 1.25, -3.2], straight: true }, // mira por la luneta (más baja que el techo)
   { name: 'side', pos: [0.72, 1.07, 0.38], size: [0.1, 0.075], aim: [1.4, 1.1, -12], chrome: true },
 ];
+export const C10_WINDSHIELD = { bottom: [0.6, 1.28], top: [0.2, 1.8], width: 1.62, wipers: [[0.02, 0.62], [-0.68, 0.6]], sweep: 1.7 };
+export const C10_MIRRORS = [
+  { name: 'inner', pos: [0, 1.72, 0.18], size: [0.2, 0.06], aim: [0, 1.5, -3.2], straight: true },
+  { name: 'side', pos: [1.04, 1.36, 0.5], size: [0.1, 0.12], aim: [1.8, 1.3, -12], chrome: true },
+];
+export const NIVA_WINDSHIELD = { bottom: [0.56, 1.05], top: [0.06, 1.6], width: 1.45, wipers: [[0.02, 0.58], [-0.62, 0.55]], sweep: 1.7 };
+export const NIVA_MIRRORS = [
+  { name: 'inner', pos: [0, 1.52, 0.04], size: [0.2, 0.06], aim: [0, 1.4, -3.2], straight: true },
+  { name: 'side', pos: [0.88, 1.13, 0.42], size: [0.12, 0.1], aim: [1.6, 1.15, -12], chrome: false },
+];
 export const FALCON_WINDSHIELD = { bottom: [0.56, 0.92], top: [0.06, 1.345], width: 1.3, wipers: [[0.02, 0.56], [-0.64, 0.52]], sweep: 1.72 };
 export const FALCON_MIRRORS = [
   { name: 'inner', pos: [0, 1.29, -0.02], size: [0.22, 0.06], aim: [0, 1.32, -3.2], straight: true },
@@ -76,6 +96,20 @@ const KITS = {
     lever: C3.c3cvGearLever, leverBase: C3.C3CV_LEVER_BASE, leverPos: C3.C3CV_LEVER_POS, dashLever: true, arm: C3.c3cvArm, hand: C3.c3cvHand,
     windshield: C3CV_WINDSHIELD, mirrors: C3CV_MIRRORS,
     blobShift: -0.2, dashGlow: 0xa8d0e8, needle: 0xff4a2a,
+  },
+  c10: {
+    body: CD.c10Body, glass: CD.c10Glass, lights: CD.c10Lights, wheel: CD.c10Wheel, sw: CD.c10SteeringWheel, hub: CD.C10_WHEEL_HUB, colTilt: CD.C10_COLUMN_TILT,
+    gauges: CD.C10_GAUGES, gaugeTilt: CD.C10_GAUGE_TILT, tells: CD.C10_TELLTALES, tellPos: CD.C10_TELL_POS, gaugeTex: CD.c10GaugeTexture,
+    lever: CD.c10GearLever, leverBase: CD.C10_LEVER_BASE, leverPos: CD.C10_LEVER_POS, columnLever: true, arm: CD.c10Arm, hand: CD.c10Hand,
+    windshield: C10_WINDSHIELD, mirrors: C10_MIRRORS,
+    blobShift: -0.4, dashGlow: 0xd8e8c8, needle: 0xff5a2a,
+  },
+  niva: {
+    body: NV.nivaBody, glass: NV.nivaGlass, lights: NV.nivaLights, wheel: NV.nivaWheel, sw: NV.nivaSteeringWheel, hub: NV.NIVA_WHEEL_HUB, colTilt: NV.NIVA_COLUMN_TILT,
+    gauges: NV.NIVA_GAUGES, gaugeTilt: NV.NIVA_GAUGE_TILT, tells: NV.NIVA_TELLTALES, tellPos: NV.NIVA_TELL_POS, gaugeTex: NV.nivaGaugeTexture,
+    lever: NV.nivaGearLever, leverBase: NV.NIVA_LEVER_BASE, arm: NV.nivaArm, hand: NV.nivaHand,
+    windshield: NIVA_WINDSHIELD, mirrors: NIVA_MIRRORS,
+    blobShift: 0.1, dashGlow: 0xffb070, needle: 0xffffff,
   },
   falcon: {
     body: FA.falconBody, glass: FA.falconGlass, lights: FA.falconLights, wheel: FA.falconWheel, sw: FA.falconSteeringWheel, hub: FA.FALCON_WHEEL_HUB, colTilt: FA.FALCON_COLUMN_TILT,
@@ -368,6 +402,10 @@ const MODELS = {
     dent: { f0: 0.7, fl: 1.2, r0: -1.3, rl: 1.25, s0: 0.3, sl: 0.5, k: 0.55 }, decal: [0.82, 0.68, -0.38, 0.36] },
   p504: { wheelR: 0.316, halfW: 0.85, top: 1.48, roof: 1.45, pushY: 1.42, wheelMin: -0.24, wheelMax: 0.17, blob: [2.05, 5.0], rake: [0.025, 0], // trompa alta: en fotos ~12 cm de hueco sobre la rueda adelante y ~5 atrás
     dent: { f0: 0.95, fl: 1.18, r0: -1.25, rl: 1.17, s0: 0.3, sl: 0.5, k: 0.55 }, decal: [0.865, 0.7, -0.12, 0.36] },
+  c10: { wheelR: 0.36, halfW: 0.98, top: 1.86, roof: 1.86, pushY: 1.8, wheelMin: -0.26, wheelMax: 0.2, blob: [2.1, 5.1],
+    dent: { f0: 1.35, fl: 0.7, r0: -2.1, rl: 0.8, s0: 0.35, sl: 0.6, k: 0.55 }, decal: [0.905, 0.9, -0.1, 0.36] },
+  niva: { wheelR: 0.335, halfW: 0.84, top: 1.64, roof: 1.64, pushY: 1.6, wheelMin: -0.26, wheelMax: 0.2, blob: [1.9, 4.0],
+    dent: { f0: 0.95, fl: 0.8, r0: -1.35, rl: 0.7, s0: 0.3, sl: 0.55, k: 0.5 }, decal: [0.855, 0.76, -0.05, 0.34] },
   falcon: { wheelR: 0.322, halfW: 0.9, top: 1.4, roof: 1.4, pushY: 1.38, wheelMin: -0.24, wheelMax: 0.17, blob: [2.15, 5.2],
     dent: { f0: 1.2, fl: 1.0, r0: -1.6, rl: 1.03, s0: 0.3, sl: 0.55, k: 0.55 }, decal: [0.915, 0.66, -0.25, 0.36] },
   // 3CV: suspensión de recorrido larguísimo (las ruedas cuelgan mucho al levantarse)

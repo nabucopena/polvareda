@@ -180,3 +180,40 @@ Datos (fuentes: citroenet.org.uk tabla de fabricados en Argentina, autoweb.com.a
 - Nuevo: `hx` = [vapor del radiador roto, humo de frenos], para el vapor del capó y el humo de las ruedas de adelante. El vapor de echar agua ya iba con `sv`.
 - En `main.js`: `heatOf()` y `heatFx()` sirven igual para el auto propio y para los remotos.
 - Las abolladuras ya dependen de la resistencia de cada auto: el mismo golpe le hace más daño al 3CV y eso se ve en la chapa. No hace falta un factor aparte, porque contaría dos veces.
+
+## Lada Niva 1600 4x4: hecho, falta que lo pruebe el usuario
+- Ficha `NIVA` en `vehicles.js` (las fuentes están en el comentario).
+  - Motor 1570 cc de 80 CV DIN.
+  - Caja de 4: 3,242 · 1,989 · 1,289 · 1; diferencial 4,3.
+  - Transferencia: alta 1,2, reductora 2,135.
+  - 1150 kg, 2,20 m entre ejes, cubiertas 175/80 R16.
+- Modelo en `src/nivaModel.js`:
+  - una caja corta y alta, con la cabina hueca por dentro;
+  - parrilla negra de barras horizontales, con los faros redondos en marcos cuadrados;
+  - arcos de rueda marcados, portón casi vertical y faros traseros en las esquinas de abajo;
+  - butacas separadas, con las palancas de la reductora y del bloqueo en el túnel.
+- Física nueva en `carSim`:
+  - `drive.awd` con `split` (cuánto empuja cada eje con el diferencial central libre) y `drive.transfer` [alta, reductora];
+  - `this.centerLock` y `this.lowRange`;
+  - `driveCap(lt)`: libre, manda el eje que patina primero; trabado, usa todo el peso;
+  - `frontDrive()`: qué parte empujan las de adelante (sirve para la cola que se cruza y para la trompa que se abre);
+  - con el central trabado en asfalto las cubiertas "barren": frena y cuesta doblar;
+  - con el central trabado, el freno de mano traba las cuatro.
+- Tecla Y (`diff`): libre (4H) → trabado (4H🔒) → trabado con reductora (4L🔒, sólo parado) → libre. El tablero muestra "4H/4L".
+- Arreglo para todos los autos: con el embrague patinando, la inercia del motor ya no frena a las ruedas (`slipping`). Antes, arrancando en subida, no tenían fuerza. Los 0–100 bajaron unos 0,3 s.
+- Prueba `node tools/niva-check.mjs`:
+  - tierra suelta al 25 %: los 4x2 se van para atrás y el Niva sube 80 m en 20 s;
+  - arena al 15 %: el Niva hace 92 m, el R12 14;
+  - 0–100 en 21,5 s (datos: 20–23) y máxima de 134 km/h (132).
+
+## Chevrolet C-10 1966: hecha, falta que la pruebe el usuario
+- El usuario pidió "una C10 de la época". La única ficha completa que encontré es la de 1966 (Parabrisas n.º 63, vía archivodeautos), así que es esa.
+- Ficha `C10` en `vehicles.js`:
+  - motor 230 de 3789 cc, 125 HP SAE;
+  - caja de 3 en la columna (2,798 · 1,687 · 1), diferencial 3,73, cubiertas 6.50 × 16;
+  - atrás eje rígido con espirales y barra Panhard (no elásticos); tambores en las cuatro.
+- Modelo en `src/c10Model.js`:
+  - trompa ancha y chata, con parrilla de barras horizontales y los faros redondos en las puntas;
+  - caja Stepside: guardabarros traseros por fuera, estribos y faritos redondos en los guardabarros;
+  - piso de madera; banco corrido; tablero pintado del color de afuera; volante grande.
+- Prueba: 0–100 en 18,8 s (prueba de época: 18), máxima de 133 km/h (129,6) y 39 m para frenar de 80 (40,9).

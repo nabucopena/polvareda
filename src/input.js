@@ -17,6 +17,7 @@ export const ACTIONS = [
   { id: 'gearbox', group: 'Caja (Renault 12)', label: 'Cambiar entre automática y manual', keys: ['KeyG'] },
   { id: 'shiftUp', group: 'Caja (Renault 12)', label: 'Subir un cambio (R → N → 1ª … 4ª)', keys: ['KeyE'] },
   { id: 'shiftDown', group: 'Caja (Renault 12)', label: 'Bajar un cambio', keys: ['KeyQ'] },
+  { id: 'diff', group: 'Tracción (Niva)', label: 'Diferencial central: libre → trabado → trabado con reductora (la reductora, parado)', keys: ['KeyY'] },
   { id: 'lights', group: 'Luces', label: 'Luces: apagadas → posición → bajas', keys: ['KeyL'] },
   { id: 'high', group: 'Luces', label: 'Altas (se suman a las bajas)', keys: ['KeyK'] },
   { id: 'signalL', group: 'Luces', label: 'Guiño izquierdo (se corta solo al enderezar)', keys: ['KeyZ'] },
