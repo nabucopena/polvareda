@@ -6,6 +6,8 @@ export const TRUCK = {
   name: 'Trophy truck',
   model: 'truck',
   mass: 2400, // kg (choques entre autos)
+  // Resistencia al daño (1 = normal): chasis de largueros y chapa gruesa; suspensión de camión
+  tough: { body: 1.6, susp: 1.5 },
   // Gravedad real (9,81) como todo el juego. Para que siga andando igual que con la gravedad
   // "arcade" de antes (24), la suspensión, el balanceo y el vuelco están compensados abajo.
   gH: 9.81,
@@ -49,6 +51,8 @@ export const R12 = {
   name: 'Renault 12 TS',
   model: 'r12',
   mass: 1000, // 922 kg + piloto
+  // Monocasco común; el tren delantero aguanta bien el ripio (corría el Turismo Carretera / rally)
+  tough: { body: 1.0, susp: 1.05 },
   gH: 9.81, // gravedad real para lo horizontal: sube la Cuesta como uno de verdad
   // Motor adelante: 60 % del peso en el eje delantero. Centro de gravedad a 0,98 m del eje
   // delantero y 1,46 m del trasero (2,44 m entre ejes).
@@ -114,6 +118,8 @@ export const P504 = {
   name: 'Peugeot 504 SL',
   model: 'p504',
   mass: 1250, // 1170 kg + piloto
+  // Robusto: ganó el Safari y la Vuelta de Sudamérica; suspensión para caminos malos
+  tough: { body: 1.2, susp: 1.3 },
   gH: 9.81,
   // Motor adelante, tracción atrás: 54 % del peso adelante. 2,74 m entre ejes.
   axleF: 1.26, axleR: 1.48, track: 0.70, frontFrac: 0.54,
@@ -177,6 +183,9 @@ export const C3CV = {
   name: 'Citroën 3CV',
   model: 'c3cv',
   mass: 665, // 585 kg + piloto
+  // Chapa finísima y capota de lona: se abolla con nada. Pero la suspensión de brazos largos se
+  // hizo para cruzar un campo arado: aguanta piedras, pozos y saltos como pocas.
+  tough: { body: 0.65, susp: 1.35 },
   gH: 9.81,
   // 57 % del peso adelante con el piloto; 2,40 m entre ejes.
   axleF: 1.03, axleR: 1.37, track: 0.63, frontFrac: 0.57,
@@ -222,5 +231,70 @@ export const C3CV = {
   roof: 1.58, hood: [0, 0.98, 1.5],
 };
 
-export const VEHICLES = [TRUCK, R12, P504, C3CV];
+/**
+ * Ford Falcon De Luxe argentino (Ford Motor Argentina, General Pacheco), de la serie 1978–1981:
+ * el de familia, con el 3.0 y la caja de 3 en la columna, banco corrido adelante.
+ * Fuentes: todofalcon.com.ar (líneas 1970, 1973 y 1978), ficha del Falcon Standard 1978 de
+ * archivodeautos.blogspot.com, pruebas de Test del Ayer (Falcon 1962 de Parabrisas: suspensión,
+ * comportamiento y frenos; Futura 221 SP de Corsa, 1973: dirección y medidas) y Wikipedia.
+ * - Motor 188 (3.0): seis en línea, 3080 cc (93,47 × 74,67), 7,4:1, 84 CV DIN / 116 HP SAE a
+ *   4000 rpm, ~183 Nm DIN a 2000. Máxima 155 km/h y 0–100 en 14,8 s según todofalcon.
+ * - Caja de 3 en la columna (la "3.03", primera sincronizada) y diferencial Dana 30. Relaciones
+ *   no publicadas: las de la 3.03 de Ford (2,99 · 1,75 · 1:1) y diferencial 3,50 (el del Falcon
+ *   1962, la única que encontré). Cubiertas 6.95 × 14.
+ * - Adelante parrillas con espirales; atrás EJE RÍGIDO con elásticos semielípticos (4 hojas). Sin
+ *   barra estabilizadora. Discos adelante con servo, tambores atrás. Dirección de tornillo y bolas
+ *   recirculantes, 28:1, sin asistencia; giro de ~11,5–12 m.
+ * - 2,78 m entre ejes, trochas 1,41 / 1,38 m, largo 4,73, ancho 1,79, alto 1,40 m; ~1260 kg.
+ * - Las pruebas: muy cómodo y blando, los amortiguadores hacen tope fácil; en asfalto subvira
+ *   suave, en tierra y ripio la cola se va; la cola salta acelerando en empedrado.
+ */
+export const FALCON = {
+  id: 'falcon',
+  name: 'Ford Falcon De Luxe',
+  model: 'falcon',
+  mass: 1335, // ~1260 kg + piloto
+  // Chapa gruesa y paragolpes de hierro ("robustez estructural", prueba de Corsa); el eje rígido
+  // con elásticos aguanta, pero la suspensión blanda hace tope fácil
+  tough: { body: 1.35, susp: 1.15 },
+  gH: 9.81,
+  // Seis en línea largo adelante, tracción atrás: ~55 % adelante. 2,78 m entre ejes.
+  axleF: 1.25, axleR: 1.53, track: 0.7, frontFrac: 0.55,
+  // Blanda (~1,1 Hz) y poco amortiguada: flota, cabecea y hace tope; sin barra, se inclina bastante.
+  sag: 0.2, travel: 0.3, bump: 240, dampC: 0.95, dampR: 1.4,
+  pitchI: 1.9, rollSI: 0.55, longTransfer: 0.55, latTransfer: 0.38,
+  cgH: 0.56, halfW: 0.7, rollI: 1.25, tripG: 2.4,
+  dig: 1,
+  rigidRear: true, // eje rígido con elásticos
+  flatDrop: 0.08,
+  engine: 0, brake: 0, reverse: 0, maxReverse: 7, aero: 0,
+  wheelbase: 2.78,
+  steerMaxAngle: 0.49, // ~28°: ~11,8 m de giro
+  // Volante grande y dirección lenta (28:1, sin asistencia): unas 4,4 vueltas de tope a tope
+  steerWheel: { turns: 4.4, rate: 600, rateBack: 720, parked: 0.5 },
+  understeer: 0.008, // subvirador suave en asfalto
+  latMu: 0.76, // cubiertas convencionales 6.95 × 14
+  grip: 6, airSteer: 0.4,
+  wheelR: 0.322,
+  drive: {
+    fwd: false, // tracción trasera
+    gears: [2.99, 1.75, 1.0], reverseRatio: 3.17, final: 3.5,
+    // par neto (Nm): ~183 a 2000 rpm, 84 CV DIN a 4000
+    torque: [[650, 140], [1200, 170], [2000, 186], [2800, 182], [3500, 170], [4000, 153], [4400, 134], [4700, 108]],
+    idle: 650, redline: 4700, upshift: 4500, downshift: 1500, launch: 1800, shiftTime: 0.5, // palanca en la columna: más lenta que en el piso
+    eff: 0.9,
+    inertia: 0.0016, // seis cilindros con volante pesado
+    roll: 0.16,
+    aero: 0.0004, // Cd ~0,45 × 2,0 m² / 1335 kg
+    offroad: 0.25,
+    brakeMu: 0.62,
+    dragTorque: 22, dragPerRpm: 0.005,
+    voice: { bright: 0.72, body: 1.25, cyl: 6 }, // seis en línea: grave y parejo
+  },
+  carR: 0.9, colF: 1.3, colR: -1.7,
+  eye: [0.38, 1.13, -0.55], look: [0.38, 0.88, 22],
+  roof: 1.4, hood: [0, 0.92, 1.7],
+};
+
+export const VEHICLES = [TRUCK, R12, P504, C3CV, FALCON];
 export const vehicleById = (id) => VEHICLES.find((v) => v.id === id) || TRUCK;

@@ -131,7 +131,9 @@ export function collideCars(me, other) {
   me.vel.x += nx * j;
   me.vel.z += nz * j;
   me.yawRate += (ax * nz - az * nx) * j * 0.08 * side;
-  me.applyImpact?.(nx, nz, -vn, 0.6); // entre autos daña menos (para que no convenga chocar a propósito)
+  // Lo que rompe es el cambio de velocidad de cada uno: el liviano se lleva la peor parte
+  // (con masas iguales queda igual que antes). Entre autos daña menos, para que no convenga chocar a propósito.
+  me.applyImpact?.(nx, nz, -vn * ((2 * mB) / (mA + mB)), 0.6);
   me.rollImpulse?.(nx, nz, -vn * 0.7);
   return -vn;
 }

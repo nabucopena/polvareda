@@ -108,7 +108,7 @@ const HIGH_PATTERN = (h, v) => g2(h, 4.5) * g2(v, 2) + 0.25 * g2(h, 13) * g2(v +
 const LOW_HALF = 0.72, HIGH_HALF = 0.36; // medio ángulo de cada máscara (rad)
 const lowCookie = beamCookie(LOW_PATTERN, LOW_HALF, 512), highCookie = beamCookie(HIGH_PATTERN, HIGH_HALF, 256);
 // Intensidad máxima por faro (candelas) de cada auto. El trophy truck lleva además una barra de luces.
-const BEAM_CD = { c3cv: { low: 14000, high: 34000 }, r12: { low: 18000, high: 45000 }, p504: { low: 20000, high: 52000 }, truck: { low: 26000, high: 160000 } };
+const BEAM_CD = { falcon: { low: 20000, high: 50000 }, c3cv: { low: 14000, high: 34000 }, r12: { low: 18000, high: 45000 }, p504: { low: 20000, high: 52000 }, truck: { low: 26000, high: 160000 } };
 const CD_TO_GAME = 0.18; // de candelas a la escala de luz del juego (calibrado a ojo con la noche)
 // Luces: L recorre apagadas → posición → bajas; K prende/apaga las altas. Los focos existen siempre
 // (cantidad fija: no se recompilan los materiales); sólo cambia su intensidad.
@@ -153,7 +153,7 @@ function updateRemoteBeams() {
   });
 }
 // posición de los faros en cada auto: [x, y, z]
-const LAMPS = { c3cv: [0.49, 0.86, 1.45], truck: [0.72, 1.22, 2.6], r12: [0.52, 0.63, 1.9], p504: [0.6, 0.675, 2.1] };
+const LAMPS = { falcon: [0.715, 0.6, 2.15], c3cv: [0.49, 0.86, 1.45], truck: [0.72, 1.22, 2.6], r12: [0.52, 0.63, 1.9], p504: [0.6, 0.675, 2.1] };
 function attachHeadlights() {
   if (!view) return;
   for (const l of headlights) view.body.add(l, l.target);
@@ -778,6 +778,7 @@ renderHelp();
 const CAR_DESC = {
   truck: 'Camioneta de desierto: 220 km/h, suspensión larguísima. Arcade.',
   r12: 'IKA-Renault 1977, como el de verdad: 1.4 de 74 CV, 0 a 100 en 15 s, 150 km/h, tracción delantera, caja de 4 (automática en el juego). Cómodo, se va de trompa.',
+  falcon: 'Ford Motor Argentina, 1978–81: seis en línea 3.0 de 84 CV, 0 a 100 en ~17 s, 155 km/h, tracción trasera, caja de 3 en la columna y banco corrido. Muy cómodo y blando; en tierra la cola se va.',
   c3cv: 'Citroën Argentina, años 70: bóxer de 602 cc enfriado por aire, 32 CV, 0 a 100 en ~38 s, 110 km/h, tracción delantera. Suspensión interconectada: copia los pozos, cabecea y se inclina muchísimo.',
   p504: 'SAFRAR 1980, como el de verdad: 2.0 de 96 CV SAE, 0 a 100 en 14,4 s, 158 km/h, tracción trasera, caja de 4. Va siempre derecho; a fondo en curva la cola sale.',
 };
@@ -1693,6 +1694,22 @@ function applyDustFog(dt) {
 }
 
 const _hood = new THREE.Vector3();
+/** [vapor del radiador roto 0–1, humo de frenos 0–1] del auto propio (se manda por la red como `hx`). */
+function heatOf(s) {
+  const steam = s.leakCoolant > 0 && s.temp > 96 ? Math.min(1, (s.temp - 96) / 15) : 0;
+  const brake = s.brakeT > 420 ? Math.min(1, (s.brakeT - 420) / 200) * (s.brakeP > 0 ? 1 : 0.3) : 0;
+  return [steam, brake];
+}
+/** Vapor del capó (radiador roto, o echándole agua) y humo de los frenos de adelante, de cualquier auto. */
+function heatFx(car, v) {
+  if (v.pourPoint(_hood) && Math.random() < 0.3) splash.emit(_hood, (Math.random() - 0.5) * 0.5, 0.9 + Math.random() * 0.6, (Math.random() - 0.5) * 0.5, 0.45 + Math.random() * 0.3, 1.1);
+  const [steam, brake] = car.heat || [0, 0];
+  if (steam > 0 && Math.random() < steam * 0.8) {
+    _hood.set(...(v.spec.hood || [0, 1.7, 1.9])).applyMatrix4(v.root.matrixWorld);
+    splash.emit(_hood, car.vel.x * 0.3, 1.4, car.vel.z * 0.3, 0.7, 1.8);
+  }
+  if (brake > 0 && v.frontWheelPositions && Math.random() < brake * 0.7) { v.frontWheelPositions(rear); splash.emit(rear[Math.random() < 0.5 ? 0 : 1], car.vel.x * 0.4, 0.8, car.vel.z * 0.4, 0.6, 1.4); }
+}
 function carSmoke(car, v, dt) {
   const t = car.damageTotal || 0;
   if (t < 0.35) return;
@@ -1738,7 +1755,7 @@ function handleKeys() {
       if (sim.manual && sim.gear === -1 && sim.forwardSpeed > -0.5) sim.gear = 0;
       localStorage.setItem('polvareda.manual', sim.manual ? '1' : '0');
       const k = (id) => input.bindings[id].map(keyName).join('/');
-      toast(sim.manual ? `Caja manual: ${k('shiftUp')} sube, ${k('shiftDown')} baja (R · N · 1 · 2 · 3 · 4)` : 'Caja automática');
+      toast(sim.manual ? `Caja manual: ${k('shiftUp')} sube, ${k('shiftDown')} baja (R · N · ${(sim.spec.drive?.gears || [1, 2, 3, 4]).map((_, i) => i + 1).join(' · ')})` : 'Caja automática');
     }
   }
   if (sim.manual && input.action('shiftUp')) sim.shift(1);
@@ -1922,18 +1939,9 @@ function frame(now) {
   if (sim.newFlat >= 0) { toast(`¡Pinchaste! Rueda ${FLAT_NAMES[sim.newFlat]}`); sim.newFlat = -1; }
   if (sim.waterDone) { toast('Motor frío: ya podés arrancar' + (sim.leakCoolant > 0 ? ' (el radiador sigue perdiendo)' : '')); sim.waterDone = false; }
   if (sim.spareDone) { toast('Auxilio puesto. Si pinchás otra, vas así hasta boxes'); sim.spareDone = false; }
-  // radiador roto y caliente: sale vapor del capó
-  // echándole agua al motor caliente: vapor que sube del capó
-  if (view?.pourPoint(_hood) && Math.random() < 0.3) splash.emit(_hood, (Math.random() - 0.5) * 0.5, 0.9 + Math.random() * 0.6, (Math.random() - 0.5) * 0.5, 0.45 + Math.random() * 0.3, 1.1);
-  if (sim.leakCoolant > 0 && sim.temp > 96 && view) {
-    _hood.set(...(view.spec.hood || [0, 1.7, 1.9])).applyMatrix4(view.root.matrixWorld);
-    if (Math.random() < Math.min(1, (sim.temp - 96) / 15) * 0.8) splash.emit(_hood, sim.vel.x * 0.3, 1.4, sim.vel.z * 0.3, 0.7, 1.8);
-  }
-  // frenos recalentados: humo de las ruedas de adelante (discos) frenando, y olor a pastilla
-  if (sim.brakeT > 420 && view?.frontWheelPositions) {
-    const k = Math.min(1, (sim.brakeT - 420) / 200) * (sim.brakeP > 0 ? 1 : 0.3);
-    if (Math.random() < k * 0.7) { view.frontWheelPositions(rear); splash.emit(rear[Math.random() < 0.5 ? 0 : 1], sim.vel.x * 0.4, 0.8, sim.vel.z * 0.4, 0.6, 1.4); }
-  }
+  sim.heat = heatOf(sim);
+  if (view) heatFx(sim, view);
+  for (const r of remotes.values()) if (r.car.last && r.view.object.visible) heatFx(r.car, r.view); // los de los demás también (viaja como `hx`)
   updateCarWarn();
   updatePaceNotes();
   updatePassLog();

@@ -110,6 +110,10 @@ export class CarSim {
     this.wasContact = true;
   }
 
+  /** Resistencia al daño del auto (spec.tough; 1 = normal). */
+  get toughBody() { return this.spec.tough?.body ?? 1; }
+  get toughSusp() { return this.spec.tough?.susp ?? 1; }
+
   get damageTotal() {
     const d = this.damage;
     const max = Math.max(d.front, d.rear, d.left, d.right, d.susp);
@@ -284,7 +288,7 @@ export class CarSim {
     if (this.simTime - t0 < 0.6 && speed < v0 * 1.25) return 0;
     this.lastHit[zone] = [this.simTime, speed];
     // Crece más que proporcional: 30 km/h ≈ 3 %, 60 ≈ 19 %, 90 ≈ 43 %, 120 km/h ≈ 90 % de la zona.
-    const amount = 0.6 * Math.pow((speed - 5) / 25, 1.5) * factor;
+    const amount = (0.6 * Math.pow((speed - 5) / 25, 1.5) * factor) / this.toughBody;
     d[zone] = Math.min(1, d[zone] + amount);
     if (amount > 0.08) d.susp = Math.min(1, d.susp + amount * 0.25);
     // golpe de costado fuerte: revienta una cubierta de ese lado
@@ -331,7 +335,7 @@ export class CarSim {
     this.rollRate = s * Math.max(Math.abs(this.rollRate), 3.0);
     this.lastQuarter = 0;
     this.overTimer = 0;
-    if (this.damageOn) this.damage.susp = Math.min(1, this.damage.susp + 0.08);
+    if (this.damageOn) this.damage.susp = Math.min(1, this.damage.susp + 0.08 / this.toughSusp);
   }
 
   /**
@@ -344,8 +348,8 @@ export class CarSim {
     this.vel.x *= 0.985; this.vel.z *= 0.985;
     if (!this.damageOn) return;
     // harm: el pajonal casi no hace nada, el monte espinoso pincha y dobla
-    this.damage.susp = Math.min(1, this.damage.susp + (0.004 + sp * 0.0009) * harm);
-    this.damage.front = Math.min(1, this.damage.front + 0.003 * harm);
+    this.damage.susp = Math.min(1, this.damage.susp + ((0.004 + sp * 0.0009) * harm) / this.toughSusp);
+    this.damage.front = Math.min(1, this.damage.front + (0.003 * harm) / this.toughBody);
     if (harm >= 1.5 && Math.random() < 0.006 * harm * Math.min(1, sp / 20)) this.puncture(Math.floor(Math.random() * 4), false); // espinas
   }
 
@@ -364,7 +368,7 @@ export class CarSim {
     this.pitchRate -= 1.2 * k; this.sRollRate += side * 1.1 * k;
     this.vel.x *= 1 - 0.02 * size; this.vel.z *= 1 - 0.02 * size;
     this.landImpact = Math.max(this.landImpact, 2 + 5 * k);
-    if (this.damageOn && sp > 8) this.damage.susp = Math.min(1, this.damage.susp + (sp - 8) * 0.0022 * size);
+    if (this.damageOn && sp > 8) this.damage.susp = Math.min(1, this.damage.susp + ((sp - 8) * 0.0022 * size) / this.toughSusp);
     // una piedra filosa, rápido: puede pinchar (más las de adelante, que la pisan primero)
     if (sp > 9 && Math.random() < 0.1 * size * Math.min(1, (sp - 9) / 15)) this.puncture(Math.random() < 0.65 ? (side > 0 ? 1 : 0) : (side > 0 ? 3 : 2), Math.random() < 0.25);
   }
@@ -425,9 +429,9 @@ export class CarSim {
       if (quarter > this.lastQuarter) {
         this.lastQuarter = quarter;
         if (this.damageOn) {
-          this.damage.susp = Math.min(1, this.damage.susp + 0.05);
+          this.damage.susp = Math.min(1, this.damage.susp + 0.05 / this.toughSusp);
           const side = this.roll > 0 ? 'right' : 'left';
-          this.damage[side] = Math.min(1, this.damage[side] + 0.05);
+          this.damage[side] = Math.min(1, this.damage[side] + 0.05 / this.toughBody);
         }
         this.landImpact = Math.max(this.landImpact, 8);
       }
@@ -574,7 +578,7 @@ export class CarSim {
         this.vel.y = 0;
         this.landImpact = Math.max(this.landImpact, vn + 4);
         // (con gravedad real, 3,8 m/s de caída ≈ 0,75 m de altura)
-        if (this.damageOn && vn > 3.8) this.damage.susp = Math.min(1, this.damage.susp + (vn - 3.8) * 0.031);
+        if (this.damageOn && vn > 3.8) this.damage.susp = Math.min(1, this.damage.susp + ((vn - 3.8) * 0.031) / this.toughSusp);
         if (vn > 5.5 && Math.random() < 0.25) this.puncture(Math.floor(Math.random() * 4), true); // caída muy fuerte
         if (this.overState === 'ok' && Math.abs(this.roll) > this.tipAngle * 0.8) this.beginTumble();
       }

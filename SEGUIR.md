@@ -136,3 +136,47 @@ Datos (fuentes: citroenet.org.uk tabla de fabricados en Argentina, autoweb.com.a
 - Caja de 4 (2CV6 / 602 cc): 5,203 · 2,657 · 1,786 · 1,316, diferencial 8:33 (4,125). Tracción delantera. Máxima ~110–115 km/h; Dyane 6: 0–96 km/h en 30,8 s.
 - Suspensión: brazos tirados (adelante empujados, atrás arrastrados) que actúan sobre un tubo longitudinal por lado con dos resortes: la rueda de adelante y la de atrás del MISMO lado comparten resorte (interconexión delante-atrás, no entre lados). Consecuencias: muy blanda en los pozos y casi sin rigidez al cabeceo (cuando una rueda sube la otra del mismo lado baja), mucha inclinación en las curvas (sin barra estabilizadora), recorrido muy largo. Al inclinarse, la distancia entre ejes crece del lado de afuera. "Batteurs" (amortiguadores de inercia) en las ruedas.
 - Para el juego: mass ~665, frontFrac 0,57, axleF ~1,03 / axleR ~1,37, track 0,63, wheelR ~0,29, aero ~0,00078, latMu ~0,7 (cubierta finita). Falta en `carSim.suspension` un parámetro de interconexión (p. ej. `interlink: 0,7`): el resorte de cada rueda usa una mezcla de su propia compresión y la de la otra rueda del mismo lado (pesada por el reparto de peso), así cabecea blando sin cambiar la altura estática. Datos que no encontré: recorrido en mm, frecuencia, ángulo de inclinación medido.
+
+## Ford Falcon De Luxe (1978–81): hecho, falta que lo pruebe el usuario
+- El usuario eligió la versión "Standard / De Luxe": la de familia o taxi, con el 3.0, caja de 3 en la columna y banco corrido.
+- Ficha `FALCON` en `vehicles.js` (las fuentes están en el comentario).
+  - Motor 188 3.0: 84 CV DIN a 4000 rpm, ~183 Nm a 2000. Seis en línea (`voice.cyl = 6`).
+  - Caja de 3: 2,99 · 1,75 · 1, diferencial 3,50. Tracción trasera, eje rígido con elásticos.
+  - Blanda y sin barra estabilizadora. Dirección lenta, sin asistencia (4,4 vueltas).
+- Modelo en `src/falconModel.js`:
+  - capó largo y chato, con comba y las puntas redondeadas vistas desde arriba;
+  - costados con panza a la altura de la moldura cromada (`sideScale`);
+  - techo combado con los bordes redondeados;
+  - cabina angosta con hombro de chapa (~80 % del ancho, como en las fotos);
+  - parrilla negra de barras verticales, con faros rectangulares (los del De Luxe) y giros que doblan la esquina;
+  - faros traseros horizontales anchos;
+  - interior: banco corrido, volante grande de dos rayos y palanca en la columna (`columnLever` en el kit de carView).
+- Medidas: 1,79 m de ancho, 4,73 m de largo, 2,78 m entre ejes, trochas 1,41 / 1,38 m.
+- Prueba (`tools/c3cv-check.mjs`): 0–100 en 16,5 s y máxima de 154 km/h (cambio de 0,5 s en la columna).
+  - todofalcon dice 14,8 s, pero es una tabla sin fuente.
+  - Medidos: el de 1962 tardó 24 s (Parabrisas). El 3.0 Max Econo de 1990, con 106 CV DIN y caja de 4, tardó 13,9 s.
+  - Con 84 CV y caja de 3, unos 16–17 s es lo coherente. No se le inventó potencia.
+- El usuario pidió: "fijate bien el ancho" y "es más redondeada". Las dos cosas están hechas.
+
+## Resistencia al daño de cada auto (hecho)
+- Nuevo campo `tough: { body, susp }` en cada ficha (1 = normal):
+  | Auto | Carrocería | Suspensión |
+  |---|---|---|
+  | Camión | 1,6 | 1,5 |
+  | Falcon | 1,35 | 1,15 |
+  | 504 | 1,2 | 1,3 |
+  | R12 | 1,0 | 1,05 |
+  | 3CV | 0,65 (chapa finita) | 1,35 (se hizo para el campo) |
+- `carSim` divide por esos valores todo el daño:
+  - golpes y vuelcos → `body`;
+  - pozos, piedras, matas y caídas → `susp`.
+- Choque entre autos (`collide.js`): el daño sale del cambio de velocidad de cada uno, `2·m_otro/(m_yo+m_otro)`, así que el liviano se lleva la peor parte. Con masas iguales queda igual que antes.
+- Prueba: `node tools/damage-check.mjs`.
+  - Pared a 60 km/h: camión 12 %, Falcon 14 %, 504 16 %, R12 19 %, 3CV 29 %.
+  - 3CV contra el camión, de frente a 45 + 45 km/h: el 3CV queda con 88 % y el camión con 2,5 %.
+
+## Daño en multijugador
+- Ya viajaban por la red y se ven en los autos de los demás: las abolladuras, el parabrisas rajado, el humo del motor dañado y las ruedas pinchadas (`dm` y `li`).
+- Nuevo: `hx` = [vapor del radiador roto, humo de frenos], para el vapor del capó y el humo de las ruedas de adelante. El vapor de echar agua ya iba con `sv`.
+- En `main.js`: `heatOf()` y `heatFx()` sirven igual para el auto propio y para los remotos.
+- Las abolladuras ya dependen de la resistencia de cada auto: el mismo golpe le hace más daño al 3CV y eso se ve en la chapa. No hace falta un factor aparte, porque contaría dos veces.

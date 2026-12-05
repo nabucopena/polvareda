@@ -7,6 +7,7 @@ import { TRUCK } from './vehicles.js';
 import { r12Body, r12Glass, r12Lights, r12Wheel, r12SteeringWheel, R12_WHEEL_HUB, R12_COLUMN_TILT, R12_GAUGES, R12_GAUGE_TILT, R12_TELLTALES, R12_TELL_POS, r12GaugeTexture, r12GearLever, R12_LEVER_BASE, r12Arm, r12Hand } from './r12Model.js';
 import * as P5 from './p504Model.js';
 import * as C3 from './c3cvModel.js';
+import * as FA from './falconModel.js';
 
 const clampN = (v, a, b) => Math.min(b, Math.max(a, v));
 // Halos de luces por modelo: [x, y, z] (x + = izquierda). Los giros van por lado.
@@ -23,6 +24,10 @@ const GLOWS = {
   c3cv: {
     head: mirrorX([[0.49, 0.86, 1.45]]), tail: mirrorX([[0.5, 0.6, -2.07]]), rev: mirrorX([[0.12, 0.53, -2.07]]),
     amberL: [[0.66, 0.66, 1.64], [0.5, 0.68, -2.05]], amberR: [[-0.66, 0.66, 1.64], [-0.5, 0.68, -2.05]],
+  },
+  falcon: {
+    head: mirrorX([[0.715, 0.6, 2.2]]), tail: mirrorX([[0.71, 0.68, -2.63]]), rev: [[-0.43, 0.68, -2.63]],
+    amberL: [[0.86, 0.6, 2.18], [0.51, 0.68, -2.63], [0.9, 0.6, 2.05]], amberR: [[-0.86, 0.6, 2.18], [-0.51, 0.68, -2.63], [-0.9, 0.6, 2.05]],
   },
   truck: {
     head: mirrorX([[0.72, 1.22, 2.73]]), tail: mirrorX([[0.82, 1.3, -2.69]]), rev: [[0, 1.3, -2.69]],
@@ -46,6 +51,11 @@ export const C3CV_MIRRORS = [
   { name: 'inner', pos: [0, 1.39, 0.17], size: [0.18, 0.055], aim: [0, 1.25, -3.2], straight: true }, // mira por la luneta (más baja que el techo)
   { name: 'side', pos: [0.72, 1.07, 0.38], size: [0.1, 0.075], aim: [1.4, 1.1, -12], chrome: true },
 ];
+export const FALCON_WINDSHIELD = { bottom: [0.56, 0.92], top: [0.06, 1.345], width: 1.3, wipers: [[0.02, 0.56], [-0.64, 0.52]], sweep: 1.72 };
+export const FALCON_MIRRORS = [
+  { name: 'inner', pos: [0, 1.29, -0.02], size: [0.22, 0.06], aim: [0, 1.32, -3.2], straight: true },
+  { name: 'side', pos: [0.95, 1.0, 0.42], size: [0.13, 0.085], aim: [1.7, 1.05, -12], chrome: true },
+];
 // Lo propio de cada auto con ficha real (carrocería, interior, tablero, vidrios, espejos).
 const KITS = {
   r12: {
@@ -66,6 +76,13 @@ const KITS = {
     lever: C3.c3cvGearLever, leverBase: C3.C3CV_LEVER_BASE, leverPos: C3.C3CV_LEVER_POS, dashLever: true, arm: C3.c3cvArm, hand: C3.c3cvHand,
     windshield: C3CV_WINDSHIELD, mirrors: C3CV_MIRRORS,
     blobShift: -0.2, dashGlow: 0xa8d0e8, needle: 0xff4a2a,
+  },
+  falcon: {
+    body: FA.falconBody, glass: FA.falconGlass, lights: FA.falconLights, wheel: FA.falconWheel, sw: FA.falconSteeringWheel, hub: FA.FALCON_WHEEL_HUB, colTilt: FA.FALCON_COLUMN_TILT,
+    gauges: FA.FALCON_GAUGES, gaugeTilt: FA.FALCON_GAUGE_TILT, tells: FA.FALCON_TELLTALES, tellPos: FA.FALCON_TELL_POS, gaugeTex: FA.falconGaugeTexture,
+    lever: FA.falconGearLever, leverBase: FA.FALCON_LEVER_BASE, leverPos: FA.FALCON_LEVER_POS, columnLever: true, arm: FA.falconArm, hand: FA.falconHand,
+    windshield: FALCON_WINDSHIELD, mirrors: FALCON_MIRRORS,
+    blobShift: 0.2, dashGlow: 0x9fd4a8, needle: 0xff7a2a,
   },
 };
 const GLOW_COLOR = { head: 0xfff0d0, tail: 0xff2a14, rev: 0xffffff, amberL: 0xffa020, amberR: 0xffa020 };
@@ -351,6 +368,8 @@ const MODELS = {
     dent: { f0: 0.7, fl: 1.2, r0: -1.3, rl: 1.25, s0: 0.3, sl: 0.5, k: 0.55 }, decal: [0.82, 0.68, -0.38, 0.36] },
   p504: { wheelR: 0.316, halfW: 0.85, top: 1.48, roof: 1.45, pushY: 1.42, wheelMin: -0.24, wheelMax: 0.17, blob: [2.05, 5.0], rake: [0.025, 0], // trompa alta: en fotos ~12 cm de hueco sobre la rueda adelante y ~5 atrás
     dent: { f0: 0.95, fl: 1.18, r0: -1.25, rl: 1.17, s0: 0.3, sl: 0.5, k: 0.55 }, decal: [0.865, 0.7, -0.12, 0.36] },
+  falcon: { wheelR: 0.322, halfW: 0.9, top: 1.4, roof: 1.4, pushY: 1.38, wheelMin: -0.24, wheelMax: 0.17, blob: [2.15, 5.2],
+    dent: { f0: 1.2, fl: 1.0, r0: -1.6, rl: 1.03, s0: 0.3, sl: 0.55, k: 0.55 }, decal: [0.915, 0.66, -0.25, 0.36] },
   // 3CV: suspensión de recorrido larguísimo (las ruedas cuelgan mucho al levantarse)
   c3cv: { wheelR: 0.29, halfW: 0.74, top: 1.6, roof: 1.58, pushY: 1.55, wheelMin: -0.3, wheelMax: 0.2, blob: [1.85, 4.3],
     dent: { f0: 0.9, fl: 0.85, r0: -1.4, rl: 0.72, s0: 0.3, sl: 0.45, k: 0.55 }, decal: [0.665, 0.64, -0.02, 0.3] },
@@ -914,7 +933,9 @@ export class CarView {
       const wantX = sideOk ? pos[1] : 0;
       if (Math.abs(this.leverAng.x) < 0.04) this.leverAng.z += (pos[0] - this.leverAng.z) * k;
       this.leverAng.x += (wantX - this.leverAng.x) * k;
-      if (this.kit.dashLever) { // palanca del tablero: se empuja/tira a lo largo y se gira para cambiar de plano
+      if (this.kit.columnLever) { // en la columna: se tira/empuja (plano) y se sube/baja (marcha)
+        this.lever.rotation.set(0, this.leverAng.z * 1.6, -this.leverAng.x * 1.3);
+      } else if (this.kit.dashLever) { // palanca del tablero: se empuja/tira a lo largo y se gira para cambiar de plano
         this.lever.position.z = this.kit.leverBase[2] + this.leverAng.x * 0.25;
         this.lever.rotation.set(0, 0, -this.leverAng.z * 2.5);
       } else this.lever.rotation.set(this.leverAng.x, 0, this.leverAng.z);
