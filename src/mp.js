@@ -1,6 +1,7 @@
-import { Vector3 } from 'three';
 import { VEHICLES } from './vehicles.js';
-import { Host, Client, LocalHost, LocalClient, WsHost, WsClient } from './net.js';
+import { Host, Client, LocalHost, LocalClient, WsHost, WsClient, iceServers } from './net.js';
+import { Mesh } from './mesh.js';
+export { RemoteCar } from './remoteCar.js';
 
 // ?local=1 -> transporte de prueba entre pestañas (sin red).
 export const LOCAL_TEST = new URLSearchParams(location.search).has('local');
@@ -24,11 +25,6 @@ const r2 = (v) => Math.round(v * 100) / 100;
 const ok3 = (a) => Array.isArray(a) && a.length === 3 && a.every((x) => Number.isFinite(x) && Math.abs(x) < 50000);
 const num = (x) => (Number.isFinite(x) ? x : 0);
 
-/**
- * Auto de otro jugador. Se mueve por "dead reckoning": a partir del último estado recibido
- * se predice dónde está ahora (posición + velocidad × antigüedad) y se corrige suavemente.
- * Expone los mismos campos que CarSim para que CarView y los choques lo traten igual.
- */
 /** Evento de animal recibido, validado (índice, tipo, hora y empujón razonables). */
 function okAnimal(m) {
   if (!Number.isInteger(m.a) || m.a < 0 || m.a > 2000 || !Number.isFinite(m.te) || m.te < 0 || m.te > 1e5) return null;
@@ -37,111 +33,26 @@ function okAnimal(m) {
   return { a: m.a, e: m.e, te: m.te, kx: f(m.kx, 1), kz: f(m.kz, 1), v: f(m.v, 10) };
 }
 
-export class RemoteCar {
-  constructor(terrain) {
-    this.terrain = terrain;
-    this.pos = new Vector3();
-    this.vel = new Vector3();
-    this.yaw = 0;
-    this.yawRate = 0;
-    this.steer = 0;
-    this.contact = true;
-    this.forwardSpeed = 0;
-    this.wheelRot = 0;
-    this.landImpact = 0;
-    this.longAccel = 0;
-    this.road = 1;
-    this.damage = { front: 0, rear: 0, left: 0, right: 0, susp: 0 };
-    this.roll = 0;
-    this.overState = 'ok';
-    this.overTimer = 0;
-    this.last = null;
-    this._p = new Vector3();
-  }
 
-  get speed() {
-    return Math.hypot(this.vel.x, this.vel.z);
-  }
-
-  place(x, z, yaw) {
-    this.pos.set(x, this.terrain.heightAt(x, z), z);
-    this.vel.set(0, 0, 0);
-    this.yaw = yaw;
-    this.last = null;
-  }
-
-  setState(m, now) {
-    const prev = this.last;
-    const s = { p: m.p, v: m.v, yaw: m.y, steer: m.st, t: now };
-    if (prev) {
-      const dt = Math.max(0.02, (now - prev.t) / 1000);
-      let dy = s.yaw - prev.yaw;
-      dy = Math.atan2(Math.sin(dy), Math.cos(dy));
-      this.yawRate = dy / dt;
-      if (prev.v[1] < -9 && s.v[1] > -2) this.landImpact = -prev.v[1];
-    } else {
-      this.pos.fromArray(s.p);
-      this.yaw = s.yaw;
-    }
-    this.last = s;
-    if (Array.isArray(m.ro) && m.ro.length === 3) {
-      const [r, st, tm] = m.ro;
-      this.rollTarget = Number.isFinite(r) ? r : 0;
-      this.overState = ['ok', 'tumble', 'over', 'push'][st] || 'ok';
-      this.overTimer = Number.isFinite(tm) ? tm : 0;
-    } else { this.rollTarget = 0; this.overState = 'ok'; }
-    if (Number.isFinite(m.li)) {
-      const li = m.li | 0;
-      this.lamps = { lights: Math.min(2, li & 3), high: !!(li & 4), brake: !!(li & 8), reverse: !!(li & 16), sigL: !!(li & 32), sigR: !!(li & 64), horn: !!(li & 128), wipers: Math.min(2, (li >> 8) & 3) };
-      this.flat = [0, 1, 2, 3].map((k) => ((li >> (10 + k)) & 1 ? 1 : 0)); // el dibujo baja esa esquina
-      // bocina: avisar apenas llega (sin esperar a que se dibuje un cuadro, que con la ventana en
-      // segundo plano no pasa)
-      if (this.lamps.horn !== !!this.hornWas) { this.hornWas = this.lamps.horn; this.onHorn?.(this.lamps.horn); }
-    }
-    // el piloto afuera: cambiando una rueda o echándole agua al motor
-    this.service = Array.isArray(m.sv) && m.sv.length === 3 && (m.sv[0] === 1 || m.sv[0] === 2) ? [m.sv[0], Math.min(1, Math.max(0, +m.sv[1] || 0)), (m.sv[2] | 0) & 3] : null;
-    this.heat = Array.isArray(m.hx) && m.hx.length === 2 ? m.hx.map((v) => (Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : 0)) : null;
-    if (Array.isArray(m.dm) && m.dm.length === 5) {
-      const [f, r, l, rt, su] = m.dm.map((v) => (Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : 0));
-      Object.assign(this.damage, { front: f, rear: r, left: l, right: rt, susp: su });
-    }
-  }
-
-  get damageTotal() {
-    const d = this.damage;
-    return Math.min(1, 0.55 * Math.max(d.front, d.rear, d.left, d.right, d.susp) + 0.09 * (d.front + d.rear + d.left + d.right + d.susp));
-  }
-
-  update(dt, now) {
-    const L = this.last;
-    if (!L) return;
-    const age = Math.min((now - L.t) / 1000, 0.3);
-    const p = this._p.set(L.p[0] + L.v[0] * age, L.p[1] + L.v[1] * age, L.p[2] + L.v[2] * age);
-    if (p.distanceToSquared(this.pos) > 64) this.pos.copy(p);
-    else this.pos.lerp(p, Math.min(1, dt * 12));
-    const g = this.terrain.heightAt(this.pos.x, this.pos.z);
-    if (this.pos.y < g) this.pos.y = g;
-    this.vel.fromArray(L.v);
-    let dy = L.yaw + this.yawRate * age - this.yaw;
-    dy = Math.atan2(Math.sin(dy), Math.cos(dy));
-    this.yaw += dy * Math.min(1, dt * 12);
-    this.steer = L.steer;
-    this.roll += ((this.rollTarget || 0) - this.roll) * Math.min(1, dt * 12);
-    if (this.overState === 'push') this.overTimer = Math.max(0, this.overTimer - dt);
-    this.contact = this.pos.y - g < 0.4;
-    this.forwardSpeed = this.vel.x * Math.sin(this.yaw) + this.vel.z * Math.cos(this.yaw);
-    this.wheelRot += (this.forwardSpeed / 0.55) * dt;
-  }
-}
+const okCar = (c) => (VEHICLES.some((v) => v.id === c) ? c : 'truck');
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const AWAY_MS = 25000; // cuánto se le guarda el lugar a un jugador que se desconectó en carrera
 
 /**
- * Sesión de juego en red. El anfitrión mantiene la lista oficial de jugadores y reenvía
- * los estados; cada jugador simula su propio auto (sin esperar al servidor = sin lag al manejar).
+ * Sesión de juego en red. El anfitrión mantiene la lista oficial de jugadores, la largada, el orden y
+ * los tiempos; cada jugador simula su propio auto (sin esperar a nadie = sin lag al manejar).
  *
- * Mensajes:  hello · welcome · lobby · car (cambio de vehículo) · start · s (estado) · fin · left · full
+ * Los estados de los autos van directo entre jugadores por la malla (src/mesh.js) cuando se puede; el
+ * anfitrión reenvía por la sala sólo a los pares que no lograron conectarse directo.
+ * Cada estado lleva la hora común de la sala (`ts`) y un número (`n`): los repetidos se descartan.
+ *
+ * Si el anfitrión se va, sigue el primero de la lista (el orden en que entraron): con el servidor lo
+ * decide el servidor; directo (PeerJS) o entre pestañas, el sucesor toma el código de la sala y los
+ * demás se vuelven a conectar a él con el mismo id. La carrera no se corta.
+ *
+ * Mensajes de sala:  hello · welcome · lobby · car · start · s (estado) · order · fin · left · full ·
+ *                    ping/pong (reloj) · sig (señalización de la malla) · lk (enlaces directos abiertos) · an (animal)
  */
-const okCar = (c) => (VEHICLES.some((v) => v.id === c) ? c : 'truck');
-
 export class Session {
   constructor({ isHost, name, color, car = 'truck', track = 'desierto', damage = true, night = false }) {
     this.myCar = okCar(car);
@@ -153,58 +64,101 @@ export class Session {
     this.myName = cleanName(name);
     this.myColor = COLORS.includes(color) ? color : COLORS[0];
     this.selfId = isHost ? 'host' : null;
-    this.players = new Map(); // id -> { id, name, color, state, progress, finishTime }
+    this.hostId = isHost ? 'host' : null;
+    this.players = new Map(); // id -> { id, name, color, car, progress, finishTime, waiting, away }
     this.phase = 'lobby'; // lobby | racing
     this.sendTimer = 0;
-    // Reloj común: cada invitado estima la diferencia entre su reloj y el del anfitrión.
-    this.offset = 0; // ms a sumar al reloj local para obtener el del anfitrión
+    this.seq = 0; // número del último estado mandado
+    this.lastN = new Map(); // id -> { n, ts } último estado aceptado de cada uno
+    this.direct = new Map(); // (anfitrión) id -> Set de ids con los que tiene enlace directo
+    this.meshTimer = 0;
+    this.linksSent = '';
+    this.linksTimer = 0;
+    // Reloj común: la hora del anfitrión. Cada invitado estima la diferencia con su reloj; si después
+    // le toca ser anfitrión conserva esa diferencia, así la hora de la sala sigue igual para todos.
+    this.offset = 0; // ms a sumar al reloj local para obtener el de la sala
     this.clockSamples = [];
     this.hostOrder = null; // orden oficial que manda el anfitrión (los invitados lo muestran tal cual)
     this.orderTimer = 0;
     // Callbacks hacia el juego:
     this.onLobby = this.onStart = this.onPlayerState = this.onPlayerLeft = this.onFinish = this.onClosed = this.onTrack = null;
+    this.onHostChange = this.onReconnecting = this.onReconnected = null;
+  }
+
+  /** Hora común de la sala (ms). */
+  hostNow() {
+    return performance.now() + this.offset;
   }
 
   // ---------- Anfitrión ----------
   async host() {
-    const h = (this.net = makeHost());
-    h.onLost = (why) => this.onClosed?.(`Se cerró la sala: ${why}.`);
+    const h = makeHost();
     const code = await h.open();
     this.code = code;
     this.players.set('host', { id: 'host', name: this.myName, color: this.myColor, car: this.myCar, progress: 0, finishTime: null });
+    this.useHost(h);
+    this.broadcastLobby(); // avisa al servidor que la sala existe (lista de salas abiertas)
+    this.startMesh();
+    return code;
+  }
+
+  useHost(h) {
+    this.net = h;
+    h.onLost = (why) => this.onClosed?.(`Se cerró la sala: ${why}.`);
     h.onData = (id, m) => this.hostReceive(id, m);
     h.onLeave = (id) => {
-      if (!this.players.has(id)) return;
-      this.players.delete(id);
-      h.broadcast({ t: 'left', id });
-      this.onPlayerLeft?.(id);
-      this.broadcastLobby();
+      const p = this.players.get(id);
+      if (!p) return;
+      // en carrera se le guarda el lugar un rato por si vuelve (corte de red, cambio de anfitrión)
+      if (this.phase === 'racing' && !p.waiting) { p.away = performance.now(); this.broadcastLobby(); }
+      else this.removePlayer(id);
     };
-    this.broadcastLobby(); // avisa al servidor que la sala existe (lista de salas abiertas)
-    return code;
+  }
+
+  removePlayer(id) {
+    if (!this.players.has(id) || id === this.selfId) return;
+    this.players.delete(id);
+    this.lastN.delete(id);
+    this.direct.delete(id);
+    if (this.isHost) this.net.broadcast({ t: 'left', id });
+    this.onPlayerLeft?.(id);
+    if (this.isHost) this.broadcastLobby();
+    else this.onLobby?.();
+    this.syncMesh();
   }
 
   hostReceive(id, m) {
     if (!m || typeof m !== 'object') return;
     const h = this.net;
     if (m.t === 'hello') {
+      const back = this.players.get(id);
+      if (back) {
+        // vuelve alguien que ya estaba (se le cortó la red o cambió el anfitrión): conserva su lugar
+        back.away = 0;
+        h.send(id, { t: 'welcome', id, phase: this.phase, host: this.selfId, back: true });
+        this.broadcastLobby();
+        return;
+      }
       if (this.players.size >= MAX_PLAYERS) { h.send(id, { t: 'full' }); setTimeout(() => h.kick(id), 300); return; }
       const used = new Set([...this.players.values()].map((p) => p.color));
       let color = COLORS.includes(m.color) && !used.has(m.color) ? m.color : COLORS.find((c) => !used.has(c));
       this.players.set(id, { id, name: cleanName(m.name), color, car: okCar(m.car), progress: 0, finishTime: null, waiting: this.phase === 'racing' });
-      h.send(id, { t: 'welcome', id, phase: this.phase });
+      this.lastN.delete(id);
+      h.send(id, { t: 'welcome', id, phase: this.phase, host: this.selfId });
       this.broadcastLobby();
       return;
     }
     const p = this.players.get(id);
     if (!p) return;
-    if (m.t === 'ping' && Number.isFinite(m.c)) { h.send(id, { t: 'pong', c: m.c, h: performance.now() }); return; }
+    if (p.away) { p.away = 0; this.broadcastLobby(); }
+    if (m.t === 'ping' && Number.isFinite(m.c)) { h.send(id, { t: 'pong', c: m.c, h: this.hostNow() }); return; }
     if (m.t === 'car') { p.car = okCar(m.car); this.broadcastLobby(); return; }
-    if (m.t === 's' && ok3(m.p) && ok3(m.v)) {
-      const out = { t: 's', id, p: m.p, v: m.v, y: num(m.y), st: num(m.st), pr: num(m.pr), dm: Array.isArray(m.dm) ? m.dm.slice(0, 5).map(num) : undefined, ro: Array.isArray(m.ro) ? m.ro.slice(0, 3).map(num) : undefined, li: num(m.li), sv: Array.isArray(m.sv) ? m.sv.slice(0, 3).map(num) : undefined, hx: Array.isArray(m.hx) ? m.hx.slice(0, 2).map(num) : undefined };
-      p.progress = out.pr;
-      this.onPlayerState?.(id, out);
-      h.broadcast(out, id);
+    if (m.t === 's') this.gotState(id, m);
+    else if (m.t === 'sig' && typeof m.to === 'string') {
+      if (m.to === this.selfId) this.mesh?.signal(id, m.d);
+      else if (this.players.has(m.to)) h.send(m.to, { t: 'sig', from: id, d: m.d });
+    } else if (m.t === 'lk' && Array.isArray(m.ids)) {
+      this.direct.set(id, new Set(m.ids.filter((x) => typeof x === 'string').slice(0, MAX_PLAYERS)));
     } else if (m.t === 'an') {
       const ev = okAnimal(m);
       if (ev) { this.onAnimal?.(ev); h.broadcast({ t: 'an', ...ev }, id); }
@@ -215,18 +169,50 @@ export class Session {
     }
   }
 
+  /** ¿`a` y `b` se hablan directo? (el anfitrión decide así a quién reenviarle cada estado) */
+  linked(a, b) {
+    if (a === this.selfId) return !!this.mesh?.isOpen(b);
+    if (b === this.selfId) return !!this.mesh?.isOpen(a);
+    return !!(this.direct.get(a)?.has(b) && this.direct.get(b)?.has(a));
+  }
+
+  /** Llegó el estado de un auto (por la sala o por la malla). */
+  gotState(id, m) {
+    if (id === this.selfId || !ok3(m.p) || !ok3(m.v)) return;
+    const p = this.players.get(id);
+    if (!p) return;
+    const n = Number.isInteger(m.n) ? m.n : null, ts = Number.isFinite(m.ts) ? m.ts : null;
+    const last = this.lastN.get(id);
+    // repetido (llegó por los dos caminos) o más viejo que el último; salvo que el otro haya vuelto a
+    // empezar la cuenta (recargó la página)
+    if (n != null && last && n <= last.n && !(ts != null && ts > last.ts + 2000)) return;
+    if (n != null) this.lastN.set(id, { n, ts: ts ?? 0 });
+    const out = { t: 's', id, p: m.p, v: m.v, y: num(m.y), st: num(m.st), pr: num(m.pr), dm: Array.isArray(m.dm) ? m.dm.slice(0, 5).map(num) : undefined, ro: Array.isArray(m.ro) ? m.ro.slice(0, 3).map(num) : undefined, li: num(m.li), sv: Array.isArray(m.sv) ? m.sv.slice(0, 3).map(num) : undefined, hx: Array.isArray(m.hx) ? m.hx.slice(0, 2).map(num) : undefined, ts: ts ?? undefined, n: n ?? undefined };
+    p.progress = out.pr;
+    this.onPlayerState?.(id, out);
+    if (this.isHost) for (const g of this.players.keys()) if (g !== id && g !== this.selfId && !this.linked(id, g)) this.net.send(g, out);
+  }
+
   /** Cambiar de vehículo (en la sala de espera). */
   setCar(car) {
     this.myCar = okCar(car);
-    if (this.isHost) { this.players.get('host').car = this.myCar; this.broadcastLobby(); }
+    if (this.isHost) { this.players.get(this.selfId).car = this.myCar; this.broadcastLobby(); }
     else this.net?.send({ t: 'car', car: this.myCar });
   }
 
+  /** Quién toma la sala si se va el anfitrión: el primero de la lista (el que entró antes). */
+  heir() {
+    for (const id of this.players.keys()) if (id !== this.hostId && !this.players.get(id).waiting) return id;
+    for (const id of this.players.keys()) if (id !== this.hostId) return id;
+    return null;
+  }
+
   broadcastLobby() {
-    const players = [...this.players.values()].map(({ id, name, color, car, waiting }) => ({ id, name, color, car, waiting: !!waiting }));
-    this.net.broadcast({ t: 'lobby', players, phase: this.phase, track: this.track });
-    this.net.sendInfo?.({ name: this.myName, track: this.track, phase: this.phase, visible: this.visible });
+    const players = [...this.players.values()].map(({ id, name, color, car, waiting, away }) => ({ id, name, color, car, waiting: !!waiting, away: !!away }));
+    this.net.broadcast({ t: 'lobby', players, phase: this.phase, track: this.track, host: this.selfId });
+    this.net.sendInfo?.({ name: this.myName, track: this.track, phase: this.phase, visible: this.visible, heir: this.heir() });
     this.onLobby?.();
+    this.syncMesh();
   }
 
   /** Sólo el anfitrión: largar (o relargar) la carrera para todos. */
@@ -234,15 +220,15 @@ export class Session {
     this.phase = 'racing';
     const order = [...this.players.keys()];
     for (const p of this.players.values()) { p.finishTime = null; p.progress = 0; p.waiting = false; }
-    // Largada a una hora fija del reloj del anfitrión: todos largan en el mismo instante,
+    // Largada a una hora fija del reloj de la sala: todos largan en el mismo instante,
     // aunque el aviso les llegue con distinto retraso o estén terminando de cargar la pista.
-    const at = performance.now() + 4500;
+    const at = this.hostNow() + 4500;
     this.hostOrder = null;
     // semilla común de la carrera (clima, animales): la misma para todos
     this.raceSeed = Math.floor(Math.random() * 4294967296);
     this.net.broadcast({ t: 'start', order, track: this.track, at, damage: this.damage, night: this.night, seed: this.raceSeed });
     this.broadcastLobby();
-    this.onStart?.(order, this.track, at, this.damage, this.night);
+    this.onStart?.(order, this.track, at - this.offset, this.damage, this.night);
   }
 
   /** Sólo el anfitrión: cambiar de pista (los invitados la cargan solos). */
@@ -252,44 +238,111 @@ export class Session {
     this.broadcastLobby();
   }
 
+  /** Me toca ser el anfitrión (se fue el anterior). `h`: la conexión de anfitrión ya abierta. */
+  becomeHost(h, viaServer) {
+    const old = this.hostId;
+    this.isHost = true;
+    this.hostId = this.selfId;
+    clearInterval(this.pingTimer);
+    this.clockSamples = [];
+    this.hostOrder = null;
+    this.orderTimer = 0;
+    this.useHost(h);
+    const now = performance.now();
+    // directo o entre pestañas los demás se tienen que volver a conectar: se les guarda el lugar
+    if (!viaServer) for (const [id, p] of this.players) if (id !== this.selfId && id !== old) p.away = now;
+    if (old && old !== this.selfId) this.removePlayer(old);
+    this.broadcastLobby();
+    this.onHostChange?.(true);
+  }
+
   // ---------- Invitado ----------
   async join(code) {
     const c = (this.net = makeClient());
     this.code = code.toUpperCase();
-    c.onClose = (why) => this.reconnect(why);
-    let welcomed;
-    const ready = new Promise((res, rej) => { welcomed = { res, rej }; });
-    c.onData = (m) => {
-      if (!m || typeof m !== 'object') return;
-      if (m.t === 'welcome') { this.selfId = m.id; this.phase = m.phase; welcomed.res(); }
-      else if (m.t === 'full') welcomed.rej(new Error('La sala está llena (máximo 8).'));
-      else this.clientReceive(m);
-    };
-    await c.join(code);
-    c.send({ t: 'hello', name: this.myName, color: this.myColor, car: this.myCar });
-    await ready;
-    this.startClockSync();
+    this.wireClient(c);
+    await this.connectGuest();
+    this.startMesh();
   }
 
-  /** El invitado perdió la conexión: reintenta una vez antes de volver al menú. */
-  async reconnect(why) {
-    if (this.closed) return;
-    if (this.retrying) { this.onClosed?.(`Se cortó la conexión con el anfitrión (${why}).`); return; }
-    this.retrying = true;
-    this.onReconnecting?.();
-    try { this.net.close(); } catch { /* nada */ }
-    try {
-      await this.join(this.code);
-      this.retrying = false;
-      this.onReconnected?.();
-    } catch (e) {
-      this.onClosed?.(`Se cortó la conexión con el anfitrión (${why}). Al reintentar: ${e.message}`);
+  wireClient(c) {
+    c.onClose = (why) => this.lostHost(why);
+    c.onPromoted = (h) => this.becomeHost(h, true); // servidor: me pasó la sala
+    c.onHostChange = (id) => this.hostChanged(id); // servidor: la sala pasó a otro
+    c.onData = (m) => {
+      if (!m || typeof m !== 'object') return;
+      if (m.t === 'welcome') {
+        this.selfId = m.id;
+        this.phase = m.phase;
+        this.hostId = typeof m.host === 'string' ? m.host : 'host';
+        this.welcomeWait?.res();
+      } else if (m.t === 'full') this.welcomeWait?.rej(new Error('La sala está llena (máximo 8).'));
+      else this.clientReceive(m);
+    };
+  }
+
+  /** Conectarse (o volver a conectarse) a la sala y presentarse. */
+  async connectGuest() {
+    const c = this.net;
+    const ready = new Promise((res, rej) => { this.welcomeWait = { res, rej }; });
+    await c.join(this.code);
+    c.send({ t: 'hello', name: this.myName, color: this.myColor, car: this.myCar });
+    await Promise.race([ready, sleep(10000).then(() => { throw new Error('El anfitrión no respondió.'); })]);
+    this.welcomeWait = null;
+    this.startClockSync();
+    if (this.mesh && this.mesh.selfId !== this.selfId) { this.mesh.close(); this.mesh = null; this.startMesh(); }
+  }
+
+  /** Servidor: la sala pasó a otro jugador. */
+  hostChanged(id) {
+    const old = this.hostId;
+    this.hostId = id;
+    this.clockSamples = [];
+    this.startClockSync();
+    if (old && old !== id) this.removePlayer(old);
+    this.onHostChange?.(false);
+  }
+
+  /**
+   * Se cortó la conexión con el anfitrión. Si me toca sucederlo (y no lo veo por la malla: si lo veo,
+   * el que se cortó soy yo), tomo el código de la sala; si no, me vuelvo a conectar al código (al
+   * anfitrión de siempre o al nuevo) hasta que alguno conteste.
+   */
+  async lostHost(why) {
+    if (this.closed || this.recovering) return;
+    this.recovering = true;
+    const old = this.hostId;
+    const heir = [...this.players.keys()].find((id) => id !== old && !this.players.get(id).waiting) ?? null;
+    const mine = heir === this.selfId && transport.kind !== 'relay';
+    this.onReconnecting?.(mine);
+    const until = performance.now() + 30000;
+    let err = '';
+    while (!this.closed && performance.now() < until) {
+      if (mine && !this.mesh?.isOpen(old)) {
+        const h = makeHost();
+        try {
+          await h.open(this.code);
+          try { this.net.close(); } catch { /* ya cerrada */ }
+          this.recovering = false;
+          this.becomeHost(h, false);
+          return;
+        } catch (e) { err = e?.type || e?.message || String(e); try { h.close(); } catch { /* nada */ } }
+      }
+      try {
+        await this.connectGuest();
+        this.recovering = false;
+        this.onReconnected?.();
+        return;
+      } catch (e) { err = e?.message || String(e); }
+      await sleep(700 + Math.random() * 600);
     }
+    this.recovering = false;
+    if (!this.closed) this.onClosed?.(`Se cortó la conexión con el anfitrión (${why}).${err ? ' Al reintentar: ' + err : ''}`);
   }
 
   /** Mide el reloj del anfitrión varias veces y se queda con la medición de menor demora. */
   startClockSync() {
-    const ping = () => this.net.send({ t: 'ping', c: performance.now() });
+    const ping = () => { if (!this.isHost) this.net.send({ t: 'ping', c: performance.now() }); };
     for (let k = 0; k < 6; k++) setTimeout(ping, k * 150);
     clearInterval(this.pingTimer);
     this.pingTimer = setInterval(ping, 2000);
@@ -313,59 +366,104 @@ export class Session {
       }
       return;
     }
-    if (m.t === 'lobby') {
+    if (m.t === 'lobby' && Array.isArray(m.players)) {
       const keep = new Map();
       for (const pl of m.players) {
+        if (!pl || typeof pl.id !== 'string') continue;
         const old = this.players.get(pl.id);
-        keep.set(pl.id, { ...(old || { progress: 0, finishTime: null }), id: pl.id, name: cleanName(pl.name), color: COLORS.includes(pl.color) ? pl.color : COLORS[0], car: okCar(pl.car), waiting: pl.waiting });
+        keep.set(pl.id, { ...(old || { progress: 0, finishTime: null }), id: pl.id, name: cleanName(pl.name), color: COLORS.includes(pl.color) ? pl.color : COLORS[0], car: okCar(pl.car), waiting: !!pl.waiting, away: !!pl.away });
       }
-      for (const id of this.players.keys()) if (!keep.has(id)) this.onPlayerLeft?.(id);
+      for (const id of this.players.keys()) if (!keep.has(id)) { this.lastN.delete(id); this.onPlayerLeft?.(id); }
       this.players = keep;
       this.phase = m.phase;
+      if (typeof m.host === 'string') this.hostId = m.host;
       if (typeof m.track === 'string' && m.track !== this.track) { this.track = m.track; this.onTrack?.(m.track); }
       this.onLobby?.();
+      this.syncMesh();
     } else if (m.t === 'start' && Array.isArray(m.order)) {
       this.phase = 'racing';
       for (const p of this.players.values()) { p.finishTime = null; p.progress = 0; p.waiting = false; }
       if (typeof m.track === 'string') this.track = m.track;
       this.raceSeed = Number.isFinite(m.seed) ? m.seed >>> 0 : Math.floor((m.at || 0) / 1000);
+      this.damage = m.damage !== false; // por si después me toca ser el anfitrión
+      this.night = m.night === true;
       this.hostOrder = null;
       const at = Number.isFinite(m.at) ? m.at - this.offset : performance.now() + 4000; // a mi reloj
-      this.onStart?.(m.order, this.track, at, m.damage !== false, m.night === true);
-    } else if (m.t === 's' && m.id !== this.selfId && ok3(m.p) && ok3(m.v)) {
-      const p = this.players.get(m.id);
-      if (p) { p.progress = m.pr; this.onPlayerState?.(m.id, m); }
+      this.onStart?.(m.order, this.track, at, this.damage, this.night);
+    } else if (m.t === 's' && typeof m.id === 'string') {
+      this.gotState(m.id, m);
+    } else if (m.t === 'sig' && typeof m.from === 'string') {
+      this.mesh?.signal(m.from, m.d);
     } else if (m.t === 'an') {
       const ev = okAnimal(m);
       if (ev) this.onAnimal?.(ev);
     } else if (m.t === 'fin') {
       const p = this.players.get(m.id);
       if (p) { p.finishTime = m.time; this.onFinish?.(m.id, m.time); }
-    } else if (m.t === 'left') {
-      this.players.delete(m.id);
-      this.onPlayerLeft?.(m.id);
-      this.onLobby?.();
+    } else if (m.t === 'left' && typeof m.id === 'string') {
+      this.removePlayer(m.id);
     }
   }
 
+  // ---------- Malla ----------
+  async startMesh() {
+    if (this.mesh || typeof RTCPeerConnection === 'undefined' || !this.selfId) return;
+    let ice = [];
+    if (!LOCAL_TEST) { try { ice = await iceServers(); } catch { /* sólo directo en la red */ } }
+    if (this.mesh || this.closed) return;
+    const mesh = (this.mesh = new Mesh(this.selfId, (to, d) => this.sendSig(to, d), ice));
+    mesh.onMessage = (from, m) => { if (m.t === 's') this.gotState(from, m); };
+    mesh.onChange = () => this.reportLinks();
+    this.syncMesh();
+  }
+
+  sendSig(to, d) {
+    if (this.isHost) this.net.send(to, { t: 'sig', from: this.selfId, d });
+    else this.net.send({ t: 'sig', to, d });
+  }
+
+  syncMesh() {
+    this.mesh?.want([...this.players.keys()]);
+  }
+
+  /** (invitado) Le cuenta al anfitrión con quiénes tiene enlace directo. */
+  reportLinks(force = false) {
+    if (this.isHost || !this.mesh) return;
+    const ids = this.mesh.openIds().sort();
+    const k = ids.join(',');
+    if (!force && k === this.linksSent) return;
+    this.linksSent = k;
+    this.net.send({ t: 'lk', ids });
+  }
+
   // ---------- Ambos ----------
-  /** Llamar cada cuadro: envía el estado del auto propio ~20 veces por segundo. */
+  /** Llamar cada cuadro: envía el estado del auto propio 25 veces por segundo. */
   tick(dt, sim, progress) {
     const me = this.players.get(this.selfId);
     if (me) me.progress = progress;
-    // El anfitrión es el árbitro: cada 1/4 s manda el orden oficial y los tiempos de llegada.
-    if (this.isHost && this.phase === 'racing' && (this.orderTimer -= dt) <= 0) {
-      this.orderTimer = 0.25;
-      const st = this.computeStandings();
-      const fin = {};
-      for (const p of st) if (p.finishTime != null) fin[p.id] = p.finishTime;
-      this.net.broadcast({ t: 'order', ids: st.map((p) => p.id), fin });
+    if (this.isHost) {
+      // El anfitrión es el árbitro: cada 1/4 s manda el orden oficial y los tiempos de llegada.
+      if (this.phase === 'racing' && (this.orderTimer -= dt) <= 0) {
+        this.orderTimer = 0.25;
+        const st = this.computeStandings();
+        const fin = {};
+        for (const p of st) if (p.finishTime != null) fin[p.id] = p.finishTime;
+        this.net.broadcast({ t: 'order', ids: st.map((p) => p.id), fin });
+      }
+      // los que se desconectaron y no volvieron
+      const now = performance.now();
+      for (const [id, p] of this.players) if (p.away && now - p.away > AWAY_MS) this.removePlayer(id);
     }
+    if ((this.meshTimer -= dt) <= 0) { this.meshTimer = 2; this.syncMesh(); }
+    if ((this.linksTimer -= dt) <= 0) { this.linksTimer = 3; this.reportLinks(true); }
     this.sendTimer += dt;
     if (this.sendTimer < 1 / SEND_HZ) return;
     this.sendTimer = 0;
     const msg = {
       t: 's',
+      id: this.selfId,
+      n: ++this.seq,
+      ts: Math.round(this.hostNow()),
       p: [r2(sim.pos.x), r2(sim.pos.y), r2(sim.pos.z)],
       v: [r2(sim.vel.x), r2(sim.vel.y), r2(sim.vel.z)],
       y: r2(sim.yaw), st: r2(sim.steer), pr: r2(progress),
@@ -378,8 +476,16 @@ export class Session {
       sv: sim.service ? sim.service.map((v) => Math.round(v * 100) / 100) : undefined, // cambiando la rueda o echando agua
       hx: sim.heat && (sim.heat[0] > 0 || sim.heat[1] > 0) ? sim.heat.map(r2) : undefined, // vapor del radiador y humo de frenos
     };
-    if (this.isHost) this.net.broadcast({ ...msg, id: 'host' });
-    else this.net.send(msg);
+    // directo a los que tengo enlace; por la sala sólo si hace falta
+    const str = this.mesh ? JSON.stringify(msg) : null;
+    let viaRoom = false;
+    for (const id of this.players.keys()) {
+      if (id === this.selfId) continue;
+      if (this.mesh?.sendTo(id, str)) continue;
+      if (this.isHost) this.net.send(id, msg);
+      else viaRoom = true;
+    }
+    if (viaRoom && !this.recovering) this.net.send(msg);
   }
 
   /** Algo le pasó a un animal (bocina cerca o choque): que lo vean igual todos. */
@@ -392,7 +498,7 @@ export class Session {
   finish(time) {
     const me = this.players.get(this.selfId);
     if (me) me.finishTime = time;
-    if (this.isHost) this.net.broadcast({ t: 'fin', id: 'host', time });
+    if (this.isHost) this.net.broadcast({ t: 'fin', id: this.selfId, time });
     else this.net.send({ t: 'fin', time });
   }
 
@@ -417,9 +523,26 @@ export class Session {
     });
   }
 
+  /** Para el panel de red: cómo me llega cada jugador. */
+  netInfo() {
+    const rows = [];
+    for (const p of this.players.values()) {
+      if (p.id === this.selfId) continue;
+      const L = this.mesh?.links.get(p.id);
+      const direct = !!this.mesh?.isOpen(p.id);
+      const via = direct ? 'directo' + (L.kind ? ` (${L.kind})` : '')
+        : this.isHost || p.id === this.hostId ? 'por la sala' : 'por el anfitrión';
+      const rtt = direct ? L.rtt : p.id === this.hostId ? this.rtt : null;
+      rows.push({ id: p.id, name: p.name, color: p.color, via, rtt, away: !!p.away, host: p.id === this.hostId, trying: !!L && !L.dead && !L.open });
+    }
+    const heir = this.heir();
+    return { rows, isHost: this.isHost, heir: heir === this.selfId ? 'vos' : this.players.get(heir)?.name || '—', clockRtt: this.rtt ?? null };
+  }
+
   close() {
     this.closed = true;
     clearInterval(this.pingTimer);
+    this.mesh?.close();
     this.net?.close();
   }
 }

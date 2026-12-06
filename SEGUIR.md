@@ -41,7 +41,10 @@ Leé esto primero si venís a continuar el trabajo. Actualizalo al terminar cada
 | `src/audio.js` | Todo el sonido sintetizado con Web Audio: motor, chillido, bocina (propia y ajena), arranque, relé |
 | `src/effects.js` | `Dust` (partículas cortas) y `DustCloud` (nube que queda colgada, `densityAt`) |
 | `src/input.js` | Acciones configurables (`ACTIONS`), guardadas en `localStorage` con la clave `polvareda.keys`. Al agregar una acción nueva, se le dan sus teclas por defecto si están libres |
-| `src/mp.js` | Sala y estado remoto. El campo `li` lleva bits: luces, altas, freno, reversa, guiños, bocina (128), limpia (256·modo) y ruedas pinchadas (1024<<k) |
+| `src/mp.js` | Sesión de sala: jugadores, largada, orden, estados (`ts` hora de la sala, `n` número), reenvío, sucesión del anfitrión. El campo `li` lleva bits: luces, altas, freno, reversa, guiños, bocina (128), limpia (256·modo) y ruedas pinchadas (1024<<k) |
+| `src/mesh.js` | Malla WebRTC entre cada par de jugadores (canal sin reenvíos), señalizada por la sala |
+| `src/remoteCar.js` | Auto de otro jugador: predicción con la hora de envío, velocidad y aceleración; el salto se descuenta de a poco |
+| `src/net.js` | Transportes de la sala: PeerJS, pestañas (`?local=1`) y servidor WebSocket (`server.js`) |
 | `src/heightFog.js` | Niebla de altura dentro del shader de niebla de three.js |
 | `src/worlds/playa.js` | Playa de maniobras: skidpad, slalom, banda de clavos (`spikes` en collide → `spikeHit`), muro de hormigón, muro bajo para volcar (`trip` → `curbTrip`), pedregal, vado, serrucho, salto, pendientes 10/20/30 %, barro, arena, rampa de vuelco, boxes |
 | `src/worlds/`, `src/tracks/` | Pistas. Cuesta del Obispo con datos reales; Quebrada del Yaguareté y Los Colorados ocultas del selector |
@@ -72,7 +75,7 @@ Le gustaron (hacer primero):
    Pedido original — **Público en las curvas:** gente en las horquillas que se corre si te abrís. Que no sea macabro: siempre llegan a correrse. En multijugador, igual para todos (como los animales: semilla común).
 4. ✔ (hecho, falta que lo pruebe el usuario) `DustCloud` en effects.js: vive de 15 a 45 s según la tierra (arena y tierra suelta, más), se abre y se ralea (el mismo polvo en más aire: alfa × (tamaño inicial/tamaño)^1,5), sube 2 s y después se asienta sin pasar el piso. 1.400 partículas. La brisa sale de `raceSeed` y la hora de carrera: igual para toda la sala. De paso: el automático se caía en pistas sin `surfaceAt` (el desierto) y no aparecía.
    Pedido original — **Polvo que queda flotando:** el polvo del de adelante ya existe (`DustCloud`, ítem 2 del plan anterior). Lo nuevo: que quede suspendido más tiempo, que lo mueva el viento y que se asiente de a poco, así pasar a alguien depende de cuánto polvo levanta.
-5. **Multijugador: sincronizar lo más posible.** Revisar posiciones, choques, roturas, clima, animales y el polvo entre jugadores. Medir el desfase con dos pestañas y con el servidor de Render (RTT ~210 ms).
+5. ✔ en parte (posiciones, ver "Multijugador: red nueva" abajo; falta medir el resto con dos personas) **Multijugador: sincronizar lo más posible.** Revisar posiciones, choques, roturas, clima, animales y el polvo entre jugadores. Medir el desfase con dos pestañas y con el servidor de Render (RTT ~210 ms).
 6. **Fantasma de tu mejor vuelta** ("en algún momento"): como el automático, pero con la grabación de tu récord (`ReplayRecorder` ya graba).
 
 Pueden ser (después de las de arriba):
@@ -82,6 +85,8 @@ Pueden ser (después de las de arriba):
 9. **Etapas de varios tramos:** encadenar los tramos de la Cuesta con un tiempo de service entre tramos; lo que no se arregla sigue roto.
 10. **Hora del día:** largar al atardecer con el sol bajo que encandila en ciertas curvas. Al usuario le parece complicada.
 11. **Presión de cubiertas en boxes:** menos presión da más agarre en tierra y más riesgo de pinchar. Al usuario le parece que complica las cosas: dejarla para el final.
+
+12. **Guardar las grabaciones** (pedido el 2026-12-05): poder guardar la repetición de una carrera y volver a verla después (hoy `ReplayRecorder` sólo vive hasta la próxima carrera).
 
 Descartada: largadas escalonadas en multijugador ("la idea es que los otros estén ahí").
 
@@ -217,3 +222,30 @@ Datos (fuentes: citroenet.org.uk tabla de fabricados en Argentina, autoweb.com.a
   - caja Stepside: guardabarros traseros por fuera, estribos y faritos redondos en los guardabarros;
   - piso de madera; banco corrido; tablero pintado del color de afuera; volante grande.
 - Prueba: 0–100 en 18,8 s (prueba de época: 18), máxima de 133 km/h (129,6) y 39 m para frenar de 80 (40,9).
+
+## Multijugador: red nueva (pedido el 2026-12-05): hecho, falta probarlo con otra persona
+El usuario pidió resolver los cinco puntos flojos, conectar a los invitados entre sí, fijar quién sigue como anfitrión, y ver opciones que no dependan de Render.
+- **Estados con hora y número:** cada estado lleva `ts` (hora de la sala) y `n` (número). Los repetidos o viejos se descartan (`Session.gotState` y `RemoteCar`).
+  - La hora de la sala es la del anfitrión (`hostNow()`). El que hereda la sala conserva su diferencia de reloj, así la hora no salta.
+- **Auto remoto (`src/remoteCar.js`):** se predice desde el último estado con el tiempo real desde que se mandó, más velocidad y aceleración. Cuando llega uno nuevo, el salto se descuenta de a poco (la mitad en ~0,08 s); si es de más de 6 m se corrige de una.
+  - También tiene `delay` para dibujarlo en el pasado interpolando. Se descartó porque da más error y no es más suave: chocarías contra un auto que no ves.
+  - `node tools/net-check.mjs` mide antes y ahora con cuatro redes simuladas. Error medio: directo 1,41 → 0,01 m; Render 2,81 → 0,12 m; datos móviles malos 3,56 → 0,15 m (con tirones en 74 % → 1 % de los cuadros).
+- **Malla (`src/mesh.js`):** una RTCPeerConnection por par, con un canal `negotiated` sin orden ni reenvíos. La señalización va por la sala (mensajes `sig`), así que no hace falta otro servidor.
+  - Inicia el de id menor. Si no conecta en 15 s, se reintenta a los 20 s. Cada invitado manda `lk` (con quiénes está conectado directo) y el anfitrión sólo reenvía a los pares sin enlace directo.
+  - TURN: `TURN_CREDENTIALS_URL` en netconfig (vacío; sin él, el par que no conecta sigue por la sala).
+- **Sucesión del anfitrión:** sigue el primero de la lista (el que entró antes). La carrera no se corta.
+  - Por servidor: `server.js` pasa la sala (`promoted` / `hostchange`); el anfitrión le avisa al servidor quién sigue (`heir` en `info`).
+  - PeerJS y pestañas: el sucesor toma el mismo código y los demás se vuelven a conectar con el mismo id. Durante 25 s se les guarda el lugar (`away`).
+  - El servidor revisa cada 8 s si las conexiones siguen vivas (antes, cada 25 s).
+- **Pestañas (`?local=1`):** ahora se mandan un latido; cerrar una pestaña se nota a los 4 s.
+- **Panel de red, tecla F3** (sólo en sala): cómo llega cada jugador (directo / por la sala / por el anfitrión), ping, pérdida, antigüedad del último estado y cuánto corrige.
+- **Pruebas:**
+  - `node tools/mesh-check.mjs` (pestañas) y `node tools/mesh-check.mjs --servidor` (server.js, antes `npm run build`): sesión real de 4 jugadores con WebRTC simulado, dos pares que no conectan directo, y el anfitrión que desaparece en carrera.
+    - Resultado: todos reciben a todos; el sucesor toma la sala a los 4,8 s por pestañas y 0,1 s por servidor.
+  - En Chrome con tres pestañas (`?local=1`): sucesión en la sala de espera y en carrera, con el panel F3.
+- **Hallazgo:** en la compu del usuario, Chrome no logra conectar WebRTC ni siquiera entre dos conexiones dentro de la misma página (ICE queda en "new" o "checking"). Probable causa: macOS sin permiso de "Red local" para Chrome (Ajustes del Sistema › Privacidad y seguridad › Red local). Explica por qué PeerJS falló en noviembre. Entre dos casas distintas debería andar; si no anda, sigue por la sala.
+- **Render:** el servidor tiene que redesplegarse para la sucesión por servidor (Render lo hace solo al subir a main). Con el servidor viejo, si se va el anfitrión los invitados reintentan 30 s y vuelven al menú, como antes.
+- **Opciones sin Render.** Decisión del usuario (2026-12-05): por ahora se sigue con Render; las opciones quedan anotadas para más adelante (recomendada: Cloudflare).
+  - Cloudflare Workers + Durable Objects (plan gratis): mismo protocolo que server.js, no se duerme (Render gratis se duerme a los 15 min y tarda ~1 min en despertar), y está más cerca.
+  - Señalización sin servidor (estilo Trystero: Nostr, MQTT o BitTorrent públicos): sin servidor propio, pero depende de terceros y no hay respaldo si la conexión directa falla.
+  - PeerJS (ya está) + TURN de Cloudflare (1000 GB/mes gratis; necesita un worker chico para sacar credenciales).

@@ -26,6 +26,11 @@ async function peerOptions() {
   return { debug: 0, config: { iceServers: iceCache } };
 }
 
+/** Servidores STUN/TURN para las conexiones directas de la malla (src/mesh.js). */
+export async function iceServers() {
+  return (await peerOptions()).config.iceServers;
+}
+
 export function randomCode() {
   const A = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
   let s = '';
@@ -39,11 +44,12 @@ export class Host {
     this.onJoin = this.onData = this.onLeave = this.onError = null;
   }
 
-  async open() {
+  /** `fixed`: tomar ese código (el que hereda la sala cuando se va el anfitrión). */
+  async open(fixed = null) {
     const opts = await peerOptions();
     return new Promise((resolve, reject) => {
       const attempt = (n) => {
-        const code = randomCode();
+        const code = fixed || randomCode();
         const peer = new Peer(PREFIX + code, opts);
         let opened = false;
         peer.on('open', () => {
@@ -53,8 +59,8 @@ export class Host {
           resolve(code);
         });
         peer.on('error', (e) => {
-          if (!opened && e.type === 'unavailable-id' && n < 5) { peer.destroy(); attempt(n + 1); }
-          else if (!opened) reject(e);
+          if (!opened && e.type === 'unavailable-id' && n < 5 && !fixed) { peer.destroy(); attempt(n + 1); }
+          else if (!opened) { peer.destroy(); reject(e); }
           else console.warn('[sala] error no fatal del anfitrión:', e.type); // no corta a nadie
         });
         peer.on('disconnected', () => { if (!peer.destroyed) peer.reconnect(); });
@@ -104,12 +110,16 @@ export class Client {
     this.onData = this.onClose = null;
   }
 
+  /** Se puede volver a llamar (reconexión, anfitrión nuevo): reusa el mismo Peer, así el id no cambia. */
   async join(code) {
     const opts = await peerOptions();
+    try { this.conn?.close(); } catch { /* ya cerrada */ }
+    this.conn = null;
+    const reuse = this.peer && !this.peer.destroyed && this.peer.open;
     return new Promise((resolve, reject) => {
-      const peer = (this.peer = new Peer(opts));
+      const peer = reuse ? this.peer : (this.peer = new Peer(opts));
       let done = false;
-      const fail = (err) => { if (!done) { done = true; reject(err); peer.destroy(); } };
+      const fail = (err) => { if (!done) { done = true; reject(err); if (!reuse) peer.destroy(); } };
       let stage = 'servicio';
       const timer = setTimeout(() => {
         const ice = this.conn?.peerConnection?.iceConnectionState;
@@ -117,21 +127,29 @@ export class Client {
         else fail(new Error('Se encontró la sala, pero los navegadores no lograron conectarse directo' +
           (ice ? ` (estado: ${ice})` : '') + '. Suele pasar con redes que bloquean conexiones directas o probando dos pestañas en la misma compu.'));
       }, 15000);
-      peer.on('open', () => {
+      const connect = () => {
         stage = 'conexion';
         const conn = (this.conn = peer.connect(PREFIX + code.toUpperCase(), { reliable: true, serialization: 'json' }));
-        conn.on('open', () => { done = true; clearTimeout(timer); resolve(); });
+        conn.on('open', () => { done = true; clearTimeout(timer); this.onPeerError = null; resolve(); });
         conn.on('data', (d) => this.onData?.(d));
         // Sólo un cierre real del canal con el anfitrión cuenta como desconexión.
         conn.on('close', () => {
-          if (!done) return;
+          if (!done || this.conn !== conn) return; // la vieja, cerrada a propósito al reconectar
           const ice = conn.peerConnection?.iceConnectionState;
           this.onClose?.(ice && ice !== 'closed' ? `canal cerrado, red: ${ice}` : 'el anfitrión cerró la sala o se fue');
         });
         conn.on('error', (e) => console.warn('[sala] error en la conexión:', e?.type || e));
-      });
+      };
+      if (reuse) {
+        // el Peer ya existe: sus errores van a este intento
+        this.onPeerError = (e) => { if (e.type === 'peer-unavailable') fail(new Error('La sala no existe o ya se cerró.')); };
+        connect();
+        return;
+      }
+      peer.on('open', connect);
       peer.on('disconnected', () => { if (!peer.destroyed) peer.reconnect(); }); // se cayó el servicio de salas, no la partida
       peer.on('error', (e) => {
+        if (this.onPeerError) { this.onPeerError(e); return; }
         if (e.type === 'peer-unavailable') fail(new Error('La sala no existe o ya se cerró.'));
         else if (!done) fail(new Error('Error de conexión: ' + e.type));
         else console.warn('[sala] error no fatal:', e.type); // ya conectados: no sacar al jugador
@@ -153,24 +171,36 @@ export class Client {
 // Misma interfaz que Host/Client. Se activa con ?local=1 en la URL: sirve para probar
 // el multijugador en una sola compu sin depender de la red.
 
+// Cerrar la pestaña no avisa a nadie: los dos lados se mandan un latido por segundo y a los 4 s sin
+// noticias dan al otro por ido (como pasa con una conexión de verdad que se corta).
 export class LocalHost {
   constructor() {
-    this.conns = new Map();
+    this.conns = new Map(); // id -> hora del último latido
     this.onJoin = this.onData = this.onLeave = this.onError = null;
   }
 
-  async open() {
-    this.code = randomCode();
+  async open(fixed = null) {
+    this.code = fixed || randomCode();
     this.ch = new BroadcastChannel('polvareda-local-' + this.code);
     this.ch.onmessage = ({ data: m }) => {
       if (m.to !== 'host') return;
       if (m.type === 'connect') {
-        this.conns.set(m.from, true);
+        const known = this.conns.has(m.from);
+        this.conns.set(m.from, performance.now());
         this.ch.postMessage({ to: m.from, type: 'accept' });
-        this.onJoin?.(m.from);
-      } else if (m.type === 'data' && this.conns.has(m.from)) this.onData?.(m.from, m.data);
+        if (!known) this.onJoin?.(m.from);
+      } else if (!this.conns.has(m.from)) return;
+      else if (m.type === 'data') { this.conns.set(m.from, performance.now()); this.onData?.(m.from, m.data); }
+      else if (m.type === 'hb') this.conns.set(m.from, performance.now());
       else if (m.type === 'close' && this.conns.delete(m.from)) this.onLeave?.(m.from);
     };
+    this.hb = setInterval(() => {
+      const now = performance.now();
+      for (const [id, t] of this.conns) {
+        if (now - t > 4000) { this.conns.delete(id); this.onLeave?.(id); continue; }
+        this.ch.postMessage({ to: id, type: 'hb' });
+      }
+    }, 1000);
     return this.code;
   }
 
@@ -188,6 +218,7 @@ export class LocalHost {
   }
 
   close() {
+    clearInterval(this.hb);
     for (const id of this.conns.keys()) this.ch.postMessage({ to: id, type: 'close' });
     this.ch?.close();
   }
@@ -199,27 +230,39 @@ export class LocalClient {
     this.id = 'L' + Math.random().toString(36).slice(2, 10);
   }
 
+  /** Se puede volver a llamar (anfitrión nuevo): el id no cambia. */
   join(code) {
-    this.ch = new BroadcastChannel('polvareda-local-' + code.toUpperCase());
+    clearInterval(this.hb);
+    this.ch?.close();
+    const ch = (this.ch = new BroadcastChannel('polvareda-local-' + code.toUpperCase()));
     return new Promise((resolve, reject) => {
       let ok = false;
-      const timer = setTimeout(() => { if (!ok) reject(new Error('La sala local no existe (¿está abierta en otra pestaña?).')); }, 3000);
-      this.ch.onmessage = ({ data: m }) => {
+      const timer = setTimeout(() => { if (!ok) { ch.close(); reject(new Error('La sala local no existe (¿está abierta en otra pestaña?).')); } }, 3000);
+      let heard = performance.now();
+      ch.onmessage = ({ data: m }) => {
         if (m.to !== this.id) return;
-        if (m.type === 'accept') { ok = true; clearTimeout(timer); resolve(); }
-        else if (m.type === 'data') this.onData?.(m.data);
-        else if (m.type === 'close') this.onClose?.();
+        heard = performance.now();
+        if (m.type === 'accept') {
+          if (ok) return;
+          ok = true; clearTimeout(timer); resolve();
+          this.hb = setInterval(() => {
+            if (performance.now() - heard > 4000) { clearInterval(this.hb); ch.close(); this.onClose?.('el anfitrión no responde'); return; }
+            ch.postMessage({ to: 'host', from: this.id, type: 'hb' });
+          }, 1000);
+        } else if (m.type === 'data') this.onData?.(m.data);
+        else if (m.type === 'close') { clearInterval(this.hb); ch.close(); this.onClose?.('el anfitrión cerró la sala o se fue'); }
       };
-      this.ch.postMessage({ to: 'host', from: this.id, type: 'connect' });
+      ch.postMessage({ to: 'host', from: this.id, type: 'connect' });
     });
   }
 
   send(msg) {
-    this.ch?.postMessage({ to: 'host', from: this.id, type: 'data', data: msg });
+    try { this.ch?.postMessage({ to: 'host', from: this.id, type: 'data', data: msg }); } catch { /* cerrado */ }
   }
 
   close() {
-    this.ch?.postMessage({ to: 'host', from: this.id, type: 'close' });
+    clearInterval(this.hb);
+    try { this.ch?.postMessage({ to: 'host', from: this.id, type: 'close' }); } catch { /* cerrado */ }
     this.ch?.close();
   }
 }
@@ -253,16 +296,33 @@ export class WsHost {
       ws.onmessage = (ev) => {
         let m;
         try { m = JSON.parse(ev.data); } catch { return; }
-        if (m.t === 'hosted') { opened = true; clearTimeout(timer); this.code = m.code; resolve(m.code); }
-        else if (m.t === 'join') { this.conns.set(m.id, true); this.onJoin?.(m.id); }
-        else if (m.t === 'data' && this.conns.has(m.from)) this.onData?.(m.from, m.data);
-        else if (m.t === 'leave' && this.conns.delete(m.id)) this.onLeave?.(m.id);
+        if (m.t === 'hosted') { opened = true; clearTimeout(timer); this.code = m.code; this.bind(ws); resolve(m.code); }
       };
-      ws.onclose = () => {
-        if (!opened) { clearTimeout(timer); reject(new Error('No se pudo conectar con el servidor.')); }
-        else if (!this.closing) this.onLost?.('se perdió la conexión con el servidor');
-      };
+      ws.onclose = () => { if (!opened) { clearTimeout(timer); reject(new Error('No se pudo conectar con el servidor.')); } };
     });
+  }
+
+  bind(ws) {
+    ws.onmessage = (ev) => {
+      let m;
+      try { m = JSON.parse(ev.data); } catch { return; }
+      if (m.t === 'join') { this.conns.set(m.id, true); this.onJoin?.(m.id); }
+      else if (m.t === 'data' && this.conns.has(m.from)) this.onData?.(m.from, m.data);
+      else if (m.t === 'leave' && this.conns.delete(m.id)) this.onLeave?.(m.id);
+    };
+    ws.onclose = () => { if (!this.closing) this.onLost?.('se perdió la conexión con el servidor'); };
+  }
+
+  /** El servidor me pasó la sala (se fue el anfitrión): misma conexión, ahora como anfitrión. */
+  static adopt(ws, url, code, guests) {
+    const h = Object.create(WsHost.prototype);
+    h.url = url;
+    h.ws = ws;
+    h.code = code;
+    h.conns = new Map(guests.map((id) => [id, true]));
+    h.onJoin = h.onData = h.onLeave = h.onError = h.onLost = null;
+    h.bind(ws);
+    return h;
   }
 
   send(id, msg) {
@@ -303,14 +363,20 @@ export class WsClient {
       ws.onmessage = (ev) => {
         let m;
         try { m = JSON.parse(ev.data); } catch { return; }
-        if (m.t === 'joined') { joined = true; clearTimeout(timer); resolve(); }
+        if (m.t === 'joined') { joined = true; clearTimeout(timer); this.code = code.toUpperCase(); this.myId = m.id; resolve(); }
+        else if (m.t === 'promoted' && Array.isArray(m.guests)) {
+          // se fue el anfitrión y el servidor me eligió: desde ahora esta conexión es la del anfitrión
+          this.promoted = true;
+          this.onPromoted?.(WsHost.adopt(ws, this.url, this.code, m.guests.filter((x) => typeof x === 'string')));
+        }
+        else if (m.t === 'hostchange' && typeof m.id === 'string') this.onHostChange?.(m.id);
         else if (m.t === 'error') { clearTimeout(timer); reject(new Error(m.code === 'full' ? 'La sala está llena (máximo 8).' : 'La sala no existe o ya se cerró.')); }
         else if (m.t === 'data') this.onData?.(m.data);
         else if (m.t === 'closed') { this.hostGone = true; }
       };
       ws.onclose = () => {
         if (!joined) { clearTimeout(timer); reject(new Error('No se pudo conectar con el servidor.')); return; }
-        if (!this.closing) this.onClose?.(this.hostGone ? 'el anfitrión cerró la sala' : 'se perdió la conexión con el servidor');
+        if (!this.closing && !this.promoted) this.onClose?.(this.hostGone ? 'el anfitrión cerró la sala' : 'se perdió la conexión con el servidor');
       };
     });
   }

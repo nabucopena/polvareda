@@ -30,6 +30,7 @@ export const ACTIONS = [
   { id: 'assist', group: 'Juego', label: 'Autocorrección en rectas', keys: ['KeyT'] },
   { id: 'sound', group: 'Juego', label: 'Sonido', keys: ['KeyM'] },
   { id: 'quality', group: 'Juego', label: 'Calidad gráfica', keys: ['KeyP'] },
+  { id: 'netinfo', group: 'Juego', label: 'Panel de red (multijugador): ping, pérdida y cómo te llega cada jugador', keys: ['F3'] },
 ];
 const STORE = 'polvareda.keys';
 

@@ -245,7 +245,7 @@ function ensureRemote(id) {
   v.setName(p.name, p.color);
   v.setBlobShadow(!quality.settings.shadows);
   scene.add(v.object);
-  r = { car: new RemoteCar(W.terrain), view: v, carId: spec.id };
+  r = { car: new RemoteCar(W.terrain, () => (session ? session.hostNow() : performance.now())), view: v, carId: spec.id };
   r.car.onHorn = (on) => remoteHornAt(id, on);
   r.car.spec = spec; // medidas y peso para los choques
   remotes.set(id, r);
@@ -550,6 +550,8 @@ function goMenu(err = '', startup = false) {
   for (const id of [...remotes.keys()]) removeRemote(id);
   removeBot();
   mode = 'menu';
+  netPanel.on = false; netPanel.el.hidden = true;
+  queueMicrotask(renderHelp);
   if (night !== prefs.night) setNight(prefs.night); // si venía de una sala de noche
   if (!view) setMyCar(prefs.color);
   if (W) prepareRace(0, 1, 'menu');
@@ -595,8 +597,12 @@ function wireSession(s) {
   s.onPlayerLeft = (id) => { removeRemote(id); toast('Un jugador salió de la sala'); };
   s.onFinish = () => { if (!$('results').hidden) renderResults(); };
   s.onClosed = (msg) => goMenu(msg);
-  s.onReconnecting = () => toast('Se cortó la conexión, reconectando…');
+  s.onReconnecting = (mine) => toast(mine ? 'Se cortó la conexión con el anfitrión: tomando la sala…' : 'Se cortó la conexión con el anfitrión, reconectando…');
   s.onReconnected = () => toast('Reconectado');
+  s.onHostChange = (me) => {
+    toast(me ? 'Se fue el anfitrión: ahora la sala es tuya (la carrera sigue)' : `Se fue el anfitrión: ahora lo es ${s.players.get(s.hostId)?.name || 'otro jugador'}`);
+    renderLobby();
+  };
 }
 
 async function createRoom() {
@@ -615,6 +621,7 @@ async function createRoom() {
   }
   session = s;
   mode = 'mp';
+  queueMicrotask(renderHelp);
   await loadWorld(prefs.track);
   setMyCar(prefs.color);
   prepareRace(freeSlot(), 8, 'free');
@@ -637,6 +644,7 @@ async function joinRoom(code) {
   }
   session = s;
   mode = 'mp';
+  queueMicrotask(renderHelp);
   await loadWorld(s.track);
   const me = s.players.get(s.selfId);
   setMyCar(me ? me.color : prefs.color);
@@ -749,6 +757,35 @@ function renderKeys() {
   ul.append(fixed);
 }
 /** Ayuda de abajo a la izquierda, con las teclas elegidas. */
+// ---------- Panel de red (F3) ----------
+const netPanel = { el: Object.assign(document.createElement('div'), { id: 'netPanel', className: 'hud', hidden: true }), on: false, t: 0 };
+document.body.append(netPanel.el);
+const escHtml = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+function updateNetPanel(dt) {
+  if (!netPanel.on || (netPanel.t -= dt) > 0) return;
+  netPanel.t = 0.25;
+  if (!session || mode !== 'mp') { netPanel.el.hidden = true; return; }
+  netPanel.el.hidden = false;
+  const info = session.netInfo();
+  const how = LOCAL_TEST ? 'entre pestañas' : transport.kind === 'relay' ? (transport.url === location.href ? 'servidor de esta red' : 'servidor online') : 'directo (PeerJS)';
+  const ms = (v) => (v == null ? '  —  ' : `${Math.round(v)} ms`.padStart(6));
+  const lines = [
+    `SALA ${session.code} · ${how} · ${info.isHost ? 'sos el anfitrión' : 'anfitrión: ' + escHtml(session.players.get(session.hostId)?.name || '—')}`,
+    `si se va el anfitrión sigue: ${escHtml(info.heir)}${info.isHost ? '' : ` · ping a la sala ${ms(info.clockRtt).trim()}`}`,
+  ];
+  const now = performance.now();
+  for (const r of info.rows) {
+    const rc = remotes.get(r.id)?.car;
+    const st = rc?.stats;
+    const loss = st && st.got + st.lost > 0 ? (100 * st.lost) / (st.got + st.lost) : 0;
+    const age = rc?.last ? now - rc.last.t : null;
+    const via = r.away ? 'sin conexión' : r.via + (r.trying ? ' · conectando directo…' : '');
+    lines.push(`<i style="background:${r.color}"></i>${escHtml(r.name.padEnd(14))} ${via.padEnd(24)} ping ${ms(r.rtt)} · pérdida ${loss.toFixed(1).padStart(4)} % · último ${ms(age)} · corrige ${(st?.corr ?? 0).toFixed(2)} m`);
+  }
+  if (!info.rows.length) lines.push('(no hay nadie más en la sala)');
+  netPanel.el.innerHTML = lines.join('\n');
+}
+
 function renderHelp() {
   const k = (id) => `<b>${input.bindings[id].map(keyName).join('/') || '—'}</b>`;
   const rows = [
@@ -766,6 +803,7 @@ function renderHelp() {
     `${k('mirror')} espejo · ${k('assist')} autocorr.`,
     `${k('notes')} copiloto`,
     `${k('sound')} sonido · ${k('quality')} calidad`,
+    ...(mode === 'mp' ? [`${k('netinfo')} panel de red`] : []),
     `<b>Esc</b> menú`,
   ];
   $('help').innerHTML = rows.map((r) => `<div>${r}</div>`).join('');
@@ -902,7 +940,7 @@ function renderLobby() {
   const list = $('lobbyList');
   list.replaceChildren();
   for (const p of session.players.values()) {
-    const note = (p.id === 'host' ? 'anfitrión' : '') + (p.waiting ? ' · espera la próxima' : '');
+    const note = [p.id === session.hostId ? 'anfitrión' : '', p.waiting ? 'espera la próxima' : '', p.away ? 'sin conexión' : ''].filter(Boolean).join(' · ');
     list.append(li(p.color, p.name + (p.id === session.selfId ? ' (vos)' : ''), '', note, p.id === session.selfId));
   }
   $('btnStart').hidden = !session.isHost;
@@ -1514,6 +1552,7 @@ function updatePassLog() {
 
 let hudTimer = 0;
 function updateHud(dt) {
+  updateNetPanel(dt);
   if (toastTimer > 0 && (toastTimer -= dt) <= 0) $toast.style.opacity = '0';
   const inGame = mode !== 'menu';
   for (const el of [$race, $board, $('speed'), $('minimap')]) el.style.display = inGame ? '' : 'none';
@@ -1746,6 +1785,7 @@ let last = performance.now();
 
 function handleKeys() {
   if (input.action('quality')) quality.cycle();
+  if (input.action('netinfo') && mode === 'mp') { netPanel.on = !netPanel.on; netPanel.el.hidden = !netPanel.on; }
   if (input.action('sound')) { audio.toggleMute(); toast(audio.muted ? 'Sonido apagado' : 'Sonido encendido'); }
   if (mode === 'menu') return;
   if (input.action('camera')) { cam.mode = (cam.mode + 1) % 3; localStorage.setItem('polvareda.cam', String(cam.mode)); }
@@ -1822,6 +1862,9 @@ function handleKeys() {
     else if (session?.isHost && (race.state === 'finished' || race.state === 'free')) session.startRace();
   }
 }
+
+// cerrar la pestaña: avisar a la sala ya (si no, los demás se enteran a los segundos)
+addEventListener('pagehide', () => session?.close());
 
 function frame(now) {
   requestAnimationFrame(frame);

@@ -93,7 +93,7 @@ wss.on('connection', (ws) => {
       const id = 'g' + r.next++;
       r.guests.set(id, ws);
       ws.room = String(m.code).toUpperCase(); ws.role = 'guest'; ws.id = id;
-      send(ws, { t: 'joined' });
+      send(ws, { t: 'joined', id });
       send(r.host, { t: 'join', id });
     } else if (m.t === 'send' && room) {
       if (ws.role === 'host') {
@@ -108,6 +108,7 @@ wss.on('connection', (ws) => {
         phase: m.phase === 'racing' ? 'racing' : 'lobby',
         visible: m.visible !== false,
       };
+      if (typeof m.heir === 'string') room.heir = m.heir; // quién sigue si se va el anfitrión
     } else if (m.t === 'kick' && room && ws.role === 'host') {
       room.guests.get(m.id)?.close();
     }
@@ -116,20 +117,30 @@ wss.on('connection', (ws) => {
     const room = ws.room && rooms.get(ws.room);
     if (!room) return;
     if (ws.role === 'host') {
-      for (const g of room.guests.values()) { send(g, { t: 'closed' }); g.close(); }
-      rooms.delete(ws.room);
+      // Se fue el anfitrión: la sala pasa al que él había anotado como sucesor (o al primero que entró).
+      // La carrera sigue: el nuevo anfitrión ya tiene la lista de jugadores, los tiempos y el orden.
+      if (!room.guests.size) { rooms.delete(ws.room); return; }
+      const heirId = room.guests.has(room.heir) ? room.heir : room.guests.keys().next().value;
+      const heir = room.guests.get(heirId);
+      room.guests.delete(heirId);
+      room.host = heir;
+      room.heir = null;
+      heir.role = 'host';
+      send(heir, { t: 'promoted', guests: [...room.guests.keys()] });
+      for (const g of room.guests.values()) send(g, { t: 'hostchange', id: heirId });
     } else if (room.guests.delete(ws.id)) send(room.host, { t: 'leave', id: ws.id });
   });
 });
 
-// Latido: detecta conexiones muertas y mantiene vivos los proxies de los hostings.
+// Latido: detecta conexiones muertas (un anfitrión que se quedó sin red se reemplaza en ~8–16 s)
+// y mantiene vivos los proxies de los hostings.
 setInterval(() => {
   for (const ws of wss.clients) {
     if (!ws.alive) { ws.terminate(); continue; }
     ws.alive = false;
     ws.ping();
   }
-}, 25000);
+}, 8000);
 
 server.on('error', (e) => {
   if (e.code === 'EADDRINUSE' && !process.env.PORT) { PORT++; server.listen(PORT); }
