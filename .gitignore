@@ -1,3 +1,9 @@
 node_modules
 dist
 .cache
+
+# grabaciones de voz del usuario y audios generados (no se suben)
+tools/voice/*.ogg
+tools/voice/rec/
+tools/voice/out/
+tools/voice/model.json

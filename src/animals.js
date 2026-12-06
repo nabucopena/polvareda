@@ -169,7 +169,11 @@ export class Animals {
       else if (dc > 420 && a.mesh) this.dropMesh(a);
       if (ctx.interact && sim) {
         const ds = Math.hypot(P.x - sim.pos.x, P.z - sim.pos.z);
-        if (!a.enc.seen && ds < 150) { a.enc.seen = true; ctx.onSee?.(a.kind); }
+        // aviso recién cuando están cerca y adelante: a ~3 s de llegar (nunca a menos de 45 m)
+        if (!a.enc.seen && ds < Math.max(45, sim.speed * 3.2)) {
+          const ahead = (P.x - sim.pos.x) * Math.sin(sim.yaw) + (P.z - sim.pos.z) * Math.cos(sim.yaw);
+          if (ahead > 5) { a.enc.seen = true; ctx.onSee?.(a.kind); }
+        }
         if (ctx.horn && ds < 75) { const ev = { a: a.id, e: 'hurry', te: t }; if (this.apply(ev)) ctx.send?.(ev); }
         // choque contra los dos círculos del auto (trompa y cola)
         a.cool -= dt;

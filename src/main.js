@@ -1753,7 +1753,7 @@ function carDust(car, v, dt, owner = 0) {
   // (sólo en superficies secas que largan polvo; con lluvia casi nada)
   const kind = sf?.kind ?? (onRoad > 0.5 ? 'camino' : 'arena');
   const loose = { arena: 1.3, tierra: 1.2, camino: 1, ripio: 0.8, monte: 0.8, pasto: 0.4, roca: 0.3 }[kind] || 0;
-  const cr = (clamp((sp - 4) / 18, 0, 1) * 20 + slipV * 1.8) * loose * massK * dry * dt * quality.settings.dust;
+  const cr = (clamp((sp - 4) / 18, 0, 1) * 13 + slipV * 1.5) * loose * massK * dry * dt * quality.settings.dust;
   const cn = Math.floor(cr) + (Math.random() < cr % 1 ? 1 : 0);
   for (let k = 0; k < cn; k++) {
     _cv.copy(rear[k % 2]); _cv.y += 0.6;
@@ -1769,6 +1769,7 @@ const _cv = new THREE.Vector3();
  * cuadro (y se deshace en el siguiente si nadie lo recalculó).
  */
 const dustFog = { d: 0, set: null, base: null };
+const _dv = new THREE.Vector3();
 const breezeSeed = Math.random() * Math.PI * 2;
 function applyDustFog(dt) {
   const F = scene.fog, S = dustFog.set;
@@ -1782,14 +1783,23 @@ function applyDustFog(dt) {
   const ang = seedAng + tw * 0.012 + Math.sin(tw * 0.05) * 0.8;
   const bs = 0.9 + 0.8 * Math.sin(tw * 0.031 + seedAng);
   cloud.wind.set(Math.cos(ang) * bs + weatherNow.wind * 9, Math.sin(ang) * bs + weatherNow.wind * 2);
-  const want = mode === 'menu' ? 0 : cloud.densityAt(camera.position.x, camera.position.y, camera.position.z);
-  dustFog.d += (want - dustFog.d) * (1 - Math.exp(-dt * (want > dustFog.d ? 5 : 2)));
+  // cuánto polvo hay en lo que se mira: promedio de la cámara y de puntos 6, 14 y 25 m hacia adelante
+  // (un solo punto salta de nada a todo en medio segundo y la niebla "bombea" como una cortina)
+  let want = 0;
+  if (mode !== 'menu') {
+    camera.getWorldDirection(_dv);
+    const c = camera.position;
+    for (const k of [0, 6, 14, 25]) want += cloud.densityAt(c.x + _dv.x * k, c.y + _dv.y * k, c.z + _dv.z * k) / 4;
+  }
+  dustFog.d += (want - dustFog.d) * (1 - Math.exp(-dt * (want > dustFog.d ? 1.5 : 0.8)));
   const d = dustFog.d;
   if (d < 0.01) { dustFog.set = null; return; }
   dustFog.base = { near: F.near, far: F.far, color: F.color.clone() };
-  F.near = F.near + (1 - F.near) * d; // en lo más espeso se ven unos 14 m: hay que levantar el pie
-  F.far = F.far + (14 - F.far) * d;
-  F.color.lerp(cloud.mat.uniforms.color.value, Math.min(1, d * 1.4));
+  // sólo una bruma: el polvo espeso lo dibujan las partículas mismas, donde está de verdad
+  // (antes la niebla se cerraba a 14 m y teñía de marrón todo el paisaje, también lo que no tenía polvo)
+  F.near = F.near * (1 - 0.9 * d);
+  F.far = F.far + (Math.min(F.far, 70) - F.far) * d;
+  F.color.lerp(cloud.mat.uniforms.color.value, d * 0.6);
   dustFog.set = { near: F.near, far: F.far, color: F.color.clone() };
 }
 

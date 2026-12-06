@@ -288,3 +288,17 @@ El usuario pidió resolver los cinco puntos flojos, conectar a los invitados ent
   - R12: dos Cibié Oscar sobre el paragolpes. 504: cuatro redondos tipo Safari. 3CV: dos antinieblas Marchal amarillos. Falcon: dos Hella grandes tipo TC. Niva: barra de techo con cuatro. C-10: dos rectangulares en la cabina. Truck: barra de techo.
   - Haces: largo alcance, antiniebla y de techo (máscaras `AUX_BEAMS`). Un foco por lado.
   - Por red van en el bit 16384 de `li`, y se ven en las repeticiones.
+
+## Polvo detrás de otro auto: sin cortina (2026-12-06), sin subir
+- Problema: al entrar en la nube de otro auto la niebla del mundo se cerraba a 14 m y teñía de marrón todo el paisaje (también lo que no tenía polvo), y bombeaba: la densidad en un solo punto saltaba de 0,2 a 1 en medio segundo y la visión iba de 420 a 17 m ("cortina marrón que baja").
+- Ahora (`applyDustFog` en main.js, `DustCloud` en effects.js): la densidad se promedia en la cámara y 6, 14 y 25 m hacia donde mira, cambia de a poco y satura suave; la niebla queda en bruma (no baja de 70 m, tiñe a lo sumo 60 %). El polvo espeso lo dibujan las partículas: ya no se apagan hasta 12 m de la cámara sino a menos de 4 m. El polvo recién largado por el propio auto aparece de a poco (no tapa la cámara de atrás). Nube algo menos densa (emisión 13 en vez de 20 por s a fondo, opacidad 0,36).
+- Probado siguiendo al automático por el Desierto: el polvo se ve sobre el camino, el paisaje no se tiñe y la visión queda entre 315 y 390 m sin saltos. No probado de cerca detrás de otro auto en multijugador.
+
+## Copiloto: vuelven los carteles (2026-12-06), sin subir
+- Se probó que el copiloto cantara las notas con la voz del navegador (`speechSynthesis`) y sin carteles; al usuario no le gustó esa voz y pidió volver a los carteles. main.js y pacenotes.js quedaron como en el último commit (carteles, N los prende/apaga).
+- **Animales:** el cartel sale recién cuando están cerca y adelante (a ~3 s de llegar, nunca a menos de 45 m), en `animals.js`. Antes salía a 150 m en cualquier dirección.
+- **Voz propia (en pausa desde el 2026-12-06):** el usuario no quiere la voz del navegador; mientras tanto, carteles. Lo probado está en `tools/voice/` (los audios y `rec/`, `out/` no se suben):
+  - `synth.mjs`: voz armada desde cero por formantes. Ajustada con "cuatro derecha larga": rr de dos toques en "larga", g suave "de atrás", t suave, cua de un tirón (sigue sonando "pua"). `robot.mjs` la hace robótica.
+  - `units.mjs` + `frases.mjs`: voz armada con pedazos de la voz del usuario (lectura de 8 min, `rec/voz3.wav`). Alineado con HMM entrenados con la propia grabación, uniones en medio del sonido, curva de tono continua. "cuatro derecha larga" se entiende bien; "izquierda" y frases largas, a medias. Correr con `RR0=1`.
+  - `guion.md` (largo) y `guion-corto.md` (118 palabras) para grabar al usuario en tono de copiloto: es lo que falta para que la voz con sus pedazos ande bien.
+  - El reconocedor (whisper) no sirve para juzgar frases cortas: inventa. Lo que vale es lo que escucha el usuario.

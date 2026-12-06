@@ -100,7 +100,7 @@ export class DustCloud extends Dust {
     this.size0 = new Float32Array(max); // tamaño al nacer (para repartir el polvo al agrandarse)
     this.floor = new Float32Array(max); // altura del piso donde nació (no baja de ahí)
     this.wind = new THREE.Vector2(0.8, 0.3);
-    this.mat.vertexShader = this.mat.vertexShader.replace('smoothstep(1.5, 6.0, -mv.z)', 'smoothstep(2.0, 12.0, -mv.z)');
+    this.mat.vertexShader = this.mat.vertexShader.replace('smoothstep(1.5, 6.0, -mv.z)', 'smoothstep(0.6, 4.0, -mv.z)');
   }
 
   emitCloud(p, vx, vy, vz, size, life, owner, floorY = p.y - 0.6) {
@@ -129,7 +129,9 @@ export class DustCloud extends Dust {
       // se abre (más rápido al principio) y el mismo polvo queda repartido en más aire
       this.size[i] += dt * 0.9 / Math.sqrt(1 + L * 0.4);
       const spread = (this.size0[i] / this.size[i]) ** 1.5;
-      this.alpha[i] = 0.42 * Math.min(1, L * 1.5) * spread * Math.min(1, (1 - t) * 4);
+      this.alpha[i] = 0.36 * Math.min(1, L * 1.5) * spread * Math.min(1, (1 - t) * 4);
+      // el polvo recién largado por mi auto queda justo entre el auto y la cámara de atrás: se ve de a poco
+      if (this.owner[i] === 0) this.alpha[i] *= Math.min(1, Math.max(0.15, (L - 0.5) / 2.5));
     }
     const g = this.points.geometry;
     g.attributes.position.needsUpdate = true;
@@ -147,8 +149,8 @@ export class DustCloud extends Dust {
       const r = this.size[i] * 0.8, o = i * 3;
       const dx = this.pos[o] - x, dy = this.pos[o + 1] - y, dz = this.pos[o + 2] - z;
       const q = dx * dx + dy * dy + dz * dz;
-      if (q < r * r) d += a * (1 - Math.sqrt(q) / r) * 3.2;
+      if (q < r * r) d += a * (1 - Math.sqrt(q) / r) * 2.2;
     }
-    return Math.min(1, d);
+    return 1 - Math.exp(-d); // satura suave: muchas nubes juntas no pasan de golpe a "no se ve nada"
   }
 }
