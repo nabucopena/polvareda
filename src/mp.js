@@ -458,7 +458,7 @@ export class Session {
     if ((this.linksTimer -= dt) <= 0) { this.linksTimer = 3; this.reportLinks(true); }
     this.sendTimer += dt;
     if (this.sendTimer < 1 / SEND_HZ) return;
-    this.sendTimer = 0;
+    this.sendTimer = Math.min(this.sendTimer - 1 / SEND_HZ, 1 / SEND_HZ); // descontar (no poner en 0): con cuadros de 16 o 33 ms igual salen 25 por segundo
     const msg = {
       t: 's',
       id: this.selfId,
@@ -470,9 +470,9 @@ export class Session {
       dm: [sim.damage.front, sim.damage.rear, sim.damage.left, sim.damage.right, sim.damage.susp].map(r2),
       ro: [r2(sim.roll), ['ok', 'tumble', 'over', 'push'].indexOf(sim.overState), r2(sim.overTimer)],
       // luces: 0 apagadas · 1 posición · 2 bajas, + 4 altas, + 8 freno, + 16 retroceso, + 32/64 guiños,
-      // + 128 bocina, + 256 × limpiaparabrisas (0–2), + 1024 × ruedas pinchadas (un bit por rueda)
+      // + 128 bocina, + 256 × limpiaparabrisas (0–2), + 1024 × ruedas pinchadas (un bit por rueda), + 16384 auxiliares
       li: (sim.lights || 0) + (sim.highBeam ? 4 : 0) + (sim.braking ? 8 : 0) + (sim.reversing ? 16 : 0) + (sim.sigBits || 0) * 32
-        + (sim.hornOn ? 128 : 0) + (sim.wiperMode || 0) * 256 + (sim.flat || []).reduce((b, f, k) => b + (f > 0.3 ? 1024 << k : 0), 0),
+        + (sim.hornOn ? 128 : 0) + (sim.wiperMode || 0) * 256 + (sim.flat || []).reduce((b, f, k) => b + (f > 0.3 ? 1024 << k : 0), 0) + (sim.aux ? 16384 : 0),
       sv: sim.service ? sim.service.map((v) => Math.round(v * 100) / 100) : undefined, // cambiando la rueda o echando agua
       hx: sim.heat && (sim.heat[0] > 0 || sim.heat[1] > 0) ? sim.heat.map(r2) : undefined, // vapor del radiador y humo de frenos
     };

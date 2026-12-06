@@ -129,7 +129,7 @@ export class DustCloud extends Dust {
       // se abre (más rápido al principio) y el mismo polvo queda repartido en más aire
       this.size[i] += dt * 0.9 / Math.sqrt(1 + L * 0.4);
       const spread = (this.size0[i] / this.size[i]) ** 1.5;
-      this.alpha[i] = 0.32 * Math.min(1, L * 1.5) * spread * Math.min(1, (1 - t) * 4);
+      this.alpha[i] = 0.42 * Math.min(1, L * 1.5) * spread * Math.min(1, (1 - t) * 4);
     }
     const g = this.points.geometry;
     g.attributes.position.needsUpdate = true;
@@ -147,7 +147,7 @@ export class DustCloud extends Dust {
       const r = this.size[i] * 0.8, o = i * 3;
       const dx = this.pos[o] - x, dy = this.pos[o + 1] - y, dz = this.pos[o + 2] - z;
       const q = dx * dx + dy * dy + dz * dz;
-      if (q < r * r) d += a * (1 - Math.sqrt(q) / r) * 2.5;
+      if (q < r * r) d += a * (1 - Math.sqrt(q) / r) * 3.2;
     }
     return Math.min(1, d);
   }

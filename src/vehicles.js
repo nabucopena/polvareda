@@ -84,13 +84,13 @@ export const R12 = {
     gears: [3.61, 2.26, 1.48, 1.03], reverseRatio: 3.07, final: 3.77,
     // par motor (Nm) según rpm
     torque: [[800, 70], [1500, 92], [2500, 112], [3500, 125], [4500, 116], [5500, 94.5], [6000, 84], [6300, 70]],
+    displ: 1.397, // litros (rozamiento interno: calor a muchas vueltas)
     idle: 850, redline: 6200, upshift: 5900, downshift: 2600, launch: 2600, shiftTime: 0.45,
     eff: 0.88, // pérdidas de la transmisión
     roll: 0.15, // resistencia a la rodadura en asfalto (m/s²)
     aero: 0.00052, // ½·ρ·Cd·A / m
     offroad: 0.25, // cuánto lo frena el suelo blando, comparado con el truck (cubiertas finitas: se hunde menos)
     brakeMu: 0.70, // frena con todo el agarre (76 m desde 120 km/h)
-    dragTorque: 15, dragPerRpm: 0.004, // freno motor: par que resiste el motor al soltar (Nm)
   },
   carR: 0.82, colF: 0.95, colR: -1.65,
   eye: [0.36, 1.17, -0.66], look: [0.36, 0.9, 22],
@@ -146,6 +146,7 @@ export const P504 = {
     gears: [3.55, 2.1, 1.36, 1.0], reverseRatio: 3.63, final: 3.89,
     // par neto (Nm): ~150 Nm entre 2500 y 3500 rpm (unos 82 CV DIN a 5000)
     torque: [[800, 100], [1500, 134], [2500, 160], [3000, 164], [4000, 156], [5000, 126], [5600, 106], [6200, 88], [6600, 70]],
+    displ: 1.971, // litros (rozamiento interno: calor a muchas vueltas)
     idle: 800, redline: 6600, upshift: 6400, downshift: 2400, launch: 3000, shiftTime: 0.5,
     eff: 0.88,
     // inercia del motor y las ruedas, relativa al auto: rueda más grande y auto más pesado que el 12
@@ -155,7 +156,6 @@ export const P504 = {
     aero: 0.00042, // Cd ~0,43, 1,95 m², 1250 kg
     offroad: 0.25,
     brakeMu: 0.57, // discos y tambores: ~64 m desde 100 km/h (Corsa midió 65,5)
-    dragTorque: 18, dragPerRpm: 0.0045,
     voice: { bright: 0.82, body: 1.15 }, // un 2 litros: más grave y más lleno que el 1.4 del 12
   },
   carR: 0.85, colF: 1.25, colR: -1.55,
@@ -214,6 +214,7 @@ export const C3CV = {
     gears: [5.203, 2.657, 1.786, 1.316], reverseRatio: 5.203, final: 4.125,
     // par neto (Nm): ~38 Nm a 3500, ~22 kW a 6750
     torque: [[800, 23], [1500, 31], [2500, 37], [3500, 39.5], [4500, 38.5], [5500, 36], [6500, 32.5], [7000, 30], [7300, 23]],
+    displ: 0.602, // litros (rozamiento interno: calor a muchas vueltas)
     idle: 850, redline: 7000, upshift: 6600, downshift: 3000, launch: 3200, shiftTime: 0.5,
     eff: 0.9, // caja y diferencial juntos, sin cardán
     // motor y volante chicos (~0,07 kg·m²) frente a 665 kg con ruedas de 0,29 m; con relaciones tan
@@ -223,7 +224,6 @@ export const C3CV = {
     aero: 0.00077, // ½·1,2·0,51·1,67 m² / 665 kg: el aire lo frena mucho
     offroad: 0.22,
     brakeMu: 0.6, // tambores en las 4 y cubiertas finitas
-    dragTorque: 6, dragPerRpm: 0.0015,
     voice: { bright: 1.15, body: 0.8, cyl: 2 }, // bóxer de dos: una explosión por vuelta, el "tac-tac" del 2CV
   },
   carR: 0.78, colF: 0.95, colR: -1.35,
@@ -281,6 +281,7 @@ export const FALCON = {
     gears: [2.99, 1.75, 1.0], reverseRatio: 3.17, final: 3.5,
     // par neto (Nm): ~183 a 2000 rpm, 84 CV DIN a 4000
     torque: [[650, 140], [1200, 170], [2000, 186], [2800, 182], [3500, 170], [4000, 153], [4400, 134], [4700, 108]],
+    displ: 3.08, // litros (rozamiento interno: calor a muchas vueltas)
     idle: 650, redline: 4700, upshift: 4500, downshift: 1500, launch: 1800, shiftTime: 0.5, // palanca en la columna: más lenta que en el piso
     eff: 0.9,
     inertia: 0.0016, // seis cilindros con volante pesado
@@ -288,7 +289,6 @@ export const FALCON = {
     aero: 0.0004, // Cd ~0,45 × 2,0 m² / 1335 kg
     offroad: 0.25,
     brakeMu: 0.62,
-    dragTorque: 22, dragPerRpm: 0.005,
     voice: { bright: 0.72, body: 1.25, cyl: 6 }, // seis en línea: grave y parejo
   },
   carR: 0.9, colF: 1.3, colR: -1.7,
@@ -344,6 +344,7 @@ export const NIVA = {
     gears: [3.242, 1.989, 1.289, 1.0], reverseRatio: 3.34, final: 4.3,
     // par neto (Nm): ~116 a 3000–3400, 80 CV DIN a 5400
     torque: [[800, 80], [1500, 98], [2500, 112], [3200, 117], [4000, 114], [4800, 108], [5400, 102], [5900, 90], [6200, 78]],
+    displ: 1.57, // litros (rozamiento interno: calor a muchas vueltas)
     idle: 850, redline: 6000, upshift: 5600, downshift: 2400, launch: 2400, shiftTime: 0.5,
     eff: 0.82, // caja de transferencia y dos diferenciales: pierde más que un 4x2
     inertia: 0.0016, // las ruedas grandes y los árboles de transmisión pesan
@@ -351,7 +352,6 @@ export const NIVA = {
     aero: 0.00055, // Cd 0,536 × 2,3 m² / 1225 kg: una heladera
     offroad: 0.16, // cubiertas altas y finas, ruedas grandes: se hunde poco en la arena
     brakeMu: 0.66,
-    dragTorque: 16, dragPerRpm: 0.004,
     voice: { bright: 0.95, body: 1.05, cyl: 4 },
   },
   carR: 0.84, colF: 0.8, colR: -0.85,
@@ -405,6 +405,7 @@ export const C10 = {
     gears: [2.798, 1.687, 1.0], reverseRatio: 3.798, final: 3.73,
     // par neto (Nm): ~240 a 1800–2000, ~95 CV a 4000
     torque: [[600, 195], [1200, 240], [2000, 252], [2800, 242], [3500, 220], [4000, 188], [4500, 150], [4800, 118]],
+    displ: 3.789, // litros (rozamiento interno: calor a muchas vueltas)
     idle: 550, redline: 4700, upshift: 4400, downshift: 1500, launch: 1600, shiftTime: 0.6,
     eff: 0.88,
     inertia: 0.0016,
@@ -412,7 +413,6 @@ export const C10 = {
     aero: 0.00068, // Cd ~0,6 × 3,1 m² / 1640 kg: una pared
     offroad: 0.22,
     brakeMu: 0.55, // tambores y la cola liviana que se traba: 72 m de 100 a 0
-    dragTorque: 26, dragPerRpm: 0.006,
     voice: { bright: 0.62, body: 1.4, cyl: 6 },
   },
   carR: 0.98, colF: 1.1, colR: -1.9,

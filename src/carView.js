@@ -4,6 +4,7 @@ import { clamp } from './noise.js';
 import { part, B } from './geom.js';
 import { roughAt } from './carSim.js';
 import { TRUCK } from './vehicles.js';
+import { buildAux } from './auxLights.js';
 import { r12Body, r12Glass, r12Lights, r12Wheel, r12SteeringWheel, R12_WHEEL_HUB, R12_COLUMN_TILT, R12_GAUGES, R12_GAUGE_TILT, R12_TELLTALES, R12_TELL_POS, r12GaugeTexture, r12GearLever, R12_LEVER_BASE, r12Arm, r12Hand } from './r12Model.js';
 import * as P5 from './p504Model.js';
 import * as C3 from './c3cvModel.js';
@@ -604,6 +605,21 @@ export class CarView {
       }
       this.glow[k] = { m, list };
     }
+    // Luces auxiliares (G): cada auto las suyas, ver auxLights.js
+    this.aux = buildAux(spec.model);
+    if (this.aux) {
+      this.body.add(this.aux.group);
+      const m = new THREE.SpriteMaterial({ map: glowTex, color: this.aux.color, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true });
+      this.aux.glows = this.aux.glowAt.map(([x, y, z]) => {
+        const sp = new THREE.Sprite(m);
+        sp.position.set(x, y, z);
+        sp.visible = false;
+        sp.userData.sharedMap = true;
+        this.body.add(sp);
+        return sp;
+      });
+      this.aux.glowMat = m;
+    }
     this.setLamps({ lights: 0, high: false, brake: false, reverse: false, blinkL: false, blinkR: false }, false);
 
     // Número en las puertas.
@@ -690,7 +706,7 @@ export class CarView {
    * blinkR (guiño prendido en este instante) }. night: de noche los halos son grandes y el tablero se ilumina.
    */
   setLamps(st, night = true) {
-    const key = st.lights * 8 + (st.high ? 4 : 0) + (st.brake ? 2 : 0) + (st.reverse ? 1 : 0) + (st.blinkL ? 32 : 0) + (st.blinkR ? 64 : 0) + (night ? 128 : 0) + (this.inCabin ? 256 : 0);
+    const key = st.lights * 8 + (st.high ? 4 : 0) + (st.brake ? 2 : 0) + (st.reverse ? 1 : 0) + (st.blinkL ? 32 : 0) + (st.blinkR ? 64 : 0) + (night ? 128 : 0) + (this.inCabin ? 256 : 0) + (st.aux ? 512 : 0);
     if (key === this.lampKey) return;
     this.lampKey = key;
     const n = night ? 1 : 0.45;
@@ -706,6 +722,11 @@ export class CarView {
     };
     glow('head', null, st.lights >= 1 && !this.inCabin, // desde adentro no se ven (asomarían por el capó)
       st.lights >= 2 ? (st.high ? 1.1 : 0.75) : 0.22, st.lights >= 2 ? 0.9 : 0.5);
+    if (this.aux) {
+      this.aux.lensMat.color.set(st.aux ? (this.aux.color === 0xfff3dc ? 0xffffff : this.aux.color) : 0x9a9890);
+      this.aux.glowMat.opacity = night ? 1 : 0.6;
+      for (const sp of this.aux.glows) { sp.visible = !!st.aux && !this.inCabin; sp.scale.setScalar(1.25 * n); }
+    }
     glow('tail', null, st.brake || st.lights >= 1, st.brake ? 0.62 : 0.34, st.brake ? 1 : 0.55);
     glow('rev', null, st.reverse, 0.45, 0.8);
     glow('amberL', null, st.blinkL, 0.5, 1);
@@ -1253,6 +1274,7 @@ export class CarView {
     this.numTex.dispose();
     this.mat.dispose();
     for (const g of Object.values(this.glow)) g.m.dispose();
+    if (this.aux) { this.aux.lensMat.dispose(); this.aux.glowMat.dispose(); this.aux.group.traverse((o) => o.geometry?.dispose()); }
     for (const m of this.dashMats || []) m.dispose();
     this.needleMat?.dispose();
     for (const m of Object.values(this.tells || {})) m.material.dispose();

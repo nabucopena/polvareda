@@ -59,6 +59,17 @@ const HYDRO_V = (6.36 * Math.sqrt(180)) / 3.6;
 const TIRE_W = 0.165; // ancho de la cubierta (m) // segundos para echarle el bidón de agua al radiador
 const SPARE_TIME = 6; // segundos para poner el auxilio (en la realidad, unos minutos)
 
+/**
+ * Par que hace falta para girar el motor sin acelerar (Nm): rozamiento interno (presión media
+ * de fricción ≈ 0,97 + 0,15·N + 0,05·N² bar, N en miles de rpm, Heywood) más el bombeo con la mariposa
+ * cerrada (~1 bar: el múltiple queda casi en vacío). T = pme · cilindrada / 4π. Crece con las vueltas:
+ * pasado de vueltas después de rebajar, retiene todavía más.
+ */
+export function motoringTorque(D, rpm) {
+  const N = rpm / 1000;
+  return ((0.97 + 0.15 * N + 0.05 * N * N + 1.0) * 1e5 * (D.displ ?? 1.5) * 1e-3) / (4 * Math.PI);
+}
+
 export class CarSim {
   constructor(terrain, spec = TRUCK) {
     this.terrain = terrain;
@@ -283,7 +294,7 @@ export class CarSim {
     // Temperatura: ~30 % de la energía de la nafta va al agua; el radiador la saca según el aire que
     // pasa (velocidad + electroventilador) y el termostato abre de 82 a 92 °C.
     const amb = this.ambient ?? 20;
-    const heat = this.engineOn ? (this.fuelFlow / 3600) * 32000 * 0.3 : 0; // kW
+    const heat = this.engineOn ? this.heatKW ?? 0 : 0; // kW (de burn)
     if (D.airCooled) this.fan = this.engineOn; // turbina en el cigüeñal: sopla siempre
     else if (this.temp > 98) this.fan = true; else if (this.temp < 93) this.fan = false;
     const fanOk = !(this.damageOn && d.front > 0.6);
@@ -944,7 +955,7 @@ export class CarSim {
     if (this.shiftT > 0) this.shiftT -= dt;
     if (this.gear === 0 || !this.engineOn) { // punto muerto (o motor apagado): no empuja ni frena con el motor
       if (this.engineOn) this.updateRpmFree(dt, inp, 6);
-      this.fuelFlow = this.engineOn ? 0.9 * (this.rpm / D.idle) ** 0.7 * (inp.throttle > 0 ? 2 : 1) : 0;
+      this.burn(D, this.engineOn ? this.rpm : 0, 0, inp.throttle > 0 ? 0.15 : 0);
       this.aDrive = 0; this.engBrake = 0; this.syncing = false;
       const bk = this.manual ? (inp.pedal ?? inp.brake) : inp.brake;
       const aN = bk > 0 && Math.abs(vF) > 0.3 ? bk * D.brakeMu * (mu / S.latMu) * gH * lf * this.brakeFade : 0;
@@ -1017,12 +1028,13 @@ export class CarSim {
     // Freno motor al soltar el acelerador (en marcha y andando)
     // Lo que quema: ralentí ~0,9 l/h más ~0,4 l por kWh entregado (300 g/kWh, carburador de época).
     // A 100 km/h da ~7,5 l/100 km. Sirve para saber cuánto calor le llega al agua.
-    this.fuelFlow = 0.9 * (this.rpm / D.idle) ** 0.7 * (pedal > 0.05 ? 0.6 : 1) + ((Tm * this.rpm * Math.PI) / 30 / 1000) * 0.405;
-    // El motor sin acelerar frena con su rozamiento y bombeo (~15 Nm + 4 Nm cada 1000 rpm en un
-    // 1,4 l), multiplicado por la relación de la marcha: en 2ª retiene el triple que en 4ª.
+    this.burn(D, this.rpm, (Tm * this.rpm * Math.PI) / 30 / 1000, pedal);
+    // El motor sin acelerar frena con su rozamiento y el bombeo contra la mariposa cerrada (ver
+    // motoringTorque: ~42 Nm a 4600 rpm en el 1,4 del 12, ~95 Nm a 3500 en el 3,8 de la C-10),
+    // multiplicado por la relación de la marcha: rebajando retiene mucho más.
     if (!pedal && this.gear !== 0 && Math.abs(vF) > 1 && this.shiftT <= 0) {
-      const Tb = (D.dragTorque ?? 15) + (D.dragPerRpm ?? 0.004) * this.rpm;
-      const aE = (Tb * ratio * D.eff) / (S.wheelR * S.mass * (1.04 + 0.0025 * ratio * ratio)) * lf;
+      const Tb = motoringTorque(D, this.rpm);
+      const aE = (Tb * ratio * D.eff) / (S.wheelR * S.mass * (1.04 + (D.inertia ?? 0.0025) * ratio * ratio)) * lf;
       a -= Math.sign(vF) * aE;
       this.engBrake += aE;
     }
@@ -1044,6 +1056,33 @@ export class CarSim {
     const want = inp.throttle > 0 ? D.redline : Math.max(D.idle, this.rpm * 0.9);
     this.rpm += (want - this.rpm) * Math.min(1, dt * k);
     this.spin = 0;
+  }
+
+  /**
+   * Lo que quema el motor y el calor que le llega al agua (kW), con el rozamiento interno de verdad:
+   * presión media de fricción de un motor naftero ≈ 0,97 + 0,15·N + 0,05·N² bar (N en miles de rpm,
+   * Heywood), más el bombeo con la mariposa cerrada (~0,6 bar). Esa potencia perdida crece con el
+   * cuadrado de las vueltas: ir mucho rato cerca del corte en una marcha corta calienta mucho más que
+   * llevar la misma velocidad en una marcha larga. Rendimiento indicado ~37 % (carburador de época;
+   * con eso el R12 gasta ~10 l/100 km a 100 sostenidos);
+   * ~30 % de la energía de la nafta va al agua. Sin acelerar y con la marcha puesta, las ruedas mueven
+   * el motor: quema lo del ralentí, pero el rozamiento igual calienta.
+   */
+  burn(D, rpm, pBrake, pedal) {
+    if (!rpm) { this.fuelFlow = 0; this.heatKW = 0; return; }
+    const displ = D.displ ?? 1.5;
+    const pf = (r, open) => { const N = r / 1000; return ((0.97 + 0.15 * N + 0.05 * N * N + 0.6 * (1 - open) ** 1.5) * displ * r) / 1200; }; // kW
+    const pIdle = pf(D.idle, 0);
+    let fuelKW, heat;
+    if (pedal > 0.05 || pBrake > 0.5) {
+      fuelKW = (Math.max(0, pBrake) + pf(rpm, pedal)) / 0.37;
+      heat = 0.3 * fuelKW;
+    } else {
+      fuelKW = pIdle / 0.37 * Math.min(1.6, (rpm / D.idle) ** 0.3);
+      heat = 0.3 * fuelKW + 0.45 * Math.max(0, pf(rpm, 0) - pIdle);
+    }
+    this.fuelFlow = (fuelKW * 3600) / 32000; // l/h
+    this.heatKW = heat;
   }
 
   /**

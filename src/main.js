@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { clamp, smoothstep } from './noise.js';
 import { CarSim } from './carSim.js';
 import { CarView } from './carView.js';
+import { AUX } from './auxLights.js';
 import { HF, hfDensityAt } from './heightFog.js';
 import { VEHICLES, vehicleById } from './vehicles.js';
 import { makeSky, Dust, DustCloud } from './effects.js';
@@ -107,6 +108,13 @@ const LOW_PATTERN = (h, v) => {
 const HIGH_PATTERN = (h, v) => g2(h, 4.5) * g2(v, 2) + 0.25 * g2(h, 13) * g2(v + 1, 4);
 const LOW_HALF = 0.72, HIGH_HALF = 0.36; // medio ángulo de cada máscara (rad)
 const lowCookie = beamCookie(LOW_PATTERN, LOW_HALF, 512), highCookie = beamCookie(HIGH_PATTERN, HIGH_HALF, 256);
+// Haces de las auxiliares: largo alcance (un lápiz un poco más abierto que las altas), antiniebla (muy
+// ancho y chato, cortado arriba: no ilumina la niebla de enfrente) y de techo (ancho y largo, de arriba)
+const AUX_BEAMS = {
+  drive: { half: 0.4, cookie: beamCookie((h, v) => g2(h, 4) * g2(v + 0.3, 1.0) + 0.25 * g2(h, 10) * g2(v + 0.8, 1.6), 0.4, 256) }, // todo cerca del horizonte: alumbra lejos, no el piso de adelante
+  fog: { half: 1.0, cookie: beamCookie((h, v) => { const k = Math.min(1, Math.max(0, (-1.5 - v) / 1.2)); return g2(h, 32) * g2(v + 4.5, 3.5) * k * k * (3 - 2 * k); }, 1.0, 256) },
+  flood: { half: 0.8, cookie: beamCookie((h, v) => g2(h, 18) * g2(v + 0.8, 1.8) + 0.2 * g2(h, 32) * g2(v + 3, 3), 0.8, 256) },
+};
 // Intensidad máxima por faro (candelas) de cada auto. El trophy truck lleva además una barra de luces.
 const BEAM_CD = { c10: { low: 18000, high: 42000 }, niva: { low: 18000, high: 45000 }, falcon: { low: 20000, high: 50000 }, c3cv: { low: 14000, high: 34000 }, r12: { low: 18000, high: 45000 }, p504: { low: 20000, high: 52000 }, truck: { low: 26000, high: 160000 } };
 const CD_TO_GAME = 0.18; // de candelas a la escala de luz del juego (calibrado a ojo con la noche)
@@ -118,6 +126,12 @@ for (const x of [-1, 1]) for (const kind of ['low', 'high']) {
   l.map = kind === 'low' ? lowCookie : highCookie;
   Object.assign(l.userData, { x, kind });
   l.visible = false;
+  headlights.push(l);
+}
+for (const x of [-1, 1]) { // auxiliares: un foco por lado (suma las lámparas de ese lado)
+  const l = new THREE.SpotLight(0xfff3dc, 0, 0, AUX_BEAMS.drive.half, 0.08, 2);
+  l.map = AUX_BEAMS.drive.cookie;
+  Object.assign(l.userData, { x, kind: 'aux' });
   headlights.push(l);
 }
 // faros de los demás: tres focos que se reparten entre los autos más cercanos (cantidad fija de
@@ -147,9 +161,9 @@ function updateRemoteBeams() {
     const [, ly, lz] = LAMPS[r.view.spec.model] || LAMPS.truck;
     const st = r.car.lamps || { lights: 2, high: false };
     l.position.set(0, ly, lz).applyMatrix4(m);
-    l.target.position.set(0, st.high ? ly - 0.6 : ly - 2.2, st.high ? 140 : 60).applyMatrix4(m);
+    l.target.position.set(0, st.high || st.aux ? ly - 0.6 : ly - 2.2, st.high || st.aux ? 140 : 60).applyMatrix4(m);
     l.target.updateMatrixWorld();
-    l.intensity = st.lights >= 2 ? (st.high ? 14 : 8) : 0;
+    l.intensity = (st.lights >= 2 ? (st.high ? 14 : 8) : 0) + (st.aux ? 16 : 0);
   });
 }
 // posición de los faros en cada auto: [x, y, z]
@@ -163,13 +177,26 @@ function attachHeadlights() {
 let beamKey = null;
 function updateMyBeams() {
   if (!view) return;
-  const key = view.spec.model + sim.lights + sim.highBeam + night;
+  const key = view.spec.model + sim.lights + sim.highBeam + night + !!sim.aux;
   if (key === beamKey) return;
   beamKey = key;
   const [lx, ly, lz] = LAMPS[view.spec.model] || LAMPS.truck;
   const cd = BEAM_CD[view.spec.model] || BEAM_CD.truck;
   const on = night && sim.lights >= 2;
+  const A = AUX[view.spec.model];
   for (const l of headlights) {
+    if (l.userData.kind === 'aux') {
+      if (!A) { l.intensity = 0; continue; }
+      const side = A.lamps.filter((p) => Math.sign(p[0]) === l.userData.x);
+      const ax = side.reduce((t, p) => t + p[0], 0) / side.length, ay = side[0][1], az = side[0][2] + 0.1;
+      const B = AUX_BEAMS[A.beam];
+      l.map = B.cookie; l.angle = B.half;
+      l.color.set(A.color ?? 0xfff3dc);
+      l.position.set(ax, ay, az);
+      l.target.position.set(ax, ay, az + 50);
+      l.intensity = night && sim.aux ? A.cd * CD_TO_GAME : 0;
+      continue;
+    }
     const x = l.userData.x * lx; // + izquierda, − derecha
     l.position.set(x, ly, lz);
     l.target.position.set(x, ly, lz + 50); // derecho y horizontal: la máscara ya trae el apuntado
@@ -186,7 +213,7 @@ function cycleLights(high) {
 
 const dust = new Dust();
 scene.add(dust.points);
-const cloud = new DustCloud(1400); // nubes de polvo que quedan colgadas detrás de los autos
+const cloud = new DustCloud(2600); // nubes de polvo que quedan colgadas detrás de los autos
 scene.add(cloud.points);
 const smoke = new Dust(500, 0x3b3a39); // humo del motor dañado
 scene.add(smoke.points);
@@ -211,8 +238,8 @@ const weatherNow = { fog: 0, rain: 0, wind: 0 };
 
 // ---------- Autos ----------
 const sim = new CarSim(null);
-sim.manual = localStorage.getItem('polvareda.manual') === '1';
 sim.signal = 0; sim.hazard = false;
+let wiperMode = 0; // limpiaparabrisas: 0 parado · 1 lento · 2 rápido
 sim.assist = localStorage.getItem('polvareda.assist') !== '0';
 let view = null;
 const remotes = new Map(); // id -> { car: RemoteCar, view: CarView }
@@ -224,7 +251,7 @@ let myCarColor = null, myCarId = null;
 function setMyCar(color, carId = prefs.car) {
   if (view && color === myCarColor && carId === myCarId) return;
   myCarColor = color;
-  if (carId !== myCarId) { myCarId = carId; sim.setSpec(vehicleById(carId)); sim.centerLock = sim.lowRange = false; queueMicrotask(renderHelp); }
+  if (carId !== myCarId) { myCarId = carId; sim.manual = !!vehicleById(carId).drive; sim.setSpec(vehicleById(carId)); sim.centerLock = sim.lowRange = false; queueMicrotask(renderHelp); }
   const old = view;
   if (old) { scene.remove(old.object); old.dispose(); }
   view = new CarView(hex(color), accentFor(color), numberFor(color), sim.spec);
@@ -246,6 +273,7 @@ function ensureRemote(id) {
   v.setBlobShadow(!quality.settings.shadows);
   scene.add(v.object);
   r = { car: new RemoteCar(W.terrain, () => (session ? session.hostNow() : performance.now())), view: v, carId: spec.id };
+  r.car.spec = spec; // (el peso, para el polvo)
   r.car.onHorn = (on) => remoteHornAt(id, on);
   r.car.spec = spec; // medidas y peso para los choques
   remotes.set(id, r);
@@ -513,6 +541,11 @@ function prepareRace(slot, count, state = 'countdown', goAt = null) {
   planWeather(raceSeed);
   sim.resetDamage();
   sim.initMechanics(sim.spec); // motor andando y caliente, cubiertas sanas
+  // lo que se toca manejando no pasa de una carrera a otra: siempre se larga con luces, limpias,
+  // guiños y balizas apagados, el diferencial libre y la caja en punto muerto
+  sim.lights = 0; sim.highBeam = false; sim.signal = 0; sim.sigArmed = false; sim.hazard = false;
+  sim.hornOn = false; sim.centerLock = false; sim.lowRange = false; sim.aux = false;
+  wiperMode = 0;
   repairMsg = 0;
   race.state = state;
   const g = gridSpot(slot, count);
@@ -789,12 +822,12 @@ function updateNetPanel(dt) {
 function renderHelp() {
   const k = (id) => `<b>${input.bindings[id].map(keyName).join('/') || '—'}</b>`;
   const rows = [
-    `${k('throttle')} acelerar`,
-    `${k('reverse')} frenar / reversa`,
-    `${k('brake')} freno · ${k('handbrake')} de mano`,
+    ...(sim?.spec?.drive
+      ? [`${k('throttle')} acelerar · ${k('brake')} freno`, `${k('handbrake')} freno de mano`]
+      : [`${k('throttle')} acelerar`, `${k('reverse')} frenar / reversa`, `${k('brake')} freno · ${k('handbrake')} de mano`]),
     `${k('left')} ${k('right')} doblar`,
-    `${k('gearbox')} caja · ${k('shiftUp')} ${k('shiftDown')} cambios`,
-    `${k('lights')} luces · ${k('high')} altas`,
+    ...(sim?.spec?.drive ? [`${k('shiftUp')} sube · ${k('shiftDown')} baja cambio`] : []),
+    `${k('lights')} luces · ${k('high')} altas · ${k('aux')} auxiliares`,
     `${k('signalL')} ${k('signalR')} guiños · ${k('hazard')} balizas`,
     `${k('ignition')} llave · ${k('horn')} bocina`,
     `${k('spare')} auxilio · ${k('water')} agua · ${k('wipers')} limpia`,
@@ -825,8 +858,8 @@ const CAR_DESC = {
 };
 /** Descripción del menú; en los autos reales, cómo se elige la caja. */
 function carDesc(id) {
-  const k = input.bindings.gearbox.map(keyName).join('/') || 'G';
-  return (CAR_DESC[id] || '') + (vehicleById(id).drive ? ` Caja manual o automática: se cambia con ${k} (manejando).` : '');
+  const k = (a) => input.bindings[a].map(keyName).join('/') || '—';
+  return (CAR_DESC[id] || '') + (vehicleById(id).drive ? ` Caja manual: ${k('shiftUp')} sube y ${k('shiftDown')} baja (se larga en punto muerto).` : '');
 }
 for (const sel of [$('carSel'), $('lobbyCar')]) {
   for (const v of VEHICLES) { const o = document.createElement('option'); o.value = v.id; o.textContent = v.name; sel.append(o); }
@@ -1012,7 +1045,7 @@ function recordReplay(dt) {
   else if (race.state === 'finished' && recTail < 4) recTail += dt; // unos segundos después de la llegada
   else return;
   const list = [{ id: 'me', car: sim, spec: sim.spec, name: session?.players.get(session.selfId)?.name || 'Vos',
-    lamps: { lights: sim.lights, high: sim.highBeam, brake: sim.braking, reverse: sim.reversing, sigL: !!(sim.sigBits & 1), sigR: !!(sim.sigBits & 2) }, flat: sim.flat }];
+    lamps: { aux: !!sim.aux, lights: sim.lights, high: sim.highBeam, brake: sim.braking, reverse: sim.reversing, sigL: !!(sim.sigBits & 1), sigR: !!(sim.sigBits & 2) }, flat: sim.flat }];
   for (const [id, r] of remotes) if (r.car.last) list.push({ id, car: r.car, spec: r.view.spec, name: session?.players.get(id)?.name || '', lamps: r.car.lamps, flat: r.car.flat });
   recorder.record(dt, race.time, list);
 }
@@ -1287,7 +1320,10 @@ function updateCamera(dt) {
     camera.position.y += (Math.random() - 0.5) * cam.shake;
     cam.shake *= Math.exp(-8 * dt);
   }
-  const fov = (cam.mode === 2 ? 76 : 62) + clamp(speed, 0, 55) * (cam.mode === 2 ? 0.26 : 0.3); // más velocidad, más campo: se siente rápido
+  // más velocidad, más campo: se siente rápido. En la cabina el campo es el de un ojo normal (62° de
+  // alto ≈ 90° de ancho): con más (antes 76°, 110° de ancho) era un gran angular y todo se veía lejos,
+  // como sentado en el asiento de atrás.
+  const fov = (cam.mode === 2 ? 62 : 62) + clamp(speed, 0, 55) * (cam.mode === 2 ? 0.14 : 0.3);
   if (Math.abs(camera.fov - fov) > 0.05) { camera.fov = fov; camera.updateProjectionMatrix(); }
   sky.position.copy(camera.position);
 }
@@ -1396,7 +1432,7 @@ function renderMirror() {
 const $gear = $('gearVal');
 const $signals = $('signals');
 const $carWarn = $('carWarn'), $breaks = $('breaks'), $topc = $('topc');
-let lastGear = null, wiperMode = 0;
+let lastGear = null;
 const FLAT_NAMES = ['delantera derecha', 'delantera izquierda', 'trasera derecha', 'trasera izquierda'];
 const DUSTY = new Set(['tierra', 'ripio', 'arena', 'camino', 'pasto', 'monte', 'roca']);
 /** Avisos del auto (motor, temperatura, cubiertas) abajo a la derecha, arriba de la velocidad. */
@@ -1566,7 +1602,7 @@ function updateHud(dt) {
 
   $speed.textContent = Math.round(sim.speed * 3.6);
   const awd = sim.spec.drive?.awd ? (sim.lowRange ? ' 4L' : ' 4H') + (sim.centerLock ? '🔒' : '') : '';
-  const gtxt = sim.spec.drive ? (sim.gear === -1 ? 'R' : sim.gear === 0 ? 'N' : sim.gear + 'ª') + awd + (sim.manual ? ' man · ' : ' · ') : '';
+  const gtxt = sim.spec.drive ? (sim.gear === -1 ? 'R' : sim.gear === 0 ? 'N' : sim.gear + 'ª') + awd + ' · ' : '';
   if ($gear.textContent !== gtxt) $gear.textContent = gtxt;
   hudTimer -= dt;
   if (hudTimer <= 0) {
@@ -1696,21 +1732,33 @@ function carDust(car, v, dt, owner = 0) {
   if (sf && (sf.kind === 'asfalto' || sf.grip >= 0.99)) return; // en asfalto no se levanta polvo
   const road = sf ? sf.grip : onRoad;
   v.rearWheelPositions(rear);
-  const rate = sp * (0.35 + (1 - road) * 0.5) * dt * 4 * quality.settings.dust;
+  // Cuánta tierra se levanta sale de lo que hacen las cubiertas contra el suelo:
+  //  - rodando, la banda despega tierra fina y el remolino de atrás del auto la sube (∝ velocidad);
+  //  - patinando, la cubierta raspa: cada m/s de deslizamiento (de costado en una cruzada, o las
+  //    ruedas motrices girando en falso, o trabadas frenando) arranca mucha más tierra que rodar;
+  //  - un auto pesado aprieta y remueve más; con el piso mojado casi no vuela nada.
+  const sy = Math.sin(car.yaw), cy = Math.cos(car.yaw);
+  const latV = Math.abs(car.vel.x * cy - car.vel.z * sy); // m/s de costado
+  const spinV = (car.spin || 0) * Math.max(4, sp) * 0.6 + (car.braking && car.aBrake > 6 ? (car.aBrake - 6) * 0.8 : 0);
+  const slipV = Math.min(25, latV + spinV);
+  const massK = Math.sqrt((car.spec?.mass ?? 1150) / 1150);
+  const dry = (1 - 0.85 * weatherNow.rain) * (1 - 0.8 * Math.min(1, sim.wet || 0));
+  car.dustSlip = slipV; // (para el HUD de pruebas)
+  const rate = (sp * (0.35 + (1 - road) * 0.5) + slipV * 1.5) * massK * dry * dt * 4 * quality.settings.dust;
   const count = Math.floor(rate) + (Math.random() < rate % 1 ? 1 : 0);
   for (let k = 0; k < count; k++) {
-    dust.emit(rear[k % 2], -car.vel.x * 0.15, 0.5, -car.vel.z * 0.15, 1.2 + sp * 0.03, 1.6);
+    dust.emit(rear[k % 2], -car.vel.x * 0.15 + (Math.random() - 0.5) * slipV * 0.3, 0.5 + slipV * 0.08, -car.vel.z * 0.15 + (Math.random() - 0.5) * slipV * 0.3, 1.2 + sp * 0.03 + slipV * 0.06, 1.6);
   }
   // la nube que queda colgada: más cuanto más rápido y más suelta la tierra
   // (sólo en superficies secas que largan polvo; con lluvia casi nada)
   const kind = sf?.kind ?? (onRoad > 0.5 ? 'camino' : 'arena');
   const loose = { arena: 1.3, tierra: 1.2, camino: 1, ripio: 0.8, monte: 0.8, pasto: 0.4, roca: 0.3 }[kind] || 0;
-  const cr = clamp((sp - 4) / 18, 0, 1) * 9 * loose * (1 - 0.85 * weatherNow.rain) * dt * quality.settings.dust;
+  const cr = (clamp((sp - 4) / 18, 0, 1) * 20 + slipV * 1.8) * loose * massK * dry * dt * quality.settings.dust;
   const cn = Math.floor(cr) + (Math.random() < cr % 1 ? 1 : 0);
   for (let k = 0; k < cn; k++) {
     _cv.copy(rear[k % 2]); _cv.y += 0.6;
     // la tierra fina queda colgada mucho rato (en arena o tierra suelta, más de medio minuto)
-    cloud.emitCloud(_cv, car.vel.x * 0.25, 0.6, car.vel.z * 0.25, 2.5 + Math.random() * 1.5, (14 + Math.random() * 8) * Math.min(1.5, 0.5 + loose * 0.8), owner, rear[k % 2].y - 0.3);
+    cloud.emitCloud(_cv, car.vel.x * 0.25, 0.6 + slipV * 0.05, car.vel.z * 0.25, 3.2 + Math.random() * 1.8 + Math.min(2.5, slipV * 0.15), (14 + Math.random() * 8) * Math.min(1.5, 0.5 + loose * 0.8), owner, rear[k % 2].y - 0.3);
   }
 }
 const _cv = new THREE.Vector3();
@@ -1739,9 +1787,9 @@ function applyDustFog(dt) {
   const d = dustFog.d;
   if (d < 0.01) { dustFog.set = null; return; }
   dustFog.base = { near: F.near, far: F.far, color: F.color.clone() };
-  F.near = F.near + (2 - F.near) * d; // en lo más espeso se ven unos 28 m (los postes más cercanos)
-  F.far = F.far + (28 - F.far) * d;
-  F.color.lerp(cloud.mat.uniforms.color.value, Math.min(1, d * 1.2));
+  F.near = F.near + (1 - F.near) * d; // en lo más espeso se ven unos 14 m: hay que levantar el pie
+  F.far = F.far + (14 - F.far) * d;
+  F.color.lerp(cloud.mat.uniforms.color.value, Math.min(1, d * 1.4));
   dustFog.set = { near: F.near, far: F.far, color: F.color.clone() };
 }
 
@@ -1801,16 +1849,6 @@ function handleKeys() {
   if (input.action('signalL')) { sim.signal = sim.signal === -1 ? 0 : -1; sim.sigArmed = false; }
   if (input.action('signalR')) { sim.signal = sim.signal === 1 ? 0 : 1; sim.sigArmed = false; }
   if (input.action('hazard')) { sim.hazard = !sim.hazard; toast(sim.hazard ? 'Balizas' : 'Balizas apagadas'); }
-  if (input.action('gearbox')) {
-    if (!sim.spec.drive) toast('El trophy truck sólo tiene caja automática');
-    else {
-      sim.manual = !sim.manual;
-      if (sim.manual && sim.gear === -1 && sim.forwardSpeed > -0.5) sim.gear = 0;
-      localStorage.setItem('polvareda.manual', sim.manual ? '1' : '0');
-      const k = (id) => input.bindings[id].map(keyName).join('/');
-      toast(sim.manual ? `Caja manual: ${k('shiftUp')} sube, ${k('shiftDown')} baja (R · N · ${(sim.spec.drive?.gears || [1, 2, 3, 4]).map((_, i) => i + 1).join(' · ')})` : 'Caja automática');
-    }
-  }
   if (input.action('diff')) {
     if (!sim.spec.drive?.awd) toast('Este auto no tiene doble tracción');
     else {
@@ -1844,6 +1882,7 @@ function handleKeys() {
   }
   if (input.action('lights')) cycleLights(false);
   if (input.action('high')) cycleLights(true);
+  if (input.action('aux') && AUX[sim.spec.model]) { sim.aux = !sim.aux; toast(sim.aux ? 'Auxiliares: ' + AUX[sim.spec.model].label : 'Auxiliares apagadas'); }
   if (input.action('mirror')) {
     mirror.mode = (mirror.mode + 1) % 3;
     localStorage.setItem('polvareda.mirror', String(mirror.mode));
@@ -1872,24 +1911,8 @@ function handleKeys() {
   }
 }
 
-// cerrar la pestaña: avisar a la sala ya (si no, los demás se enteran a los segundos)
-addEventListener('pagehide', () => session?.close());
-
-function frame(now) {
-  requestAnimationFrame(frame);
-  const dt = Math.min(0.1, (now - last) / 1000);
-  last = now;
-  if (!W || !view) return;
-  quality.measure(dt);
-
-  const raw = input.poll();
-  if (replay.on) { replayKeys(); input.endFrame(); replayFrame(dt, now); return; }
-  handleKeys();
-  input.endFrame();
-
-  const drive = race.state === 'racing' || race.state === 'free';
-  const inp = drive ? raw : race.state === 'finished' ? finishedInput : idle;
-
+/** Física, carrera y grabación (lo que tiene que seguir andando aunque no se dibuje). */
+function simCore(dt, now, inp) {
   for (const r of remotes.values()) r.car.update(dt, now);
 
   acc += dt;
@@ -1912,6 +1935,53 @@ function frame(now) {
     setTimeout(() => { if (race.state === 'finished') { finishShown = true; renderResults(); show('results'); } }, 1500);
   }
   recordReplay(dt);
+}
+
+// ---------- Pestaña en segundo plano ----------
+// Con la pestaña oculta el navegador deja de llamar a requestAnimationFrame (y frena los setInterval a
+// uno por segundo): en una sala el auto dejaba de mandar su estado y el anfitrión dejaba de arbitrar.
+// Un Worker (que no se frena así) da un pulso 30 veces por segundo y se sigue simulando sin dibujar.
+// Las teclas se sueltan al cambiar de pestaña (blur), así que el auto sigue de largo y frena con el motor.
+const bgTicker = (() => {
+  try {
+    const src = 'let t=null;onmessage=(e)=>{clearInterval(t);if(e.data>0)t=setInterval(()=>postMessage(0),e.data);};';
+    const w = new Worker(URL.createObjectURL(new Blob([src], { type: 'text/javascript' })));
+    w.onmessage = () => hiddenStep(performance.now());
+    return w;
+  } catch { return null; }
+})();
+document.addEventListener('visibilitychange', () => {
+  bgTicker?.postMessage(document.hidden ? 33 : 0);
+  if (!document.hidden) last = performance.now(); // al volver, no recuperar el tiempo de golpe
+});
+function hiddenStep(now) {
+  if (!document.hidden || !W || !view || replay.on || mode !== 'mp' || !session) return;
+  const dt = Math.min(0.1, (now - last) / 1000);
+  last = now;
+  const inp = race.state === 'finished' ? finishedInput : idle;
+  simCore(dt, now, inp);
+  session.tick(dt, sim, race.progress());
+}
+
+// cerrar la pestaña: avisar a la sala ya (si no, los demás se enteran a los segundos)
+addEventListener('pagehide', () => session?.close());
+
+function frame(now) {
+  requestAnimationFrame(frame);
+  const dt = Math.min(0.1, (now - last) / 1000);
+  last = now;
+  if (!W || !view) return;
+  quality.measure(dt);
+
+  const raw = input.poll();
+  if (replay.on) { replayKeys(); input.endFrame(); replayFrame(dt, now); return; }
+  handleKeys();
+  input.endFrame();
+
+  const drive = race.state === 'racing' || race.state === 'free';
+  const inp = drive ? raw : race.state === 'finished' ? finishedInput : idle;
+
+  simCore(dt, now, inp);
   if (bot?.done && !bot.told && finishShown && mode === 'solo') { bot.told = true; renderResults(); } // llegó después que vos
   if (bot && myPass && race.state === 'racing') { const pi = Math.round(race.lastT); if (pi >= 0 && pi < myPass.length && myPass[pi] < 0) myPass[pi] = race.time; }
   if (race.state === 'racing' || race.state === 'finished' || race.state === 'countdown') { animals.update(dt, ANIMAL_CTX()); crowd.update(dt, camera, crowdCars()); }
@@ -1984,7 +2054,7 @@ function frame(now) {
   lastBlink = blinkOn;
   sim.sigBits = (sigL ? 1 : 0) + (sigR ? 2 : 0);
   if (view) view.inCabin = cam.mode === 2;
-  view?.setLamps({ lights: sim.lights, high: sim.highBeam, brake: sim.braking, reverse: sim.reversing, blinkL: sigL && blinkOn, blinkR: sigR && blinkOn }, night);
+  view?.setLamps({ aux: !!sim.aux, lights: sim.lights, high: sim.highBeam, brake: sim.braking, reverse: sim.reversing, blinkL: sigL && blinkOn, blinkR: sigR && blinkOn }, night);
   updateMyBeams();
   for (const [id, r] of remotes) {
     const L = r.car.lamps;

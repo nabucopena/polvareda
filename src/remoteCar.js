@@ -142,7 +142,7 @@ export class RemoteCar {
     } else { this.rollTarget = 0; this.overState = 'ok'; }
     if (Number.isFinite(m.li)) {
       const li = m.li | 0;
-      this.lamps = { lights: Math.min(2, li & 3), high: !!(li & 4), brake: !!(li & 8), reverse: !!(li & 16), sigL: !!(li & 32), sigR: !!(li & 64), horn: !!(li & 128), wipers: Math.min(2, (li >> 8) & 3) };
+      this.lamps = { lights: Math.min(2, li & 3), high: !!(li & 4), brake: !!(li & 8), reverse: !!(li & 16), sigL: !!(li & 32), sigR: !!(li & 64), horn: !!(li & 128), wipers: Math.min(2, (li >> 8) & 3), aux: !!(li & 16384) };
       this.flat = [0, 1, 2, 3].map((k) => ((li >> (10 + k)) & 1 ? 1 : 0)); // el dibujo baja esa esquina
       // bocina: avisar apenas llega (sin esperar a que se dibuje un cuadro, que con la ventana en
       // segundo plano no pasa)

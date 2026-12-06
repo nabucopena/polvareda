@@ -263,3 +263,28 @@ El usuario pidió resolver los cinco puntos flojos, conectar a los invitados ent
   - En subida el Niva cae al penúltimo puesto: le falta motor, no agarre.
   - Falta medir la bajada completa: la prueba no esperó a que cargara la pista y midió la subida dos veces.
 - `tools/c3cv-check.mjs` ahora incluye al truck.
+
+## Polvo, pestaña oculta, largada limpia, caja manual, calor, freno motor, cabina y luces auxiliares (pedido el 2026-12-05): hecho, sin subir
+- **Polvo** (`carDust` en main.js):
+  - Sale de lo que hacen las cubiertas: rodando ∝ velocidad, más m/s de patinamiento (de costado, ruedas que giran en falso con `sim.spin`, ruedas trabadas frenando fuerte).
+  - Más con auto pesado (√masa), casi nada con lluvia o piso mojado. Un tipo de suelo más suelto larga más.
+  - Más espeso y más grande (pool de nubes 2600). Adentro de la nube se ve a unos 14 m.
+  - Prueba: a 15 m detrás del automático, densidad 0,8–1 (casi no se ve); a 40 m, 0,1. Sigue a 60 cuadros por segundo.
+- **Pestaña en segundo plano:** el navegador frena `requestAnimationFrame`. Un Worker da un pulso cada 33 ms y `hiddenStep` sigue simulando y mandando el estado (sólo en sala).
+  - `mp.js` descuenta el intervalo de envío en vez de ponerlo en 0: ahora salen 25 estados por segundo de verdad (antes 15–20).
+  - Probado con dos pestañas `?local=1` simulando la oculta: 25/s y el auto se sigue moviendo.
+- **Largada:** `prepareRace` apaga siempre luces, altas, guiños, balizas, bocina, limpias, auxiliares y diferencial trabado/reductora. También de noche.
+- **Caja:** los autos de época son SIEMPRE manuales: se sacó la tecla G de caja y `polvareda.manual`. El truck sigue automático.
+- **Calor por mal uso** (`burn()` en carSim.js): rozamiento interno de verdad (fmep de Heywood ∝ N²) más bombeo.
+  - Ir mucho rato cerca del corte en una marcha corta calienta más: R12 a 50 km/h en llano, 1ª 93 °C contra 4ª 84 °C.
+  - Ahogado en marcha larga en subida también calienta: 4ª 92 °C contra 3ª 89 °C.
+  - Pruebas: `node tools/heat-gear-check.mjs` y `node tools/temp-check.mjs`.
+- **Freno motor** (`motoringTorque` en carSim.js): mismo rozamiento más ~1 bar de bombeo con la mariposa cerrada, según la cilindrada (`displ` en vehicles.js).
+  - Antes era la mitad en los seis cilindros. Ahora ~42 Nm a 4600 rpm en el R12 y ~95 Nm a 3500 en la C-10.
+  - `node tools/engbrake-check.mjs` da 0,11–0,15 g. El 0–100 no cambió.
+- **Vista de cabina:** el ojo estaba bien ubicado (1,17 m de alto, ~55 cm del volante). El campo visual era de 76° de alto (110° de ancho, un gran angular).
+  - Ahora es de 62° más 0,14° por m/s.
+- **Luces auxiliares** (G, `src/auxLights.js`): cada auto las suyas.
+  - R12: dos Cibié Oscar sobre el paragolpes. 504: cuatro redondos tipo Safari. 3CV: dos antinieblas Marchal amarillos. Falcon: dos Hella grandes tipo TC. Niva: barra de techo con cuatro. C-10: dos rectangulares en la cabina. Truck: barra de techo.
+  - Haces: largo alcance, antiniebla y de techo (máscaras `AUX_BEAMS`). Un foco por lado.
+  - Por red van en el bit 16384 de `li`, y se ven en las repeticiones.
