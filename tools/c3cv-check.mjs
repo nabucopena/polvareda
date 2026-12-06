@@ -2,14 +2,14 @@
 // de un solo eje (node tools/c3cv-check.mjs)
 import * as THREE from 'three';
 import { CarSim } from '../src/carSim.js';
-import { R12, P504, C3CV, FALCON, NIVA, C10 } from '../src/vehicles.js';
+import { TRUCK, R12, P504, C3CV, FALCON, NIVA, C10 } from '../src/vehicles.js';
 const deg = (r) => ((r * 180) / Math.PI).toFixed(1);
 const mk = (heightAt) => ({ heightAt, normalAt: (x, z, n) => (n || new THREE.Vector3()).set(0, 1, 0), roadAt: () => 1, surfaceAt: () => ({ grip: 1, kind: 'asfalto', drag: 0, visc: 0 }), limits: { minX: -1e6, maxX: 1e6, minZ: -1e6, maxZ: 1e6 } });
 const flat = mk(() => 0);
 const inp = (o) => Object.assign({ throttle: 0, brake: 0, steer: 0, handbrake: false, noReverse: true }, o);
 const DT = 1 / 120;
 function car(spec, T = flat) { const s = new CarSim(T, spec); s.setSpec(spec); s.reset(0, 0, 0); if ('engineOn' in s) s.engineOn = true; return s; }
-for (const spec of [R12, P504, C3CV, FALCON, NIVA, C10]) {
+for (const spec of [TRUCK, R12, P504, C3CV, FALCON, NIVA, C10]) {
   // aceleración y máxima
   let s = car(spec), t = 0, t60 = null, t96 = null, t100 = null, top = 0;
   for (let i = 0; i < 180 / DT; i++) { s.step(DT, inp({ throttle: 1 })); t += DT; const v = s.forwardSpeed * 3.6; if (!t60 && v >= 60) t60 = t; if (!t96 && v >= 96) t96 = t; if (!t100 && v >= 100) t100 = t; top = Math.max(top, v); }

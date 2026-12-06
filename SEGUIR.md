@@ -249,3 +249,17 @@ El usuario pidió resolver los cinco puntos flojos, conectar a los invitados ent
   - Cloudflare Workers + Durable Objects (plan gratis): mismo protocolo que server.js, no se duerme (Render gratis se duerme a los 15 min y tarda ~1 min en despertar), y está más cerca.
   - Señalización sin servidor (estilo Trystero: Nostr, MQTT o BitTorrent públicos): sin servidor propio, pero depende de terceros y no hay respaldo si la conexión directa falla.
   - PeerJS (ya está) + TURN de Cloudflare (1000 GB/mes gratis; necesita un worker chico para sacar credenciales).
+
+## Cuesta en subida, auto en la lista de pilotos y caja manual (pedido el 2026-12-05): hecho
+- **Cuesta del Obispo en subida** (`cuesta-r`, más los tramos `cuesta-r-1` a `cuesta-r-5` en `src/worlds/index.js`): la misma pista dada vuelta con `reverseTrackData`, sobre su propia base (`realBase('cuesta-r')`).
+  - Los tramos son los de la bajada recorridos al revés (la columna `kmDown` dice cuál es cuál).
+  - Va de la quebrada (2.200 m) al abra (3.320 m): sube 1.125 m en 23,5 km. `altitude` sigue en 3322 porque la altura 0 de la pista es la del abra.
+- **Lista de pilotos (HUD, multijugador):** debajo de cada nombre, en chico, el auto (`#board .who small`).
+- **Caja manual:** ya andaba en todos los autos reales con G. `node tools/manual-all-check.mjs` lo comprueba: todas las marchas entran y el 0–100 queda igual o un poco mejor que con la automática.
+  - La descripción del R12 decía "automática en el juego"; se corrigió, y el menú ahora dice en cada auto real que se cambia con G.
+  - Falta que el usuario diga si quería que los autos reales sean SÓLO manuales.
+- **Tiempos del automático** (los corrí en la consola con `Bot`, f = 0,85):
+  - Subida completa: truck 17:35 · 504 23:56 · R12 24:25 · Falcon 24:58 · C-10 25:50 · Niva 27:09 · 3CV 29:16.
+  - En subida el Niva cae al penúltimo puesto: le falta motor, no agarre.
+  - Falta medir la bajada completa: la prueba no esperó a que cargara la pista y midió la subida dos veces.
+- `tools/c3cv-check.mjs` ahora incluye al truck.

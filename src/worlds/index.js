@@ -51,6 +51,37 @@ export const TRACKS = [
       return w;
     },
   })),
+  // La Cuesta en subida: la misma pista dada vuelta (reverseTrackData), desde la quebrada hasta el abra.
+  // Los tramos son los mismos de la bajada recorridos al revés (kmDown = tramo de la bajada), así los
+  // tiempos se comparan. La altura sobre el mar sigue siendo la del abra para la altura 0 de la pista.
+  ...[
+    ['cuesta-r', 'Cuesta del Obispo — en subida', '23,5 km de subida por la RP33, de la quebrada (2.200 m) hasta el abra (3.320 m) · una pasada', null],
+    ['cuesta-r-1', 'Cuesta en subida · tramo 1 (5 km)', 'Desde la quebrada: asfalto, 4 horquillas, sube 330 m', [-5, 99]],
+    ['cuesta-r-2', 'Cuesta en subida · tramo 2', 'El más técnico: tierra, 9 horquillas, sube 290 m', [15, 20]],
+    ['cuesta-r-3', 'Cuesta en subida · tramo 3', 'Tierra: 8 horquillas, sube 220 m', [10, 15]],
+    ['cuesta-r-4', 'Cuesta en subida · tramo 4', 'Se termina la tierra: 3 horquillas, sube 230 m', [5, 10]],
+    ['cuesta-r-5', 'Cuesta en subida · tramo 5 (la cumbre)', 'Asfalto hasta el abra, 2 horquillas, sube 140 m', [0, 5]],
+  ].map(([id, name, desc, kmDown]) => ({
+    id, name, desc,
+    load: async () => {
+      const [{ cuestaSegment }, base] = await Promise.all([import('./cuesta.js'), realBase('cuesta-r', async () => {
+        const [{ reverseTrackData }, mod, pixels] = await Promise.all([import('./cuesta.js'), import('../tracks/cuesta.json'), loadPixels(cuestaSatUrl)]);
+        const data = reverseTrackData(mod.default || mod);
+        data._satPixels = pixels && data.sat ? { ...data.sat, data: pixels } : null;
+        return data;
+      })]);
+      const total = ((base.fullFinish - base.fullStart) * base.track.step) / 1000;
+      let a = 0, b = 99;
+      if (kmDown) {
+        // km de la bajada -> km de la subida (contados desde la quebrada)
+        const dA = kmDown[0] < 0 ? total + kmDown[0] : kmDown[0], dB = Math.min(kmDown[1], total);
+        a = total - dB; b = total - dA;
+      }
+      const w = cuestaSegment(base, id, name, a, b, 'cuesta-r');
+      w.altitude = 3322; // la altura 0 de la pista sigue siendo la del abra
+      return w;
+    },
+  })),
   // Quebrada del Yaguareté: pista inventada (selva, río, bosque de niebla, pastizal, puna, cañón), en los dos sentidos
   ...[
     ['yaguarete', 'Quebrada del Yaguareté', '12,8 km inventados: vado, selva con horquillas, puente bajo la cascada, niebla, laguna, abra y bajada al pueblo de adobe', false],

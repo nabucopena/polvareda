@@ -816,13 +816,18 @@ renderHelp();
 // Elegir auto (en el menú y en la sala)
 const CAR_DESC = {
   truck: 'Camioneta de desierto: 220 km/h, suspensión larguísima. Arcade.',
-  r12: 'IKA-Renault 1977, como el de verdad: 1.4 de 74 CV, 0 a 100 en 15 s, 150 km/h, tracción delantera, caja de 4 (automática en el juego). Cómodo, se va de trompa.',
+  r12: 'IKA-Renault 1977, como el de verdad: 1.4 de 74 CV, 0 a 100 en 15 s, 150 km/h, tracción delantera, caja de 4. Cómodo, se va de trompa.',
   c10: 'General Motors Argentina, 1966: seis en línea 230 de 125 HP, 0 a 100 en 18 s, 130 km/h, caja de 3 en la columna, caja Stepside. Cómoda como un auto grande; frena con tambores (72 m de 100 a 0) y vacía la cola es liviana.',
   niva: 'VAZ (URSS), el de los 90: 1600 de 80 CV, 0 a 100 en ~21 s, 132 km/h. Doble tracción permanente: con Y trabás el diferencial central y, parado, ponés la reductora. Sube lo que los otros no.',
   falcon: 'Ford Motor Argentina, 1978–81: seis en línea 3.0 de 84 CV, 0 a 100 en ~17 s, 155 km/h, tracción trasera, caja de 3 en la columna y banco corrido. Muy cómodo y blando; en tierra la cola se va.',
   c3cv: 'Citroën Argentina, años 70: bóxer de 602 cc enfriado por aire, 32 CV, 0 a 100 en ~38 s, 110 km/h, tracción delantera. Suspensión interconectada: copia los pozos, cabecea y se inclina muchísimo.',
   p504: 'SAFRAR 1980, como el de verdad: 2.0 de 96 CV SAE, 0 a 100 en 14,4 s, 158 km/h, tracción trasera, caja de 4. Va siempre derecho; a fondo en curva la cola sale.',
 };
+/** Descripción del menú; en los autos reales, cómo se elige la caja. */
+function carDesc(id) {
+  const k = input.bindings.gearbox.map(keyName).join('/') || 'G';
+  return (CAR_DESC[id] || '') + (vehicleById(id).drive ? ` Caja manual o automática: se cambia con ${k} (manejando).` : '');
+}
 for (const sel of [$('carSel'), $('lobbyCar')]) {
   for (const v of VEHICLES) { const o = document.createElement('option'); o.value = v.id; o.textContent = v.name; sel.append(o); }
   sel.value = prefs.car;
@@ -830,14 +835,14 @@ for (const sel of [$('carSel'), $('lobbyCar')]) {
     prefs.car = sel.value;
     localStorage.setItem('polvareda.car', prefs.car);
     for (const o of [$('carSel'), $('lobbyCar')]) o.value = prefs.car;
-    $('carDesc').textContent = CAR_DESC[prefs.car] || '';
+    $('carDesc').textContent = carDesc(prefs.car);
     const first = view?.first;
     setMyCar(myCarColor || prefs.color, prefs.car);
     if (view && first === false) view.first = false;
     session?.setCar(prefs.car);
   };
 }
-$('carDesc').textContent = CAR_DESC[prefs.car] || '';
+$('carDesc').textContent = carDesc(prefs.car);
 
 function showTrackDesc() {
   $('trackDesc').textContent = trackById($('trackSel').value).desc;
@@ -1605,7 +1610,11 @@ function updateHud(dt) {
         dot.className = 'dot';
         dot.style.background = p.color;
         const t = document.createElement('span');
+        t.className = 'who';
         t.textContent = (standings ? k + 1 + '. ' : '') + p.name + (p.finishTime != null ? ' 🏁' : '');
+        const car = document.createElement('small');
+        car.textContent = vehicleById(p.car).name; // debajo, en chico: qué auto es
+        t.append(car);
         row.append(dot, t);
         $board.append(row);
       });
