@@ -420,5 +420,73 @@ export const C10 = {
   roof: 1.86, hood: [0, 1.2, 1.6],
 };
 
-export const VEHICLES = [TRUCK, R12, P504, C3CV, FALCON, NIVA, C10];
+/**
+ * Dodge 1500 automático (Chrysler Fevre Argentina, San Justo), el de la prueba de Corsa n.º 463
+ * (abril de 1975, releída en testdelayer.com.ar). El 1500 es el Hillman Avenger inglés hecho acá.
+ * - Motor 1498 cc (86,1 × 64,3), 8:1, carburador Stromberg CDS 150, válvulas a la cabeza con el
+ *   árbol en el block: 72 HP SAE a 5400 rpm, 12,2 kgm SAE a 3200.
+ * - Caja automática Borg Warner 45 de CUATRO marchas (la del Avenger, importada de Inglaterra):
+ *   convertidor de tres elementos que multiplica el par de 2:1 a 1:1, embragues y frenos de discos
+ *   en aceite. 3,00 · 1,94 · 1,35 · 1:1, reversa 4,69; diferencial 3,89. Palanca P R N D 3 2;
+ *   a fondo rebaja enseguida (kickdown). Cambia como mucho a 45 / 75 / 110 km/h (unas 5000–5500
+ *   rpm). 26,91 km/h cada 1000 rpm en 4ª -> rueda de 0,278 m (cubiertas 5.60 × 13).
+ * - Tracción trasera; adelante McPherson con barra, atrás eje rígido con espirales y cuatro brazos.
+ *   Discos de 241 mm adelante y tambores atrás, con servo. Cremallera 17,6:1, 3,66 vueltas, giro de
+ *   ~8,8 m. 2490 mm entre ejes, trochas 1295 / 1300 mm, largo 4,09, ancho 1,59, alto 1,36 m;
+ *   ~920 kg con 54 % adelante (ficha del 1500 manual).
+ * - Medido por Corsa: máxima 143,65 km/h; 0–60 en 7,5 s, 0–100 en 18 s, 0–120 en 32 s, 1000 m en
+ *   41 s; frenando 100–0 en 56,7 m y 120–0 en 78,3. "Notablemente más silencioso" que el manual;
+ *   en D camina solo en el semáforo; ágil, muy buena dirección (8,8) y estabilidad (9,2); en las
+ *   bajadas sin acelerar "se queda muerto": hay que bajar a 3 o 2 para que retenga.
+ */
+export const D1500 = {
+  id: 'd1500',
+  name: 'Dodge 1500 automático',
+  model: 'd1500',
+  mass: 1020, // ~940 kg con la automática + piloto
+  tough: { body: 0.95, susp: 1.05 }, // monocasco liviano; corrió rally y TC 2000
+  gH: 9.81,
+  // 54 % adelante, 2,49 m entre ejes
+  axleF: 1.145, axleR: 1.345, track: 0.649, frontFrac: 0.54,
+  // Ni tan blando como el 12 ni tan firme: "algo duro" en el empedrado, estable y ágil
+  sag: 0.15, travel: 0.3, bump: 220, dampC: 1.3, dampR: 1.95,
+  pitchI: 1.5, rollSI: 0.45, longTransfer: 0.5, latTransfer: 0.3,
+  cgH: 0.52, halfW: 0.649, rollI: 1.05, tripG: 2.4,
+  dig: 1,
+  rigidRear: true,
+  flatDrop: 0.07,
+  engine: 0, brake: 0, reverse: 0, maxReverse: 6.5, aero: 0,
+  wheelbase: 2.49,
+  steerMaxAngle: 0.6, // ~34°: 8,8 m de giro (muy maniobrable, 9,5 en la prueba)
+  // Cremallera directa: 3,66 vueltas de tope a tope, volante chico
+  steerWheel: { turns: 3.66, rate: 600, rateBack: 740, parked: 0.65 },
+  understeer: 0.006, // equilibrado: tracción trasera y auto liviano
+  latMu: 0.76, // cubiertas convencionales angostas 5.60 × 13
+  grip: 6, airSteer: 0.4,
+  wheelR: 0.278,
+  drive: {
+    fwd: false, // tracción trasera
+    gears: [3.0, 1.94, 1.35, 1.0], reverseRatio: 4.69, final: 3.89,
+    // par neto (Nm): ~110 a 3200 rpm, ~59 CV DIN (72 HP SAE) a 5400
+    torque: [[700, 60], [1500, 80], [2500, 96], [3200, 102], [4000, 99], [4800, 89], [5400, 79], [5900, 64], [6200, 50]],
+    displ: 1.498,
+    idle: 750, redline: 6000, upshift: 5400, downshift: 3200, launch: 2400, shiftTime: 0.35,
+    // Convertidor: a fondo y parado el motor se queda en ~2300 rpm (stall), multiplica hasta 2:1 y
+    // acopla cuando la turbina llega al 85 % de la bomba. Pisando poco pasa a ~2000 rpm y rebaja
+    // a ~1300; a fondo rebaja si la marcha de abajo queda por debajo de 4800. Retiene poco sin acelerar.
+    converter: { stall: 2300, ratio: 2.0, couple: 0.85, upLight: 2000, downLight: 1300, kickdown: 4800, creep: 13, engBrake: 0.5 },
+    eff: 0.85, // convertidor y bomba de aceite: pierde más que una manual
+    inertia: 0.0024,
+    roll: 0.15,
+    aero: 0.00042, // Cd ~0,40 × 1,8 m² / 1020 kg
+    offroad: 0.25,
+    brakeMu: 0.65, // discos con servo: 56,7 m de 100 a 0
+    voice: { bright: 0.95, body: 0.95, cyl: 4 },
+  },
+  carR: 0.8, colF: 0.85, colR: -0.95,
+  eye: [0.35, 1.1, -0.6], look: [0.35, 0.85, 22],
+  roof: 1.36, hood: [0, 0.88, 1.4],
+};
+
+export const VEHICLES = [TRUCK, R12, P504, D1500, C3CV, FALCON, NIVA, C10];
 export const vehicleById = (id) => VEHICLES.find((v) => v.id === id) || TRUCK;

@@ -11,6 +11,8 @@ export const AUX = {
   r12: { label: 'dos Cibié Oscar de largo alcance en el paragolpes', shape: 'round', r: 0.085, depth: 0.1, beam: 'drive', cd: 180000, lamps: [[0.25, 0.6, 1.99], [-0.25, 0.6, 1.99]] },
   // Peugeot 504 del Safari y del Codasur: cuatro redondos en una barra delante de la parrilla
   p504: { label: 'cuatro redondos en una barra delante de la parrilla, como los del Safari', shape: 'round', r: 0.075, depth: 0.09, beam: 'drive', cd: 320000, lamps: [[0.16, 0.55, 2.22], [0.42, 0.55, 2.22], [-0.16, 0.55, 2.22], [-0.42, 0.55, 2.22]] },
+  // Dodge 1500 de rally (Vuelta de la Manzana, Codasur): dos Cibié rectangulares en el paragolpes
+  d1500: { label: 'dos Cibié rectangulares sobre el paragolpes', shape: 'rect', w: 0.2, h: 0.11, depth: 0.1, beam: 'drive', cd: 170000, lamps: [[0.27, 0.56, 2.0], [-0.27, 0.56, 2.0]] },
   // 2CV / 3CV de raid: dos antinieblas Marchal amarillos chiquitos parados sobre el caño del paragolpes
   c3cv: { label: 'dos antinieblas Marchal amarillos sobre el paragolpes', shape: 'round', r: 0.06, depth: 0.08, beam: 'fog', cd: 30000, color: 0xffd27a, lamps: [[0.2, 0.52, 1.79], [-0.2, 0.52, 1.79]] },
   // Falcon del Turismo Carretera: dos Hella grandes redondos en el paragolpes

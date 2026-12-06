@@ -4,7 +4,7 @@
 
 export const ACTIONS = [
   { id: 'throttle', group: 'Manejo', label: 'Acelerar', keys: ['KeyW', 'ArrowUp'] },
-  { id: 'reverse', group: 'Manejo', label: 'Frenar / reversa (sólo caja automática; en manual no hace nada)', keys: ['KeyS', 'ArrowDown'] },
+  { id: 'reverse', group: 'Manejo', label: 'Frenar / reversa (en las manuales no hace nada; en el Dodge automático sólo frena)', keys: ['KeyS', 'ArrowDown'] },
   { id: 'brake', group: 'Manejo', label: 'Freno de pedal (sólo frena, nunca pone reversa)', keys: ['Space'] },
   { id: 'handbrake', group: 'Manejo', label: 'Freno de mano (traba las ruedas de atrás)', keys: ['KeyB'] },
   { id: 'left', group: 'Manejo', label: 'Doblar a la izquierda', keys: ['KeyA', 'ArrowLeft'] },

@@ -11,6 +11,7 @@ import * as C3 from './c3cvModel.js';
 import * as FA from './falconModel.js';
 import * as NV from './nivaModel.js';
 import * as CD from './c10Model.js';
+import * as DG from './d1500Model.js';
 
 const clampN = (v, a, b) => Math.min(b, Math.max(a, v));
 // Halos de luces por modelo: [x, y, z] (x + = izquierda). Los giros van por lado.
@@ -23,6 +24,10 @@ const GLOWS = {
   p504: {
     head: mirrorX([[0.6, 0.675, 2.15]]), tail: mirrorX([[0.69, 0.67, -2.43]]), rev: mirrorX([[0.45, 0.67, -2.43]]),
     amberL: [[0.6, 0.56, 2.14], [0.53, 0.67, -2.43], [0.87, 0.64, 1.85]], amberR: [[-0.6, 0.56, 2.14], [-0.53, 0.67, -2.43], [-0.87, 0.64, 1.85]],
+  },
+  d1500: {
+    head: mirrorX([[0.62, 0.62, 1.99]]), tail: mirrorX([[0.685, 0.76, -2.22]]), rev: mirrorX([[0.685, 0.575, -2.22]]),
+    amberL: [[0.59, 0.38, 1.98], [0.685, 0.63, -2.22], [0.81, 0.62, 1.55]], amberR: [[-0.59, 0.38, 1.98], [-0.685, 0.63, -2.22], [-0.81, 0.62, 1.55]],
   },
   c3cv: {
     head: mirrorX([[0.49, 0.86, 1.45]]), tail: mirrorX([[0.5, 0.6, -2.07]]), rev: mirrorX([[0.12, 0.53, -2.07]]),
@@ -57,6 +62,11 @@ export const P504_MIRRORS = [
   { name: 'inner', pos: [0, 1.335, 0.13], size: [0.22, 0.06], aim: [0, 1.4, -3.2], straight: true },
   { name: 'side', pos: [0.94, 1.03, 0.38], size: [0.13, 0.085], aim: [1.65, 1.08, -12], chrome: true },
 ];
+export const D1500_WINDSHIELD = { bottom: [0.55, 0.87], top: [0.02, 1.33], width: 1.3, wipers: [[-0.02, 0.48], [-0.6, 0.45]], sweep: 1.72 };
+export const D1500_MIRRORS = [
+  { name: 'inner', pos: [0, 1.255, -0.02], size: [0.2, 0.058], aim: [0, 1.3, -3.2], straight: true },
+  { name: 'side', pos: [0.86, 0.95, 0.36], size: [0.12, 0.08], aim: [1.6, 1.0, -12], chrome: true },
+];
 export const C3CV_WINDSHIELD = { bottom: [0.45, 1.0], top: [0.21, 1.49], width: 1.05, wipers: [[0.02, 0.44], [-0.48, 0.42]], sweep: 1.6 };
 export const C3CV_MIRRORS = [
   { name: 'inner', pos: [0, 1.39, 0.17], size: [0.18, 0.055], aim: [0, 1.25, -3.2], straight: true }, // mira por la luneta (más baja que el techo)
@@ -90,6 +100,13 @@ const KITS = {
     gauges: P5.P504_GAUGES, gaugeTilt: P5.P504_GAUGE_TILT, tells: P5.P504_TELLTALES, tellPos: P5.P504_TELL_POS, gaugeTex: P5.p504GaugeTexture,
     lever: P5.p504GearLever, leverBase: P5.P504_LEVER_BASE, arm: P5.p504Arm, hand: P5.p504Hand, windshield: P504_WINDSHIELD, mirrors: P504_MIRRORS,
     blobShift: 0.15, dashGlow: 0xff5a3a, needle: 0xf2efe6, // iluminación rojiza "como en el 604"
+  },
+  d1500: {
+    body: DG.d1500Body, glass: DG.d1500Glass, lights: DG.d1500Lights, wheel: DG.d1500Wheel, sw: DG.d1500SteeringWheel, hub: DG.D1500_WHEEL_HUB, colTilt: DG.D1500_COLUMN_TILT,
+    gauges: DG.D1500_GAUGES, gaugeTilt: DG.D1500_GAUGE_TILT, tells: DG.D1500_TELLTALES, tellPos: DG.D1500_TELL_POS, gaugeTex: DG.d1500GaugeTexture,
+    lever: DG.d1500GearLever, leverBase: DG.D1500_LEVER_BASE, leverPos: DG.D1500_LEVER_POS, autoLever: true, arm: DG.d1500Arm, hand: DG.d1500Hand,
+    windshield: D1500_WINDSHIELD, mirrors: D1500_MIRRORS,
+    blobShift: 0.1, dashGlow: 0x9fd0e8, needle: 0xff6a2a,
   },
   c3cv: {
     body: C3.c3cvBody, glass: C3.c3cvGlass, lights: C3.c3cvLights, wheel: C3.c3cvWheel, sw: C3.c3cvSteeringWheel, hub: C3.C3CV_WHEEL_HUB, colTilt: C3.C3CV_COLUMN_TILT,
@@ -403,6 +420,8 @@ const MODELS = {
     dent: { f0: 0.7, fl: 1.2, r0: -1.3, rl: 1.25, s0: 0.3, sl: 0.5, k: 0.55 }, decal: [0.82, 0.68, -0.38, 0.36] },
   p504: { wheelR: 0.316, halfW: 0.85, top: 1.48, roof: 1.45, pushY: 1.42, wheelMin: -0.24, wheelMax: 0.17, blob: [2.05, 5.0], rake: [0.025, 0], // trompa alta: en fotos ~12 cm de hueco sobre la rueda adelante y ~5 atrás
     dent: { f0: 0.95, fl: 1.18, r0: -1.25, rl: 1.17, s0: 0.3, sl: 0.5, k: 0.55 }, decal: [0.865, 0.7, -0.12, 0.36] },
+  d1500: { wheelR: 0.278, halfW: 0.8, top: 1.38, roof: 1.36, pushY: 1.34, wheelMin: -0.22, wheelMax: 0.15, blob: [1.95, 4.6],
+    dent: { f0: 0.8, fl: 1.13, r0: -1.25, rl: 0.95, s0: 0.3, sl: 0.5, k: 0.55 }, decal: [0.81, 0.64, -0.2, 0.34] },
   c10: { wheelR: 0.36, halfW: 0.98, top: 1.86, roof: 1.86, pushY: 1.8, wheelMin: -0.26, wheelMax: 0.2, blob: [2.1, 5.1],
     dent: { f0: 1.35, fl: 0.7, r0: -2.1, rl: 0.8, s0: 0.35, sl: 0.6, k: 0.55 }, decal: [0.905, 0.9, -0.1, 0.36] },
   niva: { wheelR: 0.335, halfW: 0.84, top: 1.64, roof: 1.64, pushY: 1.6, wheelMin: -0.26, wheelMax: 0.2, blob: [1.9, 4.0],
@@ -983,7 +1002,9 @@ export class CarView {
       this.handGroup.rotation.z = a - Math.round(a / step) * step;
     }
     if (this.lever) { // palanca: R · 1 · 2 (izquierda) — 3 · 4 (derecha), adelante/atrás
-      const gear = sim.gear ?? 1;
+      // (automática: la palanca va derecho adelante/atrás según R · N · D · 3 · 2)
+      const D = this.spec.drive;
+      const gear = this.kit.autoLever ? (sim.gear === -1 ? -1 : sim.gear === 0 ? 0 : (sim.autoMax ?? 99) >= (D?.gears.length ?? 4) ? 'D' : sim.autoMax) : sim.gear ?? 1;
       // (rotation.z negativo inclina el pomo hacia la izquierda del auto, donde están 1ª y 2ª)
       const pos = (this.kit.leverPos || { '-1': [-0.24, 0.22], 0: [0, 0], 1: [-0.12, 0.22], 2: [-0.12, -0.22], 3: [0.12, 0.22], 4: [0.12, -0.22] })[gear] || [0, 0];
       const k = Math.min(1, dt * 14);

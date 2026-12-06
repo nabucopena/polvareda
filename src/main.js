@@ -116,7 +116,7 @@ const AUX_BEAMS = {
   flood: { half: 0.8, cookie: beamCookie((h, v) => g2(h, 18) * g2(v + 0.8, 1.8) + 0.2 * g2(h, 32) * g2(v + 3, 3), 0.8, 256) },
 };
 // Intensidad máxima por faro (candelas) de cada auto. El trophy truck lleva además una barra de luces.
-const BEAM_CD = { c10: { low: 18000, high: 42000 }, niva: { low: 18000, high: 45000 }, falcon: { low: 20000, high: 50000 }, c3cv: { low: 14000, high: 34000 }, r12: { low: 18000, high: 45000 }, p504: { low: 20000, high: 52000 }, truck: { low: 26000, high: 160000 } };
+const BEAM_CD = { c10: { low: 18000, high: 42000 }, niva: { low: 18000, high: 45000 }, falcon: { low: 20000, high: 50000 }, c3cv: { low: 14000, high: 34000 }, r12: { low: 18000, high: 45000 }, p504: { low: 20000, high: 52000 }, d1500: { low: 18000, high: 44000 }, truck: { low: 26000, high: 160000 } };
 const CD_TO_GAME = 0.18; // de candelas a la escala de luz del juego (calibrado a ojo con la noche)
 // Luces: L recorre apagadas → posición → bajas; K prende/apaga las altas. Los focos existen siempre
 // (cantidad fija: no se recompilan los materiales); sólo cambia su intensidad.
@@ -167,7 +167,7 @@ function updateRemoteBeams() {
   });
 }
 // posición de los faros en cada auto: [x, y, z]
-const LAMPS = { c10: [0.72, 0.88, 2.02], niva: [0.6, 0.83, 1.72], falcon: [0.715, 0.6, 2.15], c3cv: [0.49, 0.86, 1.45], truck: [0.72, 1.22, 2.6], r12: [0.52, 0.63, 1.9], p504: [0.6, 0.675, 2.1] };
+const LAMPS = { c10: [0.72, 0.88, 2.02], niva: [0.6, 0.83, 1.72], falcon: [0.715, 0.6, 2.15], c3cv: [0.49, 0.86, 1.45], truck: [0.72, 1.22, 2.6], r12: [0.52, 0.63, 1.9], p504: [0.6, 0.675, 2.1], d1500: [0.61, 0.62, 1.93] };
 function attachHeadlights() {
   if (!view) return;
   for (const l of headlights) view.body.add(l, l.target);
@@ -528,7 +528,7 @@ function weatherAt(t) {
   for (const e of weatherPlan) {
     const k = smoothstep(e.t0, e.t0 + e.ramp, t) * (1 - smoothstep(e.t0 + e.ramp + e.hold, e.t0 + 2 * e.ramp + e.hold, t));
     out[e.kind] = Math.max(out[e.kind], e.amount * k);
-    if (!e.told && t > e.t0 + 3) { e.told = true; toast({ rain: 'Empieza a lloviznar: el camino se pone resbaloso', fog: 'Entra niebla', wind: 'Se levanta viento' }[e.kind]); }
+    if (!e.told && t > e.t0 + 3 && (e.kind !== 'fog' || prefs.fog)) { e.told = true; toast({ rain: 'Empieza a lloviznar: el camino se pone resbaloso', fog: 'Entra niebla', wind: 'Se levanta viento' }[e.kind]); }
   }
   return out;
 }
@@ -702,7 +702,10 @@ const prefs = {
   night: localStorage.getItem('polvareda.night') === '1',
   car: vehicleById(localStorage.getItem('polvareda.car')).id,
   bot: localStorage.getItem('polvareda.bot') === '1',
+  fog: localStorage.getItem('polvareda.fog') !== '0', // niebla y nubes (opcional: es lo que más pesa)
 };
+$('optFog').checked = prefs.fog;
+$('optFog').onchange = () => { prefs.fog = $('optFog').checked; localStorage.setItem('polvareda.fog', prefs.fog ? '1' : '0'); };
 night = prefs.night;
 sim.lights = night ? 2 : 0;
 for (const id of ['optNight', 'lobbyNight']) {
@@ -827,7 +830,7 @@ function renderHelp() {
       ? [`${k('throttle')} acelerar · ${k('brake')} freno`, `${k('handbrake')} freno de mano`]
       : [`${k('throttle')} acelerar`, `${k('reverse')} frenar / reversa`, `${k('brake')} freno · ${k('handbrake')} de mano`]),
     `${k('left')} ${k('right')} doblar`,
-    ...(sim?.spec?.drive ? [`${k('shiftUp')} sube · ${k('shiftDown')} baja cambio`] : []),
+    ...(sim?.spec?.drive?.converter ? [`${k('shiftUp')}/${k('shiftDown')} palanca R·N·D·3·2`] : sim?.spec?.drive ? [`${k('shiftUp')} sube · ${k('shiftDown')} baja cambio`] : []),
     `${k('lights')} luces · ${k('high')} altas · ${k('aux')} auxiliares`,
     `${k('signalL')} ${k('signalR')} guiños · ${k('hazard')} balizas`,
     `${k('ignition')} llave · ${k('horn')} bocina`,
@@ -855,12 +858,15 @@ const CAR_DESC = {
   niva: 'VAZ (URSS), el de los 90: 1600 de 80 CV, 0 a 100 en ~21 s, 132 km/h. Doble tracción permanente: con Y trabás el diferencial central y, parado, ponés la reductora. Sube lo que los otros no.',
   falcon: 'Ford Motor Argentina, 1978–81: seis en línea 3.0 de 84 CV, 0 a 100 en ~17 s, 155 km/h, tracción trasera, caja de 3 en la columna y banco corrido. Muy cómodo y blando; en tierra la cola se va.',
   c3cv: 'Citroën Argentina, años 70: bóxer de 602 cc enfriado por aire, 32 CV, 0 a 100 en ~38 s, 110 km/h, tracción delantera. Suspensión interconectada: copia los pozos, cabecea y se inclina muchísimo.',
+  d1500: 'Chrysler Fevre 1975, como el de la prueba de Corsa: 1.5 de 72 HP SAE con la automática Borg Warner 45 de 4, 0 a 100 en 18 s, 144 km/h, tracción trasera. Liviano, ágil y silencioso; frena muy bien.',
   p504: 'SAFRAR 1980, como el de verdad: 2.0 de 96 CV SAE, 0 a 100 en 14,4 s, 158 km/h, tracción trasera, caja de 4. Va siempre derecho; a fondo en curva la cola sale.',
 };
 /** Descripción del menú; en los autos reales, cómo se elige la caja. */
 function carDesc(id) {
   const k = (a) => input.bindings[a].map(keyName).join('/') || '—';
-  return (CAR_DESC[id] || '') + (vehicleById(id).drive ? ` Caja manual: ${k('shiftUp')} sube y ${k('shiftDown')} baja (se larga en punto muerto).` : '');
+  const D = vehicleById(id).drive;
+  if (D?.converter) return (CAR_DESC[id] || '') + ` Caja automática con palanca R · N · D · 3 · 2: ${k('shiftUp')} la empuja hacia la R y ${k('shiftDown')} la trae hacia el 2 (en 3 y 2 rebaja y frena con el motor en las bajadas). La R entra sólo parado. Se larga en D; en D y en R camina solo si no frenás. ${k('brake')} y ${k('reverse')} sólo frenan.`;
+  return (CAR_DESC[id] || '') + (D ? ` Caja manual: ${k('shiftUp')} sube y ${k('shiftDown')} baja (se larga en punto muerto).` : '');
 }
 for (const sel of [$('carSel'), $('lobbyCar')]) {
   for (const v of VEHICLES) { const o = document.createElement('option'); o.value = v.id; o.textContent = v.name; sel.append(o); }
@@ -1194,15 +1200,17 @@ function updateWeather(dt, now) {
     const n = W.track.n, f = clamp(race.lastT / (n - 1), 0, 1), b = 150 / W.track.length;
     for (const [f0, f1, w] of Wz) {
       const k = smoothstep(f0 - b, f0 + b, f) * (1 - smoothstep(f1 - b, f1 + b, f));
-      fog = Math.max(fog, (w.fog || 0) * k); rn = Math.max(rn, (w.rain || 0) * k); wind = Math.max(wind, (w.wind || 0) * k);
+      if (prefs.fog) fog = Math.max(fog, (w.fog || 0) * k);
+      rn = Math.max(rn, (w.rain || 0) * k); wind = Math.max(wind, (w.wind || 0) * k);
     }
   }
   // niebla de altura: una capa de nubes sobre las zonas altas (heightFog.js). Se ve desde abajo
   // y, adentro, es espesa; acá sólo se calcula cuánta nube rodea a la cámara (cielo, luces).
-  const FA = W?.fogAlt;
+  // (sin niebla: ni nubes de altura ni bancos; la lluvia y el viento siguen)
+  const FA = prefs.fog ? W?.fogAlt : null;
   HF.a.value.set(FA ? FA.from : 0, FA ? FA.full - FA.from : 1, FA ? 0.11 * FA.max : 0, FA ? 1 : 0); // bancos sueltos, más espesos adentro
   HF.t.value = now / 1000;
-  const FM = W?.fogMid;
+  const FM = prefs.fog ? W?.fogMid : null;
   HF.m.value.set(FM ? FM.lo : 0, FM ? FM.hi : 0, FM ? FM.edge : 1, FM && FA ? 0.11 * FM.max : 0);
   HF.color.value.copy(_fogGray);
   let inCloud = 0;
@@ -1212,7 +1220,8 @@ function updateWeather(dt, now) {
   // clima que cambia en la etapa (ver planWeather)
   if (mode !== 'menu' && race.state === 'racing') {
     const dyn = weatherAt(race.time);
-    fog = Math.max(fog, dyn.fog); rn = Math.max(rn, dyn.rain); wind = Math.max(wind, dyn.wind);
+    if (prefs.fog) fog = Math.max(fog, dyn.fog);
+    rn = Math.max(rn, dyn.rain); wind = Math.max(wind, dyn.wind);
   }
   const a = 1 - Math.exp(-2 * dt);
   // el camino se moja de a poco mientras llueve y se seca más despacio
@@ -1279,7 +1288,7 @@ const _fogGray = new THREE.Color(0xc5ccd1), _skyGray = new THREE.Color(0x9aa3aa)
 /** Neblina en la parte baja de la quebrada (Cuesta del Obispo). */
 function updateAtmosphere() {
   const mist = W?.theme.mist;
-  if (!mist) return;
+  if (!mist || !prefs.fog) return;
   const t = smoothstep(mist.belowY + 80, mist.belowY - 150, camera.position.y);
   scene.fog.far = baseFogFar * (1 - 0.35 * t);
   scene.fog.color.copy(themeBase.fogColor).lerp(themeBase.mistColor, t * 0.5);
@@ -1619,7 +1628,10 @@ function updateHud(dt) {
 
   $speed.textContent = Math.round(sim.speed * 3.6);
   const awd = sim.spec.drive?.awd ? (sim.lowRange ? ' 4L' : ' 4H') + (sim.centerLock ? '🔒' : '') : '';
-  const gtxt = sim.spec.drive ? (sim.gear === -1 ? 'R' : sim.gear === 0 ? 'N' : sim.gear + 'ª') + awd + ' · ' : '';
+  const D = sim.spec.drive;
+  const gtxt = !D ? '' : D.converter
+    ? (sim.gear === -1 ? 'R' : sim.gear === 0 ? 'N' : (sim.autoMax >= D.gears.length ? 'D' : sim.autoMax) + ' ' + sim.gear + 'ª') + ' · '
+    : (sim.gear === -1 ? 'R' : sim.gear === 0 ? 'N' : sim.gear + 'ª') + awd + ' · ';
   if ($gear.textContent !== gtxt) $gear.textContent = gtxt;
   hudTimer -= dt;
   if (hudTimer <= 0) {
@@ -2001,6 +2013,7 @@ function frame(now) {
 
   const drive = race.state === 'racing' || race.state === 'free';
   const inp = drive ? raw : race.state === 'finished' ? finishedInput : idle;
+  sim.hold = !drive && race.state !== 'finished'; // antes de la señal, frenado (el automático en D camina solo)
 
   simCore(dt, now, inp);
   if (bot?.done && !bot.told && finishShown && mode === 'solo') { bot.told = true; renderResults(); } // llegó después que vos
@@ -2060,7 +2073,7 @@ function frame(now) {
   // Luces de freno: prendidas mientras se pisa el freno (Espacio siempre, aunque esté parado). La
   // tecla de frenar/reversa también, salvo cuando está haciendo andar el auto marcha atrás.
   const revGear = sim.manual ? false : sim.spec.drive ? sim.gear === -1 : sim.forwardSpeed < 0.3;
-  sim.braking = input.held('brake') || (sim.manual ? inp.pedal > 0 : inp.brake > 0 && (inp.noReverse || !revGear)) || (!sim.manual && inp.throttle > 0 && sim.forwardSpeed < -0.3);
+  sim.braking = input.held('brake') || (sim.manual ? sim.pedalBrake(inp) > 0 : inp.brake > 0 && (inp.noReverse || !revGear)) || (!sim.manual && inp.throttle > 0 && sim.forwardSpeed < -0.3);
   sim.reversing = sim.spec.drive ? sim.gear === -1 : sim.forwardSpeed < -0.5;
   // Guiños: se cortan solos al enderezar el volante después de doblar (como el de verdad).
   if (sim.signal) {

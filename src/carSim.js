@@ -176,6 +176,9 @@ export class CarSim {
   initMechanics(spec) {
     const D = spec.drive;
     this.engineOn = true; this.ignition = true; this.cranking = 0; this.crankT = 0;
+    // automática: cada largada con la palanca en D (con caja de palanca, como las manuales)
+    this.autoMax = D?.gears.length;
+    if (D?.converter && this.manual) this.gear = 1;
     this.fuelFlow = 0; // litros por hora que quema el motor (para saber cuánto calor hace)
     this.temp = D ? 84 : 0; // °C del agua (motor ya caliente)
     this.coolant = 1; this.fan = false; this.seized = false;
@@ -744,7 +747,7 @@ export class CarSim {
       // y sin acelerar se queda frenado en vez de deslizarse cuesta abajo.
       if (n.y > 0.8 && !inp.handbrake) {
         vR -= gR * dt * clamp(1 - Math.abs(vR) / 8, 0, 1);
-        if (!inp.throttle && !(this.manual ? inp.pedal : inp.brake) && Math.abs(vF) < 2.5) { vF -= gF * dt; vF *= Math.exp(-5 * dt); } // sin pedales (no frena la reversa)
+        if (!inp.throttle && !this.pedalBrake(inp) && Math.abs(vF) < 2.5 && !this.creeping()) { vF -= gF * dt; vF *= Math.exp(-5 * dt); } // sin pedales (no frena la reversa)
       }
 
       let a = 0;
@@ -780,7 +783,7 @@ export class CarSim {
       }
       vF += a * dt;
       this.longAccel += (a - this.longAccel) * Math.min(1, dt * 6);
-      if (!inp.throttle && !(this.manual ? inp.pedal : inp.brake) && Math.abs(vF) < 0.3) vF *= 0.9;
+      if (!inp.throttle && !this.pedalBrake(inp) && Math.abs(vF) < 0.3 && !this.creeping()) vF *= 0.9;
 
       this.prevThrottle = inp.throttle;
       // La cola se cruza cuando a las cubiertas de atrás les piden más de lo que pueden dar:
@@ -812,7 +815,7 @@ export class CarSim {
       // Chillido de cubiertas: patinando de costado, en el lugar o frenando al límite, sólo en asfalto
       // (en el camino de tierra apenas; en tierra suelta no chillan).
       const loud = this.surface === 'asfalto' ? 1 : this.surface === 'camino' || this.surface === 'vado' ? 0.25 : 0;
-      const brakeLim = D && (this.manual ? inp.pedal ?? inp.brake : inp.brake) > 0.9 && Math.abs(vF) > 4 && this.gear !== -1 ? 0.45 : 0;
+      const brakeLim = D && this.pedalBrake(inp) > 0.9 && Math.abs(vF) > 4 && this.gear !== -1 ? 0.45 : 0;
       const sqLat = Math.max(clamp((Math.abs(vRbefore) - 1.6) / 4, 0, 1), inp.handbrake && Math.abs(vF) > 3 ? 0.6 : 0);
       const sqSpin = this.spin || 0;
       this.squeal = loud * Math.max(sqLat, sqSpin, brakeLim);
@@ -882,12 +885,12 @@ export class CarSim {
         lim *= 1 + 0.9 * over;
         // Freno de mano: las traseras se traban y la cola sale; el giro ya no lo limita el agarre de adelante.
         // (4x4 con el central trabado: se traban las cuatro y sigue derecho)
-        if (inp.handbrake) lim *= D.awd && this.centerLock ? 1 : 3;
+        if (inp.handbrake) lim *= D.awd && this.centerLock ? 1 : 2.2;
         // central trabado en piso duro: cuesta doblar (las ruedas barren)
         if (D.awd && this.centerLock && this.surface === "asfalto") target /= 1 + 0.6 * Math.abs(this.steer);
         // ruedas de adelante flotando: el volante no hace nada
         target *= 1 - hydF; lim *= Math.max(0.08, 1 - hydF);
-        target = clamp(target, -lim, lim) * (inp.handbrake ? 1.6 : 1);
+        target = clamp(target, -lim, lim) * (inp.handbrake ? 1.25 : 1);
       } else {
         const maxAngle = lerp(0.6, 0.13, clamp(speed / 40, 0, 1));
         target = -(vF / S.wheelbase) * Math.tan(this.steer * maxAngle);
@@ -911,7 +914,26 @@ export class CarSim {
       }
       // Sin apoyo la dirección no muerde: el giro sigue con su inercia.
       // (flotando, las cubiertas casi no frenan el giro: sigue con su inercia y con lo que tira el agua)
-      this.yawRate += (target - this.yawRate) * Math.min(1, dt * 8.5 * lf * (1 - 0.5 * (this.rearOver || 0)) * (1 - 0.85 * Math.max(hydF, hydR)));
+      // Muy cruzado (derrapando de costado, el trompo del freno de mano) la dirección ya no manda:
+      // la carrocería sigue girando por su inercia y el roce de las cubiertas la frena de a poco.
+      // (antes el giro se ataba a la velocidad hacia adelante, que de costado es cero: llegando a
+      // 90° el auto se frenaba de golpe y quedaba clavado de costado)
+      const beta = Math.atan2(Math.abs(vR), Math.abs(vF));
+      const bt = clamp((beta - 0.35) / 0.55, 0, 1);
+      const sideK = bt * bt * (3 - 2 * bt) * clamp((Math.hypot(vF, vR) - 1.5) / 3, 0, 1);
+      const ex = (target - this.yawRate) * Math.min(1, dt * 8.5 * lf * (1 - 0.5 * (this.rearOver || 0)) * (1 - 0.85 * Math.max(hydF, hydR)));
+      // de costado: el roce de las cubiertas lleva el giro hacia lo que pide la dirección a ritmo
+      // parejo (frena el trompo en ~1/3 s en vez de cortarlo de golpe o dejarlo seguir de largo)
+      const capSlide = (6 * mu * n.y * lf + 0.5) * (1 - 0.85 * Math.max(hydF, hydR)) * dt;
+      let dYaw = ex + (clamp(target - this.yawRate, -capSlide, capSlide) - ex) * sideK;
+      // tope: lo que puede frenar (o empujar) el giro el rozamiento de las cuatro ruedas; entra antes
+      // (desde ~11° de cruce) para que tampoco se "acomode" de golpe al quedar yendo marcha atrás
+      const capK = clamp((beta - 0.2) / 0.4, 0, 1) * clamp((Math.hypot(vF, vR) - 1.5) / 3, 0, 1);
+      if (capK > 0) {
+        const capYaw = (6 * mu * n.y * lf + 0.5 + 75 * (1 - capK) ** 3) * dt;
+        dYaw = clamp(dYaw, -capYaw, capYaw);
+      }
+      this.yawRate += dYaw;
       this.yawRate += hydYaw * dt;
     } else if (!overturned) {
       // En el aire: un poco de control para "acomodar" el auto. El rolido sigue con su inercia.
@@ -957,13 +979,28 @@ export class CarSim {
       if (this.engineOn) this.updateRpmFree(dt, inp, 6);
       this.burn(D, this.engineOn ? this.rpm : 0, 0, inp.throttle > 0 ? 0.15 : 0);
       this.aDrive = 0; this.engBrake = 0; this.syncing = false;
-      const bk = this.manual ? (inp.pedal ?? inp.brake) : inp.brake;
+      const bk = this.manual ? this.pedalBrake(inp) : inp.brake;
       const aN = bk > 0 && Math.abs(vF) > 0.3 ? bk * D.brakeMu * (mu / S.latMu) * gH * lf * this.brakeFade : 0;
       this.aBrake = aN;
       this.brakeP = S.mass * aN * Math.abs(vF);
       return -Math.sign(vF) * aN;
     }
-    if (this.gear >= 1 && !this.manual) {
+    const conv = D.converter;
+    if (this.gear >= 1 && conv) {
+      // Automática con convertidor (Borg Warner 45 del Dodge 1500): pasa los cambios según la
+      // velocidad y cuánto se pisa (pisando poco, temprano; a fondo, cerca del corte); a fondo
+      // rebaja enseguida (kickdown) si la marcha de abajo no pasa el motor de vueltas. La palanca
+      // en 3 o 2 no deja pasar de esa marcha (y rebaja, para frenar con el motor en las bajadas).
+      const gr = D.gears, rpmAt = (g) => wheelRpm * gr[g - 1] * D.final * this.transfer;
+      const ped = clamp(inp.throttle, 0, 1), top = Math.min(gr.length, this.autoMax ?? gr.length);
+      const up = conv.upLight + (D.upshift - conv.upLight) * ped ** 1.6;
+      const down = conv.downLight + (D.downshift - conv.downLight) * ped;
+      if (this.shiftT <= 0) {
+        if (this.gear > top && rpmAt(top) < D.redline - 200) { this.gear--; this.shiftT = D.shiftTime; }
+        else if (this.gear < top && rpmAt(this.gear) > up && vF > 0) { this.gear++; this.shiftT = D.shiftTime; }
+        else if (this.gear > 1 && (rpmAt(this.gear) < down || (ped > 0.9 && rpmAt(this.gear - 1) < conv.kickdown)) && rpmAt(this.gear - 1) < up - 300) { this.gear--; this.shiftT = D.shiftTime; }
+      }
+    } else if (this.gear >= 1 && !this.manual) {
       const gr = D.gears, rpmAt = (g) => wheelRpm * gr[g - 1] * D.final * this.transfer;
       if (this.shiftT <= 0) {
         if (this.gear < gr.length && rpmAt(this.gear) > D.upshift && vF > 0) { this.gear++; this.shiftT = D.shiftTime; this.syncing = true; }
@@ -976,12 +1013,20 @@ export class CarSim {
     let rpm = wheelRpm * ratio;
     const rpmWheels = rpm;
     // (en manual el embrague lo maneja solo: patina en cualquier marcha hasta que el motor tira)
-    if (this.gear === 1 || this.gear === -1 || this.manual) rpm = Math.max(rpm, D.idle + (D.launch - D.idle) * pedal);
+    // Convertidor de par: el motor se despega de las ruedas en cualquier marcha; parado y a fondo
+    // se queda en las vueltas de "stall" y multiplica el par hasta 2:1, bajando a 1:1 cuando la
+    // turbina alcanza a la bomba. Siempre resbala un poco (por eso el automático gasta algo más).
+    let convTR = 1;
+    if (conv) {
+      rpm = Math.max(rpm * (1 + 0.035 * pedal), D.idle + (conv.stall - D.idle) * pedal ** 0.8);
+      const sr = clamp(rpmWheels / Math.max(1, rpm), 0, 1);
+      convTR = sr >= conv.couple ? 1 : conv.ratio - (conv.ratio - 1) * (sr / conv.couple);
+    } else if (this.gear === 1 || this.gear === -1 || this.manual) rpm = Math.max(rpm, D.idle + (D.launch - D.idle) * pedal);
     // embrague patinando: el motor va suelto de las ruedas y su inercia no las frena
     const slipping = rpm > rpmWheels + 150;
     rpm = Math.max(rpm, D.idle);
     // embragando: sin acelerar el motor cae; con un toque de acelerador sube (punta-taco)
-    const shifting = this.shiftT > 0;
+    const shifting = this.shiftT > 0 && !conv; // (la automática cambia sin cortar: embragues en aceite)
     if (shifting) this.rpm = rpm = pedal > 0.05 ? Math.min(D.redline, this.rpm + 9000 * pedal * dt) : Math.max(D.idle, this.rpm - 2500 * dt);
     let a = 0, Tm = 0;
     this.spin = 0;
@@ -989,6 +1034,7 @@ export class CarSim {
     // inercia la llevan (o la frenan) las ruedas motrices. Rebajando sin igualar vueltas eso retiene
     // al auto de golpe y, si pasa el agarre, las ruedas patinan hasta que el motor alcanza.
     let synced = false;
+    if (conv) this.syncing = false; // el convertidor se traga la diferencia de vueltas
     if (this.syncing && this.shiftT <= 0 && this.gear >= 1) {
       const mis = rpm - this.rpm;
       // (subiendo de marcha el motor baja de vueltas solo y lo que sobra se va en calor en el embrague)
@@ -1012,8 +1058,15 @@ export class CarSim {
       }
     }
     if (!synced) { if (!shifting) this.rpm += (rpm - this.rpm) * Math.min(1, dt * 15); this.engBrake = 0; }
-    if (this.shiftT <= 0 && pedal > 0 && rpm < D.redline + 100) {
-      const T = (Tm = torqueAt(D.torque, rpm) * pedal * (1 - 0.6 * this.damageTotal ** 1.3) * (this.misfire ?? 1) * (this.airPower ?? 1)); // en la altura entra menos aire al motor
+    // Arrastre en D: con el motor en ralentí el convertidor igual empuja (el auto "camina" solo
+    // si no se lo frena), cada vez menos hasta que las ruedas alcanzan las vueltas de ralentí.
+    if (conv && this.gear !== 0 && !pedal && !this.pedalBrake(inp) && this.engineOn && !this.hold) {
+      const sr = clamp(rpmWheels / D.idle, 0, 1);
+      const ac = (conv.creep * (1 - sr) * convTR * ratio * D.eff) / (S.wheelR * S.mass);
+      a += this.gear === -1 ? -ac : ac; this.aDrive = ac; // (en R también camina, para atrás)
+    }
+    if ((this.shiftT <= 0 || conv) && pedal > 0 && rpm < D.redline + 100) {
+      const T = (Tm = torqueAt(D.torque, rpm) * pedal * convTR * (conv && this.shiftT > 0 ? 0.55 : 1) * (1 - 0.6 * this.damageTotal ** 1.3) * (this.misfire ?? 1) * (this.airPower ?? 1)); // en la altura entra menos aire al motor
       const rotF = 1.04 + (slipping ? 0 : (D.inertia ?? 0.0025) * ratio * ratio); // inercia del motor, la caja y las ruedas (patinando el embrague, sólo las ruedas)
       let ad = (T * ratio * D.eff) / (S.wheelR * S.mass * rotF);
       // Tracción delantera: acelerando se descarga la trompa y patina antes. Tracción trasera: al revés,
@@ -1023,7 +1076,7 @@ export class CarSim {
       if (ad > aMax) { this.spin = clamp((ad - aMax) / aMax, 0, 1); ad = aMax * 0.92; }
       a += this.gear === -1 ? -ad : ad;
       this.aDrive = ad;
-    } else this.aDrive = 0;
+    } else if (!(conv && this.gear !== 0 && !pedal)) this.aDrive = 0;
     if (this.gear === -1 && vF < -S.maxReverse) a = Math.max(a, 0);
     // Freno motor al soltar el acelerador (en marcha y andando)
     // Lo que quema: ralentí ~0,9 l/h más ~0,4 l por kWh entregado (300 g/kWh, carburador de época).
@@ -1034,13 +1087,14 @@ export class CarSim {
     // multiplicado por la relación de la marcha: rebajando retiene mucho más.
     if (!pedal && this.gear !== 0 && Math.abs(vF) > 1 && this.shiftT <= 0) {
       const Tb = motoringTorque(D, this.rpm);
-      const aE = (Tb * ratio * D.eff) / (S.wheelR * S.mass * (1.04 + (D.inertia ?? 0.0025) * ratio * ratio)) * lf;
+      // (con convertidor retiene bastante menos: la turbina arrastra a la bomba resbalando)
+      const aE = ((Tb * ratio * D.eff) / (S.wheelR * S.mass * (1.04 + (D.inertia ?? 0.0025) * ratio * ratio))) * lf * (conv ? conv.engBrake : 1);
       a -= Math.sign(vF) * aE;
       this.engBrake += aE;
     }
     // Frenos (discos adelante, tambores atrás, sin ABS): todo el agarre del suelo
     // Recalentados (más de ~300 °C) las pastillas pierden rozamiento: frenan cada vez menos.
-    const brakeIn = this.manual ? (inp.pedal ?? inp.brake) : this.gear === -1 ? Math.max(inp.throttle, inp.noReverse ? inp.brake : 0) : inp.brake;
+    const brakeIn = this.manual ? this.pedalBrake(inp) : this.gear === -1 ? Math.max(inp.throttle, inp.noReverse ? inp.brake : 0) : inp.brake;
     this.brakeP = 0; this.aBrake = 0;
     if (brakeIn > 0 && Math.abs(vF) > 0.3) {
       const aB = (this.aBrake = brakeIn * D.brakeMu * (mu / S.latMu) * gH * lf * this.brakeFade);
@@ -1085,6 +1139,19 @@ export class CarSim {
     this.heatKW = heat;
   }
 
+  /** Freno de pedal: en manual sólo el pedal (espacio); en la automática de palanca también S/↓
+   * (frena siempre, nunca pone la marcha atrás). */
+  pedalBrake(inp) {
+    if (!this.manual) return inp.brake;
+    return this.spec.drive?.converter ? Math.max(inp.pedal ?? 0, inp.brake ?? 0) : inp.pedal ?? inp.brake;
+  }
+
+  /** Automática en D (o 3, 2) o R, motor en marcha y sin pedales: el convertidor la hace caminar. */
+  creeping() {
+    // (sim.hold: en la largada, antes de la señal, el piloto lo tiene frenado)
+    return !!(this.spec.drive?.converter && this.engineOn && (this.manual ? this.gear !== 0 : this.gear >= 1) && !this.hold);
+  }
+
   /**
    * Caja manual: pasa un cambio (+1 sube, −1 baja). Orden R · N · 1 · 2 · 3 · 4. No entra la reversa
    * andando para adelante (ni la primera yendo para atrás), ni un cambio abajo que pase el motor de
@@ -1092,6 +1159,20 @@ export class CarSim {
    */
   shift(dir) {
     const D = this.spec.drive;
+    if (D?.converter) { // automática: palanca R · N · D · 3 · 2 (E la empuja hacia R, Q la trae hacia 2)
+      const n = D.gears.length;
+      const pos = this.gear === -1 ? 0 : this.gear === 0 ? 1 : 2 + n - (this.autoMax ?? n);
+      const np = clamp(pos - dir, 0, 2 + n - 2);
+      if (np === pos) return false;
+      const vF = this.forwardSpeed;
+      if (np === 0 && vF > 1) return false; // la R, sólo parado
+      if (np >= 2 && pos < 2 && vF < -1) return false; // a D yendo para atrás, no
+      if (np === 0) this.gear = -1;
+      else if (np === 1) this.gear = 0;
+      else { this.autoMax = n - (np - 2); if (this.gear < 1) this.gear = 1; }
+      this.shiftT = np <= 1 && pos <= 1 ? 0 : D.shiftTime * 0.5; // (engrana con un tirón chico)
+      return true;
+    }
     if (!D || !this.manual) return false;
     const g = clamp(this.gear + dir, -1, D.gears.length);
     if (g === this.gear) return false;
