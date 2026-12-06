@@ -1404,7 +1404,9 @@ function renderInnerMirrors() {
   const b = view.body.matrixWorld;
   mirrorFrame++;
   cabinMirrors.forEach((m, k) => {
-    if (k > 0 && mirrorFrame % 2) return; // el exterior, un cuadro sí y uno no
+    // de a uno por cuadro: el interior en los pares, los exteriores turnándose en los impares
+    // (cada espejo dibuja la escena entera: era casi tanto como la vista principal)
+    if (k === 0 ? mirrorFrame % 2 : (mirrorFrame % 2 === 0 || ((mirrorFrame >> 1) % (cabinMirrors.length - 1)) !== k - 1)) return;
     m.cam.position.copy(m.eyeV).applyMatrix4(b);
     m.cam.up.set(0, 1, 0).transformDirection(b);
     m.cam.lookAt(_v.copy(m.eyeV).add(m.dir).applyMatrix4(b));
@@ -1429,12 +1431,14 @@ function renderMirror() {
   mirror.cam.position.copy(_v.set(0, 2.5, -3.1).applyMatrix4(m));
   mirror.cam.lookAt(_v.set(0, 1.9, -30).applyMatrix4(m));
   mirror.cam.far = camera.far; // tiene que llegar hasta la esfera del cielo
-  mirror.cam.updateProjectionMatrix();
-  renderer.shadowMap.autoUpdate = false; // reusar las sombras del cuadro principal
-  renderer.setRenderTarget(mirror.target);
-  renderer.render(scene, mirror.cam);
-  renderer.setRenderTarget(null);
-  renderer.shadowMap.autoUpdate = true;
+  if ((mirrorFrame = (mirrorFrame + 1) | 0) % 2 === 0) { // la escena del espejo, un cuadro sí y uno no
+    mirror.cam.updateProjectionMatrix();
+    renderer.shadowMap.autoUpdate = false; // reusar las sombras del cuadro principal
+    renderer.setRenderTarget(mirror.target);
+    renderer.render(scene, mirror.cam);
+    renderer.setRenderTarget(null);
+    renderer.shadowMap.autoUpdate = true;
+  }
   renderer.autoClear = false;
   renderer.clearDepth();
   renderer.render(mirror.scene, mirror.ortho);
