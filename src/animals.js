@@ -7,11 +7,15 @@ import * as THREE from 'three';
 // viajan por la red y se aplican en orden de hora, así que también sirven para la repetición.
 
 const SPECIES = {
-  vaca: { r: 1.25, h: 1.35, len: 2.1, body: [0x2b2522, 0x7a4a2a, 0xe8e2d8, 0x5a3a24], legs: 0x2a2420, neck: 0.5, mass: 0.9, walk: 0.8 },
-  burro: { r: 0.95, h: 1.1, len: 1.6, body: [0x7d7468, 0x5e554b, 0x9a8f80], legs: 0x4a443c, neck: 0.55, mass: 0.45, walk: 1.0 },
-  guanaco: { r: 0.9, h: 1.15, len: 1.5, body: [0xb07a45, 0xa36d3a], legs: 0x8a5a30, neck: 1.0, mass: 0.4, walk: 1.3 },
+  vaca: { r: 1.25, h: 1.35, len: 2.1, body: [0x2b2522, 0x7a4a2a, 0xe8e2d8, 0x5a3a24], legs: 0x2a2420, neck: 0.5, mass: 0.9, walk: 0.8,
+    react: [1.5, 3.2], flee: 1.3, ignore: 0.3, wrong: 0.35 }, // la vaca mira, piensa y sale caminando (a veces para el otro lado)
+  burro: { r: 0.95, h: 1.1, len: 1.6, body: [0x7d7468, 0x5e554b, 0x9a8f80], legs: 0x4a443c, neck: 0.55, mass: 0.45, walk: 1.0,
+    react: [1.0, 2.6], flee: 1.7, ignore: 0.55, wrong: 0.3 }, // el burro: terco, muchas veces ni se mueve
+  guanaco: { r: 0.9, h: 1.15, len: 1.5, body: [0xb07a45, 0xa36d3a], legs: 0x8a5a30, neck: 1.0, mass: 0.4, walk: 1.3,
+    react: [0.4, 1.0], flee: 4.2, ignore: 0, wrong: 0.2 }, // el guanaco es arisco: se va rápido
 };
-const HURRY = 3.2; // m/s saliendo del camino
+const HURRY = 3.2; // m/s saliendo del camino después de un choque (asustado)
+const HORN_R = 50; // m: hasta dónde los apura la bocina
 const KNOCK_T = 1.2; // s que dura el empujón de un choque
 
 function buildAnimal(kind, colorIdx) {
@@ -92,7 +96,8 @@ export class Animals {
           cx: track.x[i] + tx * along, cz: track.z[i] + tz * along, tx, tz, nx: -tz, nz: tx, half,
           s0, s1, crossing, walk: S.walk * (0.8 + rnd() * 0.4),
           g1: 6 + rnd() * 25, g2: 6 + rnd() * 25, off: rnd() * 80, wob: rnd() * 6,
-          events: [], yaw: Math.atan2(tx, tz) + (crossing ? 0 : rnd() * 6), mesh: null, phase: rnd() * 6, cool: 0,
+          events: [], yaw: Math.atan2(tx, tz) + (crossing ? 0 : rnd() * 6), mesh: null, phase: rnd() * 6, cool: 0, deaf: 0,
+          react: S.react[0] + rnd() * (S.react[1] - S.react[0]), flee: S.flee * (0.8 + rnd() * 0.4), wrong: rnd() < S.wrong,
         });
       }
     }
@@ -145,10 +150,15 @@ export class Animals {
       if (t - m.te <= KNOCK_T) { out.x = px; out.z = pz; return out; }
       t0 = m.te + KNOCK_T;
     }
+    // con la bocina: se queda mirando un rato (react) y después sale a su paso (flee), a veces
+    // cruzando para el otro lado; chocado sale asustado y rápido por el lado más cerca
+    const horn = m.e !== 'hit';
+    if (horn) t0 += a.react;
+    if (t < t0) { out.x = px; out.z = pz; return out; }
     const s = (px - a.cx) * a.nx + (pz - a.cz) * a.nz;
-    const exitS = (s >= 0 ? 1 : -1) * (a.half + 8);
+    const exitS = (s >= 0 ? 1 : -1) * (horn && a.wrong ? -1 : 1) * (a.half + 8);
     const ex = px + a.nx * (exitS - s), ez = pz + a.nz * (exitS - s);
-    const L = Math.hypot(ex - px, ez - pz), go = Math.min(L, HURRY * (t - t0));
+    const L = Math.hypot(ex - px, ez - pz), go = Math.min(L, (horn ? a.flee : HURRY) * (t - t0));
     out.x = L > 0 ? px + ((ex - px) / L) * go : px; out.z = L > 0 ? pz + ((ez - pz) / L) * go : pz;
     return out;
   }
@@ -174,7 +184,12 @@ export class Animals {
           const ahead = (P.x - sim.pos.x) * Math.sin(sim.yaw) + (P.z - sim.pos.z) * Math.cos(sim.yaw);
           if (ahead > 5) { a.enc.seen = true; ctx.onSee?.(a.kind); }
         }
-        if (ctx.horn && ds < 75) { const ev = { a: a.id, e: 'hurry', te: t }; if (this.apply(ev)) ctx.send?.(ev); }
+        a.deaf -= dt;
+        if (ctx.horn && ds < HORN_R && a.deaf <= 0 && !a.events.length) {
+          // algunos no le dan bola: hay que volver a tocar en un rato
+          if (Math.random() < a.S.ignore) a.deaf = 1.5 + Math.random() * 1.5;
+          else { const ev = { a: a.id, e: 'hurry', te: t }; if (this.apply(ev)) ctx.send?.(ev); }
+        }
         // choque contra los dos círculos del auto (trompa y cola)
         a.cool -= dt;
         if (a.cool <= 0 && ds < 6) {

@@ -3,7 +3,7 @@ import { clamp, smoothstep } from './noise.js';
 import { CarSim } from './carSim.js';
 import { CarView } from './carView.js';
 import { AUX } from './auxLights.js';
-import { HF, hfDensityAt } from './heightFog.js';
+import { HF, hfDensityAt, fogBankAt } from './heightFog.js';
 import { VEHICLES, vehicleById } from './vehicles.js';
 import { makeSky, Dust, DustCloud } from './effects.js';
 import { buildNotes, noteHtml, gapText } from './pacenotes.js';
@@ -235,6 +235,7 @@ const rain = (() => {
 })();
 scene.add(rain.lines);
 const weatherNow = { fog: 0, rain: 0, wind: 0 };
+let mist = 0; // cuánto moja la nube o el banco de niebla donde está el auto (0–1)
 
 // ---------- Autos ----------
 const sim = new CarSim(null);
@@ -1199,13 +1200,14 @@ function updateWeather(dt, now) {
   // niebla de altura: una capa de nubes sobre las zonas altas (heightFog.js). Se ve desde abajo
   // y, adentro, es espesa; acá sólo se calcula cuánta nube rodea a la cámara (cielo, luces).
   const FA = W?.fogAlt;
-  HF.a.value.set(FA ? FA.from : 0, FA ? FA.full - FA.from : 1, FA ? 0.075 * FA.max : 0, FA ? 1 : 0);
+  HF.a.value.set(FA ? FA.from : 0, FA ? FA.full - FA.from : 1, FA ? 0.11 * FA.max : 0, FA ? 1 : 0); // bancos sueltos, más espesos adentro
   HF.t.value = now / 1000;
+  const FM = W?.fogMid;
+  HF.m.value.set(FM ? FM.lo : 0, FM ? FM.hi : 0, FM ? FM.edge : 1, FM && FA ? 0.11 * FM.max : 0);
   HF.color.value.copy(_fogGray);
   let inCloud = 0;
   if (FA && mode !== 'menu') {
-    inCloud = clamp(hfDensityAt(camera.position.x, camera.position.y, camera.position.z), 0, 1);
-    fog = Math.max(fog, inCloud);
+    inCloud = clamp(hfDensityAt(camera.position.x, camera.position.y, camera.position.z), 0, 1); // (se suma abajo, no hace bancos)
   }
   // clima que cambia en la etapa (ver planWeather)
   if (mode !== 'menu' && race.state === 'racing') {
@@ -1215,9 +1217,20 @@ function updateWeather(dt, now) {
   const a = 1 - Math.exp(-2 * dt);
   // el camino se moja de a poco mientras llueve y se seca más despacio
   updatePuddles();
-  sim.wet = clamp((sim.wet || 0) + (weatherNow.rain > (sim.wet || 0) ? (weatherNow.rain - sim.wet) * dt / 25 : (weatherNow.rain - sim.wet) * dt / 120), 0, 1);
+  // la nube también moja: cuanto más espesa, más (el camino y el parabrisas). La lluvia moja más.
+  const carCloud = FA && mode !== 'menu' ? clamp(hfDensityAt(sim.pos.x, sim.pos.y + 1, sim.pos.z), 0, 1.5) : 0;
+  const carBank = weatherNow.fog > 0.02 && mode !== 'menu' ? fogBankAt(sim.pos.x, sim.pos.y + 1, sim.pos.z) * weatherNow.fog : 0;
+  mist = Math.min(1, Math.max(carCloud * 0.55, carBank * 0.5));
+  const wetGoal = Math.max(weatherNow.rain, mist);
+  sim.wet = clamp((sim.wet || 0) + (wetGoal > (sim.wet || 0) ? (wetGoal - sim.wet) * dt / 25 : (wetGoal - sim.wet) * dt / (weatherNow.rain > 0.05 ? 120 : 45)), 0, 1); // sin lluvia (al salir de la nube) se seca más rápido
   weatherNow.fog += (fog - weatherNow.fog) * a; weatherNow.rain += (rn - weatherNow.rain) * a; weatherNow.wind += (wind - weatherNow.wind) * a;
-  const wf = weatherNow.fog, wr = weatherNow.rain, ww = weatherNow.wind;
+  // La niebla del clima viene en bancos (heightFog.js): manchas espesas a ras del suelo con aire
+  // limpio entre medio. Cuanta más niebla, más cubren y más espesos son; la niebla común de three.js
+  // sólo se acerca un poco (bruma general) y bastante más cuando la cámara está metida en un banco.
+  const fogAmt = weatherNow.fog;
+  HF.b.value.set(clamp(fogAmt * 0.75, 0, 1), 0.015 + 0.075 * fogAmt, W && mode !== 'menu' ? W.terrain.heightAt(camera.position.x, camera.position.z) : 0, fogAmt > 0.02 ? 1 : 0);
+  const inBank = fogAmt > 0.02 ? fogBankAt(camera.position.x, camera.position.y, camera.position.z) : 0;
+  const wf = Math.max(inCloud, Math.min(1, fogAmt * (0.3 + 0.75 * inBank))), wr = weatherNow.rain, ww = weatherNow.wind;
   if (Wz || FA || weatherPlan.length) { // se recalcula desde los valores base en cada cuadro (no se acumula)
     const cloud = Math.max(wf, wr * 0.7);
     scene.fog.far = baseFogFar * (1 - 0.92 * wf);
@@ -2076,7 +2089,7 @@ function frame(now) {
   // vidrio: lluvia, polvo andando por tierra y barro al cruzar el agua
   const soil = DUSTY.has(sim.surface) ? clamp(sim.speed / 30, 0, 1) * 0.12 * (1 - weatherNow.rain) : 0;
   const wet = sim.surface === 'agua' || sim.surface === 'vado' || sim.surface === 'barro' ? clamp((sim.speed - 2) / 10, 0, 1) : 0;
-  view?.updateGlass(dt, wiperMode, inGameNow ? weatherNow.rain : 0, inGameNow ? soil : 0, inGameNow ? wet : 0, night, sim.speed);
+  view?.updateGlass(dt, wiperMode, inGameNow ? Math.max(weatherNow.rain, mist * 0.6) : 0, inGameNow ? soil : 0, inGameNow ? wet : 0, night, sim.speed);
   if (sim.newFlat >= 0) { toast(`¡Pinchaste! Rueda ${FLAT_NAMES[sim.newFlat]}`); sim.newFlat = -1; }
   if (sim.waterDone) { toast('Motor frío: ya podés arrancar' + (sim.leakCoolant > 0 ? ' (el radiador sigue perdiendo)' : '')); sim.waterDone = false; }
   if (sim.spareDone) { toast('Auxilio puesto. Si pinchás otra, vas así hasta boxes'); sim.spareDone = false; }

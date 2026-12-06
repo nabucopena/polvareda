@@ -10,6 +10,11 @@ export const HF = {
   a: { value: new THREE.Vector4(0, 1, 0, 0) }, // base de la nube (y), borde suave (m), densidad (1/m), encendida
   color: { value: new THREE.Color(0xc5ccd1) },
   t: { value: 0 }, // tiempo (s): los bancos se mueven con el viento
+  // bancos de niebla a ras del suelo (clima "niebla"): cuánto cubren (0–1), espesor (1/m), altura del
+  // suelo de referencia (la de la cámara: los bancos se apoyan en el valle y no tapan los cerros), encendida
+  b: { value: new THREE.Vector4(0, 0, 0, 0) },
+  // nube a media ladera (mar de nubes): base (y), techo (y), borde suave (m), espesor (1/m; 0 = apagada)
+  m: { value: new THREE.Vector4(0, 0, 1, 0) },
 };
 
 const C = THREE.ShaderChunk;
@@ -26,12 +31,36 @@ C.fog_pars_fragment = C.fog_pars_fragment.replace(
 	uniform vec4 hfA;
 	uniform vec3 hfColor;
 	uniform float hfT;
+	uniform vec4 hfB;
+	uniform vec4 hfM;
+	float hfHash( vec2 p ) { return fract( sin( dot( p, vec2( 127.1, 311.7 ) ) ) * 43758.5453 ); }
+	float hfNoise( vec2 p ) {
+		vec2 i = floor( p ), f = fract( p ); f = f * f * ( 3.0 - 2.0 * f );
+		return mix( mix( hfHash( i ), hfHash( i + vec2( 1.0, 0.0 ) ), f.x ), mix( hfHash( i + vec2( 0.0, 1.0 ) ), hfHash( i + vec2( 1.0, 1.0 ) ), f.x ), f.y );
+	}
+	// bancos: manchas de 100–300 m con aire limpio entre medio, que el viento va corriendo
+	float hfBank( vec3 p ) {
+		vec2 q = p.xz / 150.0 + vec2( hfT * 0.016, hfT * 0.009 );
+		float n = 0.62 * hfNoise( q ) + 0.38 * hfNoise( q * 2.7 + 7.1 );
+		float thr = mix( 0.74, 0.36, hfB.x );
+		float c = smoothstep( thr - 0.04, thr + 0.09, n );
+		// a ras del suelo: espesa abajo y se afina hacia arriba (techo a ~25 m)
+		return c * smoothstep( hfB.z + 26.0, hfB.z - 4.0, p.y );
+	}
+	// mar de nubes a media ladera: techo ondulado (de arriba se ve como un colchón), casi sin huecos
+	float hfMid( vec3 p ) {
+		vec2 q = p.xz / 260.0 + vec2( hfT * 0.006 + 5.0, hfT * 0.004 - 9.0 );
+		float n = 0.62 * hfNoise( q ) + 0.38 * hfNoise( q * 2.4 + 1.9 );
+		float top = hfM.y + ( n - 0.5 ) * 70.0, bot = hfM.x + ( n - 0.5 ) * 30.0;
+		return smoothstep( bot, bot + hfM.z, p.y ) * ( 1.0 - smoothstep( top - hfM.z, top, p.y ) ) * smoothstep( 0.3, 0.42, n );
+	}
 	float hfDens( vec3 p ) {
 		float d = smoothstep( hfA.x, hfA.x + hfA.y, p.y );
-		// bancos: más espesa en unos lados que en otros, y se va moviendo
-		float b = 0.9 + 0.25 * sin( p.x * 0.0023 + hfT * 0.03 ) * sin( p.z * 0.0019 - hfT * 0.025 + 1.3 )
-			+ 0.12 * sin( p.x * 0.011 + p.z * 0.007 + hfT * 0.12 );
-		return d * max( b, 0.0 );
+		// bancos: nubes sueltas de 150–400 m (como los bancos de abajo) con huecos limpios entre medio,
+		// que el viento va corriendo; adentro es muy espesa
+		vec2 q = p.xz / 210.0 + vec2( hfT * 0.012 + 31.0, -hfT * 0.008 + 17.0 );
+		float n = 0.62 * hfNoise( q ) + 0.38 * hfNoise( q * 2.6 + 3.7 );
+		return d * smoothstep( 0.47, 0.6, n );
 	}`,
 );
 C.fog_fragment = C.fog_fragment.replace(
@@ -39,8 +68,24 @@ C.fog_fragment = C.fog_fragment.replace(
   `if ( hfA.w > 0.5 ) {
 		vec3 hfRd = vFogWorld - cameraPosition;
 		float hfOd = 0.0;
-		for ( int i = 0; i < 6; i ++ ) hfOd += hfDens( cameraPosition + hfRd * ( ( float( i ) + 0.5 ) / 6.0 ) );
-		hfOd *= hfA.z * length( hfRd ) / 6.0;
+		float hfL0 = min( length( hfRd ), 2500.0 );
+		hfRd = normalize( hfRd ) * hfL0;
+		float hfJ0 = hfHash( gl_FragCoord.yx + 0.37 );
+		for ( int i = 0; i < 16; i ++ ) {
+			vec3 hfP = cameraPosition + hfRd * ( ( float( i ) + hfJ0 ) / 16.0 );
+			hfOd += hfDens( hfP ) * hfA.z + ( hfM.w > 0.0 ? hfMid( hfP ) * hfM.w : 0.0 );
+		}
+		hfOd *= hfL0 / 16.0;
+		gl_FragColor.rgb = mix( gl_FragColor.rgb, hfColor, 1.0 - exp( - hfOd ) );
+	}
+	if ( hfB.w > 0.5 ) {
+		vec3 hfRd = vFogWorld - cameraPosition;
+		float hfL = min( length( hfRd ), 900.0 );
+		hfRd = normalize( hfRd ) * hfL;
+		float hfJ = hfHash( gl_FragCoord.xy ); // desparejo por píxel: sin escalones entre muestras
+		float hfOd = 0.0;
+		for ( int i = 0; i < 10; i ++ ) hfOd += hfBank( cameraPosition + hfRd * ( ( float( i ) + hfJ ) / 10.0 ) );
+		hfOd *= hfB.y * hfL / 10.0;
 		gl_FragColor.rgb = mix( gl_FragColor.rgb, hfColor, 1.0 - exp( - hfOd ) );
 	}
 	gl_FragColor.rgb = mix( gl_FragColor.rgb, fogColor, fogFactor );`,
@@ -50,16 +95,45 @@ C.fog_fragment = C.fog_fragment.replace(
 const prevBC = THREE.Material.prototype.onBeforeCompile;
 THREE.Material.prototype.onBeforeCompile = function (shader, renderer) {
   if (shader.uniforms && shader.uniforms.fogColor) {
-    shader.uniforms.hfA = HF.a; shader.uniforms.hfColor = HF.color; shader.uniforms.hfT = HF.t;
+    shader.uniforms.hfA = HF.a; shader.uniforms.hfColor = HF.color; shader.uniforms.hfT = HF.t; shader.uniforms.hfB = HF.b; shader.uniforms.hfM = HF.m;
   }
   prevBC.call(this, shader, renderer);
 };
 
-/** Lo mismo que el shader, en JS: cuánta nube hay en un punto (para el cielo, las luces y el sonido). */
+/**
+ * Lo mismo que el shader, en JS: cuán espesa es la nube en un punto, 0–1 (1 = la nube de la cumbre en
+ * lo más espeso). Para el cielo, las luces y cuánto moja.
+ */
 export function hfDensityAt(x, y, z) {
-  const A = HF.a.value, t = HF.t.value;
+  const A = HF.a.value, M = HF.m.value, t = HF.t.value;
   if (A.w < 0.5) return 0;
-  const d = smoothstep(A.x, A.x + A.y, y);
-  const b = 0.9 + 0.25 * Math.sin(x * 0.0023 + t * 0.03) * Math.sin(z * 0.0019 - t * 0.025 + 1.3) + 0.12 * Math.sin(x * 0.011 + z * 0.007 + t * 0.12);
-  return d * Math.max(b, 0);
+  const qx = x / 210 + t * 0.012 + 31, qy = z / 210 - t * 0.008 + 17;
+  const n = 0.62 * vnoise(qx, qy) + 0.38 * vnoise(qx * 2.6 + 3.7, qy * 2.6 + 3.7);
+  let d = smoothstep(A.x, A.x + A.y, y) * smoothstep(0.47, 0.6, n);
+  if (M.w > 0) {
+    const mx = x / 260 + t * 0.006 + 5, my = z / 260 + t * 0.004 - 9;
+    const m = 0.62 * vnoise(mx, my) + 0.38 * vnoise(mx * 2.4 + 1.9, my * 2.4 + 1.9);
+    const top = M.y + (m - 0.5) * 70, bot = M.x + (m - 0.5) * 30;
+    const mid = smoothstep(bot, bot + M.z, y) * (1 - smoothstep(top - M.z, top, y)) * smoothstep(0.3, 0.42, m);
+    d = Math.max(d, (mid * M.w) / Math.max(A.z, 1e-4)); // relativo al espesor de la de la cumbre
+  }
+  return d;
+}
+
+const fract = (v) => v - Math.floor(v);
+const hash = (x, y) => fract(Math.sin(x * 127.1 + y * 311.7) * 43758.5453);
+function vnoise(x, y) {
+  const ix = Math.floor(x), iy = Math.floor(y);
+  let fx = x - ix, fy = y - iy; fx = fx * fx * (3 - 2 * fx); fy = fy * fy * (3 - 2 * fy);
+  const a = hash(ix, iy), b = hash(ix + 1, iy), c = hash(ix, iy + 1), d = hash(ix + 1, iy + 1);
+  return (a + (b - a) * fx) * (1 - fy) + (c + (d - c) * fx) * fy;
+}
+/** Cuánto banco de niebla hay en un punto (0–1), igual que en el shader. */
+export function fogBankAt(x, y, z) {
+  const B = HF.b.value, t = HF.t.value;
+  if (B.w < 0.5) return 0;
+  const qx = x / 150 + t * 0.016, qy = z / 150 + t * 0.009;
+  const n = 0.62 * vnoise(qx, qy) + 0.38 * vnoise(qx * 2.7 + 7.1, qy * 2.7 + 7.1);
+  const thr = 0.74 + (0.36 - 0.74) * B.x;
+  return smoothstep(thr - 0.04, thr + 0.09, n) * smoothstep(B.z + 26, B.z - 4, y);
 }

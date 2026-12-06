@@ -1699,7 +1699,9 @@ export function buildCuesta(data) {
     fullStart: startIndex, fullFinish: finishIndex,
     weather: data.weather || null,
     // la Cuesta: arriba (cerca de la cumbre, ~3000 m y más) suele estar metida en las nubes
-    fogAlt: data.fogAlt || (data.name === 'Cuesta del Obispo' ? { from: -480, full: -200, max: 1 } : null),
+    fogAlt: data.fogAlt || (data.name === 'Cuesta del Obispo' ? { from: -290, full: -90, max: 1 } : null), // la cumbre (hasta el km ~7)
+    // y otra a media ladera (km 8,5–13 de la bajada): de arriba se ve el mar de nubes, se entra y se sale por abajo
+    fogMid: data.fogMid || (data.name === 'Cuesta del Obispo' ? { lo: -530, hi: -330, edge: 45, max: 1.3 } : null),
     biomes: data.biomes || null,
     emitters,
     theme: {
