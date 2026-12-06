@@ -24,7 +24,7 @@ export const ACTIONS = [
   { id: 'signalR', group: 'Luces', label: 'Guiño derecho', keys: ['KeyX'] },
   { id: 'hazard', group: 'Luces', label: 'Balizas', keys: ['KeyH'] },
   { id: 'notes', group: 'Juego', label: 'Copiloto: carteles con las curvas que vienen', keys: ['KeyN'] },
-  { id: 'reset', group: 'Juego', label: 'Volver a la pista', keys: ['KeyR'] },
+  { id: 'reset', group: 'Juego', label: 'Empujar el auto volcado', keys: ['KeyR'] },
   { id: 'camera', group: 'Juego', label: 'Cambiar cámara', keys: ['KeyC'] },
   { id: 'mirror', group: 'Juego', label: 'Espejo: sólo en cabina → siempre → apagado', keys: ['KeyV'] },
   { id: 'assist', group: 'Juego', label: 'Autocorrección en rectas', keys: ['KeyT'] },

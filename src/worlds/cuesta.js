@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { Track, SURF_ASPHALT, SURF_MUD, SURF_WET } from '../track.js';
+import { Track, SURF_ASPHALT, SURF_MUD, SURF_WET, SURF_SAND, SURF_SOFT } from '../track.js';
 import { Colliders } from '../collide.js';
 import { mulberry32, smoothstep, clamp, makeNoise2D } from '../noise.js';
 import { part, B } from '../geom.js';
@@ -77,6 +77,9 @@ export const SURFACES = [
   { kind: 'barro', grip: 0.36, drag: 3.5, visc: 0.4, amp: 0.18, ridge: 0, mound: 0.25 },
   { kind: 'arena', grip: 0.42, drag: 3.5, visc: 0.35, amp: 0.3, ridge: 0, mound: 1.0 },
   { kind: 'hielo', grip: 0.22, drag: 0.3, visc: 0.02, amp: 0.05, ridge: 0, mound: 0.1 },
+  // costa: arena mojada de la orilla (firme y lisa) y piso del pinar (pinocha sobre arena)
+  { kind: 'arena', grip: 0.62, drag: 0.9, visc: 0.08, amp: 0.04, ridge: 0, mound: 0.05 },
+  { kind: 'tierra', grip: 0.5, drag: 2.2, visc: 0.28, amp: 0.25, ridge: 0, mound: 0.5 },
 ];
 const S_ASPHALT = { kind: 'asfalto', grip: 1, drag: 0, visc: 0 };
 const S_DIRT = { kind: 'camino', grip: 0.85, drag: 0.2, visc: 0 };
@@ -84,6 +87,9 @@ const S_FORD = { kind: 'vado', grip: 0.7, drag: 2.5, visc: 0.2 };
 const S_MUD = { kind: 'barro', grip: 0.6, drag: 1.4, visc: 0.06 }; // camino embarrado
 const S_WET = { kind: 'mojado', grip: 0.7, drag: 0.4, visc: 0 }; // llovizna: piso mojado
 const S_ICE = { kind: 'hielo', grip: 0.3, drag: 0.1, visc: 0 }; // escarcha
+const S_SAND = { kind: 'arena', grip: 0.74, drag: 0.6, visc: 0.02 }; // huella en la arena firme (la playa)
+const S_SOFT = { kind: 'arena', grip: 0.64, drag: 1.3, visc: 0.05 }; // huella en la arena suelta (médanos)
+const ROAD_SURF = [S_DIRT, S_ASPHALT, S_MUD, S_WET, S_SAND, S_SOFT];
 const PEBBLE = new THREE.Color(0xaaa395); // canto rodado de las orillas
 
 function decodeSurface(s) {
@@ -464,7 +470,7 @@ class MountainTerrain {
     const blocks = new Blocks();
     const col = new THREE.Color(), tmp = new THREE.Color();
     const asphalt = C(0x4d4d52), dirt = C(0x9e7c58), gravel = C(0xa3957d), water = C(0x6f98b0), rockC = C(0x8a7362);
-    const mudC = C(0x5e4630), wetC = C(0x6f5940), iceC = C(0xdfe8ee);
+    const mudC = C(0x5e4630), wetC = C(0x6f5940), iceC = C(0xdfe8ee), sandC = C(0xb9a27a), softC = C(0xd2bb8c);
     for (const ch of this.chunks.values()) {
       const { res, n, x0, z0 } = ch;
       this.curRes = res;
@@ -501,7 +507,7 @@ class MountainTerrain {
         const road = marks[k * 3], sh = marks[k * 3 + 1], pk = marks[k * 3 + 2];
         if (sh > 0 && surfs[k] === SURF_ASPHALT) col.lerp(gravel, sh * 0.8);
         if (road > 0) {
-          const rc = pk === 2 ? water : pk === 3 ? mudC : pk === 4 ? iceC : pk === 1 ? dirt : surfs[k] === SURF_ASPHALT ? asphalt : surfs[k] === SURF_MUD ? mudC : surfs[k] === SURF_WET ? wetC : dirt;
+          const rc = pk === 2 ? water : pk === 3 ? mudC : pk === 4 ? iceC : pk === 1 ? dirt : surfs[k] === SURF_ASPHALT ? asphalt : surfs[k] === SURF_MUD ? mudC : surfs[k] === SURF_WET ? wetC : surfs[k] === SURF_SAND ? sandC : surfs[k] === SURF_SOFT ? softC : dirt;
           tmp.copy(rc).multiplyScalar(0.94 + this.noise(x * 0.3, z * 0.3) * 0.08);
           col.lerp(tmp, road);
         }
@@ -642,7 +648,7 @@ class MountainTerrain {
       const u = dx * p.tx + dz * p.tz, v = dx * p.rx + dz * p.rz;
       if ((u / p.a) ** 2 + (v / p.b) ** 2 <= 1) return p.type === 'water' ? S_FORD : p.type === 'mud' ? S_MUD : p.type === 'ice' ? S_ICE : S_DIRT;
     }
-    if (onRoad) { const sf = this.track.surf[q.i]; return sf === SURF_ASPHALT ? S_ASPHALT : sf === SURF_MUD ? S_MUD : sf === SURF_WET ? S_WET : S_DIRT; }
+    if (onRoad) return ROAD_SURF[this.track.surf[q.i]] || S_DIRT;
     const wi = this.waterInfo(x, z);
     if (wi && wi.d < wi.hw) return SURFACES[5]; // dentro del agua
     if (wi && wi.d < wi.hw + 2.5) return SURFACES[4]; // orilla de piedritas (se maneja como ripio)
@@ -704,7 +710,7 @@ function buildWalls(track, terrain, edges, colliders, list) {
       while (i < n && t[i] === type) { run.push(i); i += 2; }
       if (run.length < 2) continue;
       const pirca = type !== 'rockwall';
-      const H = pirca ? 0.9 : 3.0, TH = pirca ? 0.55 : 1.4;
+      const H = pirca ? 0.55 : 3.0, TH = pirca ? 0.5 : 1.4; // pirca baja: un auto en el aire la salta
       const pts = run.map((k) => {
         const [rx, rz] = rightNormal(track, k);
         let off = track.half[k] + dist[k];
@@ -713,7 +719,11 @@ function buildWalls(track, terrain, edges, colliders, list) {
         const x = track.x[k] + rx * side * off, z = track.z[k] + rz * side * off;
         return { x, z, rx: rx * side, rz: rz * side, y: terrain.heightAt(x, z), hh: H * (pirca ? 0.9 + rnd() * 0.2 : 0.8 + rnd() * 0.6) };
       });
+      let gap = 0;
       for (let k = 0; k < pts.length - 1; k++) {
+        // huecos: la pirca está derrumbada a trechos (de 4 a 16 m)
+        if (gap > 0) { gap--; continue; }
+        if (pirca && k > 1 && rnd() < 0.05) { gap = 1 + Math.floor(rnd() * 4); continue; }
         const p = pts[k], q = pts[k + 1];
         const a = blocks.acc(p.x, p.z);
         const base = a.pos.length / 3;
@@ -737,7 +747,8 @@ function buildWalls(track, terrain, edges, colliders, list) {
         for (let s = 0; s < steps; s++) {
           const u = s / steps;
           const cx = p.x + (q.x - p.x) * u + p.rx * (TH * 0.5 + 0.2), cz = p.z + (q.z - p.z) * u + p.rz * (TH * 0.5 + 0.2);
-          colliders.add(cx, cz, pirca ? 0.5 : 0.9, p.hh + 0.4);
+          // la pirca choca hasta su altura (antes 40 cm más: no se podía saltar) y de costado hace rolar
+          colliders.add(cx, cz, pirca ? 0.5 : 0.9, pirca ? p.hh : p.hh + 0.4, { trip: pirca });
           wallSamples++;
         }
       }
@@ -918,6 +929,25 @@ function cloudTreeGeo() {
   for (const [x, z, h] of [[1.2, 0.4, 2.2], [-1.4, -0.3, 1.6], [0.3, 1.5, 1.9], [-0.4, -1.4, 2.4]]) part(p, B(0.25, h, 0.08), 0xa7b59a, x, 6.2 - h / 2, z);
   return mergeGeometries(p);
 }
+function pineGeo() {
+  // pino marítimo de la costa: tronco recto y rojizo, copa oscura en pisos (más ancha abajo)
+  const p = [];
+  part(p, new THREE.CylinderGeometry(0.22, 0.38, 9, 6), 0x6e4a32, 0, 4.5, 0);
+  for (const [y, r, h, c] of [[5.2, 2.6, 2.6, 0x2c4a2a], [7.0, 2.1, 2.4, 0x33552f], [8.7, 1.5, 2.2, 0x3a5e34], [10.1, 0.9, 1.8, 0x416737]]) part(p, new THREE.ConeGeometry(r, h, 7), c, 0, y, 0);
+  return mergeGeometries(p);
+}
+function duneGrassGeo() {
+  // espartillo y pasto de médano: matas altas, finas y claras
+  const p = [];
+  for (let k = 0; k < 9; k++) { const g = B(0.05, 0.9 + (k % 3) * 0.25, 0.05); g.translate(0, 0.45, 0); g.rotateZ(0.25 + (k % 2) * 0.2); g.rotateY((k / 9) * Math.PI * 2); part(p, g, k % 2 ? 0xb8b06e : 0xa4a35e, 0, 0, 0); }
+  return mergeGeometries(p);
+}
+function reedGeo() {
+  // juncos de la orilla de la laguna
+  const p = [];
+  for (let k = 0; k < 16; k++) { const hh = 0.9 + (k % 5) * 0.18; const g = B(0.025, hh, 0.025); g.translate(0, hh / 2, 0); g.rotateZ(0.1 + (k % 3) * 0.08); g.translate(0.12 + (k % 4) * 0.12, 0, 0); g.rotateY((k / 16) * Math.PI * 2 + k); part(p, g, k % 3 ? 0x6a8040 : 0x8c9150, 0, 0, 0); }
+  return mergeGeometries(p);
+}
 function fernGeo() {
   // helechos y plantas de selva: hojas en abanico
   const p = [];
@@ -934,6 +964,11 @@ const BIOME_KINDS = {
   puna: [['rock', 0.004], ['ichu', 0.003], ['cactus', 0.0004]],
   canon: [['rock', 0.004], ['cactus', 0.0015], ['bush', 0.0008]],
   adobe: [['bush', 0.002], ['cactus', 0.0008], ['tree', 0.0008]],
+  // costa
+  playa: [['grass', 0.0015]],
+  medanos: [['grass', 0.012], ['bush', 0.0015]],
+  pinar: [['pine', 0.011], ['grass', 0.002], ['bush', 0.0015]],
+  laguna: [['reed', 0.012], ['grass', 0.004], ['bush', 0.002]],
 };
 
 function buildBiomeScatter(track, terrain, colliders, list, decor, biomes) {
@@ -949,6 +984,9 @@ function buildBiomeScatter(track, terrain, colliders, list, decor, biomes) {
     fern: { geo: fernGeo(), scale: () => 0.8 + rnd() * 1.0, plant: 0.6 },
     ichu: { geo: ichuGeo(), scale: () => 0.6 + rnd() * 0.8, plant: 0.4 },
     cactus: { geo: cactusGeo(), scale: () => 0.7 + rnd() * 0.9, collide: (s) => [0.45 * s, 5 * s] },
+    pine: { geo: pineGeo(), scale: () => 0.75 + rnd() * 0.6, collide: (s) => [0.4 * s, 10 * s] },
+    grass: { geo: duneGrassGeo(), scale: () => 0.7 + rnd() * 0.7, plant: 0.35 },
+    reed: { geo: reedGeo(), scale: () => 0.8 + rnd() * 0.5, plant: 0.4 },
   };
   const MIN = 3, MAX = 60, band = MAX - MIN;
   const mat = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true });
@@ -972,6 +1010,7 @@ function buildBiomeScatter(track, terrain, colliders, list, decor, biomes) {
         if (q && q.dist < track.half[q.i] + MIN) continue;
         const wi = terrain.waterInfo(x, z);
         if (wi && wi.d < wi.hw + 2) continue; // no en el agua
+        if (terrain.classAt(x, z) === 5) continue; // ni en el mar ni en la laguna
         terrain.normalAt(x, z, nrm, 1.5);
         if (!KINDS[kind].tumble && nrm.y < 0.6) continue;
         const k = Math.floor(x / BLOCK) * 4000 + Math.floor(z / BLOCK);
@@ -1007,7 +1046,7 @@ function buildBiomeScatter(track, terrain, colliders, list, decor, biomes) {
 }
 
 // cuánto lastima cada planta al pisarla (1 = arbusto común)
-const HARM = { ichu: 0.25, fern: 0.25, bush: 0.7, scrub: 1.5 };
+const HARM = { ichu: 0.25, fern: 0.25, bush: 0.7, scrub: 1.5, grass: 0.2, reed: 0.2 };
 
 function scrubGeo() {
   // monte bajo espinoso (churqui, jarilla): mata baja y rala, ramas que pinchan las cubiertas
@@ -1036,12 +1075,15 @@ function buildOffroadScatter(track, terrain, colliders, list, decor, biomes, pat
     ichu: { geo: ichuGeo(), plant: 0.4, scale: () => 0.6 + rnd() * 0.8 },
     cactus: { geo: cactusGeo(), collide: (s) => [0.45 * s, 5 * s], scale: () => 0.7 + rnd() * 0.9 },
     bush: { geo: bushGeo(), plant: 0.7, scale: () => 0.5 + rnd() * 0.9 },
+    pine: { geo: pineGeo(), collide: (s) => [0.4 * s, 10 * s], scale: () => 0.75 + rnd() * 0.6 },
+    grass: { geo: duneGrassGeo(), plant: 0.35, scale: () => 0.7 + rnd() * 0.7 },
+    reed: { geo: reedGeo(), plant: 0.4, scale: () => 0.8 + rnd() * 0.5 },
   };
   const ROCK = rockGeo();
   const kinds = [
     // desde el borde del camino
-    { id: 'scrub', geo: scrubGeo(), dens: 0.0055, near: true, w: [0.35, 1, 0.2, 0.4, 0.15, 0, 0.1, 0.25, 0], plant: 0.55, scale: () => 0.6 + rnd() * 0.7 },
-    { id: 'stone', geo: ROCK, dens: 0.004, near: true, w: [0.3, 0.3, 1, 0.6, 0.5, 0, 0.05, 0.1, 0.1], stone: true, tumble: true, scale: () => 0.22 + rnd() ** 2 * 0.45 },
+    { id: 'scrub', geo: scrubGeo(), dens: 0.013, near: true, nearOnly: 260, w: [0.35, 1, 0.2, 0.4, 0.15, 0, 0.1, 0.25, 0, 0, 0.3], plant: 0.55, scale: () => 0.6 + rnd() * 0.7 },
+    { id: 'stone', geo: ROCK, dens: 0.008, near: true, nearOnly: 260, w: [0.3, 0.3, 1, 0.6, 0.5, 0, 0.05, 0.1, 0.1, 0, 0.05], stone: true, tumble: true, scale: () => 0.22 + rnd() ** 2 * 0.45 },
     // desde los 25 m: piedras grandes (sólidas)
     { id: 'boulder', geo: ROCK, dens: 0.0005, from: 25, w: [0.05, 0.05, 1, 0.3, 0.1, 0, 0, 0, 0], tumble: true, scale: () => 1.1 + rnd() ** 2 * 2.6, collide: (s) => [s * 0.85, s * 0.7] },
   ];
@@ -1074,10 +1116,11 @@ function buildOffroadScatter(track, terrain, colliders, list, decor, biomes, pat
     if (biomes) {
       // lejos del camino, la vegetación de la zona del camino más cercano
       const extra = (BIOME_KINDS[biomeAtF(track.nearestAny(mx, mz).t / (track.n - 1))] || []).filter(([id]) => BIO[id]);
-      list2 = kinds.concat(extra.map(([id, d]) => ({ id, ...BIO[id], dens: d * 0.6, from: 60, w: [1, 1, 1, 1, 1, 0, 1, 1, 1] })));
+      list2 = kinds.concat(extra.map(([id, d]) => ({ id, ...BIO[id], dens: d * 0.6, from: 60, w: [1, 1, 1, 1, 1, 0, 1, 1, 1, 1, 1] })));
     }
     for (const kd of list2) {
-      let cnt = kd.dens * CH * CH * dfac * Math.max(...kd.w);
+      // lo espeso (monte espinoso, piedras) sólo cerca del camino: lejos se usa la densidad de antes
+      let cnt = (kd.nearOnly && far > kd.nearOnly ? kd.dens * 0.45 : kd.dens) * CH * CH * dfac * Math.max(...kd.w);
       while (cnt > 0) {
         if (rnd() > cnt) break;
         cnt -= 1;
@@ -1128,7 +1171,7 @@ function buildOffroadScatter(track, terrain, colliders, list, decor, biomes, pat
 /** Huellas del camino de tierra: dos surcos que serpentean un poco, más marcados en el barro. */
 function buildRuts(track, terrain, patches, noise, list) {
   const n = track.n, blocks = new Blocks();
-  const base = { dirt: C(0x7a5d40), mud: C(0x3f2e20), wet: C(0x54412f) };
+  const base = { dirt: C(0x7a5d40), mud: C(0x3f2e20), wet: C(0x54412f), sand: C(0x9c8562), soft: C(0xb59c70) };
   const tmp = new THREE.Color();
   const water = patches.filter((p) => p.type === 'water');
   const wet = (x, z) => water.some((p) => (x - p.x) ** 2 + (z - p.z) ** 2 < (p.a + 2) ** 2);
@@ -1144,7 +1187,7 @@ function buildRuts(track, terrain, patches, noise, list) {
       const skip = fade < -0.35 || track.surf[i] === SURF_ASPHALT || wet(x, z);
       if (skip) { prev = null; continue; }
       const y = terrain.heightAt(x, z) + 0.03;
-      const kind = track.surf[i] === SURF_MUD ? 'mud' : track.surf[i] === SURF_WET ? 'wet' : 'dirt';
+      const kind = track.surf[i] === SURF_MUD ? 'mud' : track.surf[i] === SURF_WET ? 'wet' : track.surf[i] === SURF_SAND ? 'sand' : track.surf[i] === SURF_SOFT ? 'soft' : 'dirt';
       tmp.copy(base[kind]).lerp(C(0x9e7c58), clamp(0.35 - fade * 0.5, 0, 0.6) * (kind === 'dirt' ? 1 : 0.4));
       const cur = { x, z, y, rx, rz, w, c: tmp.clone() };
       if (prev) {
@@ -1168,7 +1211,7 @@ function buildLake(lake, group) {
   const geo = new THREE.ShapeGeometry(shape, 2);
   geo.rotateX(-Math.PI / 2);
   const tex = flowTexture(); tex.repeat.set(0.02, 0.02);
-  const m = new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ color: 0x4d7f9c, map: tex }));
+  const m = new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ color: lake.color ?? 0x4d7f9c, map: tex }));
   m.position.y = lake.lvl;
   m.receiveShadow = true;
   group.add(m);
@@ -1589,7 +1632,7 @@ export function buildCuesta(data) {
   if (data.ruts) {
     // cuánto se deforma el piso: más en el barro y en lo mojado
     track.rough = new Float32Array(n);
-    for (let i = 0; i < n; i++) track.rough[i] = track.surf[i] === SURF_MUD ? 1.6 : track.surf[i] === SURF_WET ? 1.25 : track.surf[i] === SURF_ASPHALT ? 0.15 : 1;
+    for (let i = 0; i < n; i++) track.rough[i] = track.surf[i] === SURF_MUD ? 1.6 : track.surf[i] === SURF_WET ? 1.25 : track.surf[i] === SURF_ASPHALT ? 0.15 : track.surf[i] === SURF_SOFT ? 1.5 : track.surf[i] === SURF_SAND ? 0.5 : 1;
   }
   const noise = makeNoise2D(33);
   // Manchas: miradores (ensanches de tierra) y vados. [f, s, largo, ancho, tipo]
@@ -1618,6 +1661,7 @@ export function buildCuesta(data) {
   buildRoadMarks(track, terrain, wallSide(1), wallSide(-1), lod);
   if (data.ruts) buildRuts(track, terrain, patches, noise, lod);
   if (data.extras?.lake) buildLake(data.extras.lake, group);
+  for (const lk of data.extras?.lakes || []) buildLake(lk, group); // mar y lagunas
   if (data.extras?.bridge) buildBridge(track, terrain, data.extras.bridge, group);
   if (data.biomes) buildBiomeScatter(track, terrain, colliders, lod, decor, data.biomes);
   else buildScatter(track, terrain, colliders, lod, decor);
@@ -1641,12 +1685,17 @@ export function buildCuesta(data) {
   const finishIndex = Math.round((data.finishLine || 0.996) * (n - 1));
 
   const ranges = { terrain: 1, near: 0.55, decor: 0.38 };
+  // circuito: largada y llegada en el mismo arco (índice 0), controles cada cuarto de vuelta
+  const loop = track.open ? null : { startIndex: 3, checkpoints: [Math.floor(n / 4), Math.floor(n / 2), Math.floor((3 * n) / 4), 0] };
+  if (loop) buildGate(track, 0, 'LARGADA', colliders, group, terrain);
   return {
-    id: 'cuesta',
-    name: 'Cuesta del Obispo',
+    id: data.id || 'cuesta',
+    name: data.id ? data.name : 'Cuesta del Obispo',
     credit: data.credit,
     track, terrain, colliders, group,
-    open: true, laps: 1, repairZones,
+    open: track.open, laps: loop ? data.laps || 3 : 1, repairZones,
+    ...(loop || {}),
+    animals: data.animals,
     fullStart: startIndex, fullFinish: finishIndex,
     weather: data.weather || null,
     // la Cuesta: arriba (cerca de la cumbre, ~3000 m y más) suele estar metida en las nubes

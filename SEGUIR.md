@@ -289,6 +289,20 @@ El usuario pidió resolver los cinco puntos flojos, conectar a los invitados ent
   - Haces: largo alcance, antiniebla y de techo (máscaras `AUX_BEAMS`). Un foco por lado.
   - Por red van en el bit 16384 de `li`, y se ven en las repeticiones.
 
+## Fuera del camino más difícil (2026-12-06), sin subir
+- Pedido: en la Cuesta convenía cortar por el cerro con la Niva. El usuario no quiere penalidades ni volver al camino: que sea más difícil.
+- **Daño** (carSim.js): el usuario no quiere que cada golpe rompa más, sino que el daño llegue más lejos. Los golpes rompen lo mismo que antes, pero muy golpeado el auto pierde hasta 60 % de fuerza (antes 35 %; curva d^1.3, así lo poco golpeado casi no cambia) y la suspensión rota saca hasta 50 % de agarre (antes 30 %). Las matas espinosas pinchan 3 veces más (a veces revientan) y las piedras dañan desde 25 km/h.
+- **Cuesta** (cuesta.js): el doble de monte espinoso y de piedras hasta ~260 m del camino.
+- **Sin "volver a la pista":** R sólo empuja el auto volcado. El que se va del camino vuelve manejando.
+- **Pirca:** más baja (55 cm), choca hasta su altura (antes 40 cm más: no se podía saltar), de costado hace rolar, y tiene huecos de 4 a 16 m. (Vale para todas las pistas armadas con cuesta.js.)
+- Probado: `tools/damage-check.mjs` y que la Cuesta carga sin errores. No probado manejando fuera del camino con la Niva.
+
+## Pista nueva: Médanos de la costa (2026-12-06), sin subir
+- Circuito de 2,7 km, 3 vueltas: recta en la playa firme (largada), cortadero norte (cresta ciega), rodea el médano grande, orilla de la laguna, pinar con dos horquillas, médanos bajos y cortadero sur con curva cerrada antes de la largada. Parador junto a la recta: parando ahí se arregla el auto.
+- Se arma con `node tools/route-medanos.mjs --build` → `src/tracks/medanos.json` + `medanos-sat.jpg` (sin `--build`: el boceto en `.cache/medanos/trazado.html`). Se juega con buildCuesta, igual que el Yaguareté.
+- Cambios para que funcione: `Track.fromPolyline` acepta `closed` (circuito en vueltas); buildCuesta arma la largada y los controles de un circuito (`data.closed`, `laps`, `id`, `animals`). Nuevos suelos del camino: arena firme (`sand`) y arena suelta (`softsand`). Nuevos tipos de terreno: arena mojada de la orilla (9) y piso del pinar (10). Vegetación nueva: pinos, pasto de médano y juncos (zonas playa/medanos/pinar/laguna). `extras.lakes` dibuja el mar y la laguna.
+- Probado en el navegador: carga sin errores, cuenta las vueltas, se ven la playa, los médanos, la laguna y el pinar. R12 en la playa: 83 km/h a los 12 s. Falta probarla dando vueltas enteras manejando.
+
 ## Polvo detrás de otro auto: sin cortina (2026-12-06), sin subir
 - Problema: al entrar en la nube de otro auto la niebla del mundo se cerraba a 14 m y teñía de marrón todo el paisaje (también lo que no tenía polvo), y bombeaba: la densidad en un solo punto saltaba de 0,2 a 1 en medio segundo y la visión iba de 420 a 17 m ("cortina marrón que baja").
 - Ahora (`applyDustFog` en main.js, `DustCloud` en effects.js): la densidad se promedia en la cámara y 6, 14 y 25 m hacia donde mira, cambia de a poco y satura suave; la niebla queda en bruma (no baja de 70 m, tiñe a lo sumo 60 %). El polvo espeso lo dibujan las partículas: ya no se apagan hasta 12 m de la cámara sino a menos de 4 m. El polvo recién largado por el propio auto aparece de a poco (no tapa la cámara de atrás). Nube algo menos densa (emisión 13 en vez de 20 por s a fondo, opacidad 0,36).

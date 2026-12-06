@@ -2,6 +2,7 @@ import { buildDesert } from './desert.js';
 import cuestaSatUrl from '../tracks/cuesta-sat.jpg';
 import coloradosSatUrl from '../tracks/colorados-sat.jpg';
 import yaguareteSatUrl from '../tracks/yaguarete-sat.jpg';
+import medanosSatUrl from '../tracks/medanos-sat.jpg';
 
 /** Decodifica una imagen a píxeles RGBA (para colorear el terreno con la foto satelital). */
 async function loadPixels(url) {
@@ -32,6 +33,17 @@ export const TRACKS = [
     name: 'Playa de maniobras — pruebas',
     desc: 'Para probar cada auto: skidpad, slalom, clavos que pinchan, muro bajo para volcar, pendientes, vado, barro y arena',
     load: async () => (await import('./playa.js')).buildPlaya(),
+  },
+  {
+    id: 'medanos',
+    name: 'Médanos de la costa — circuito',
+    desc: '2,7 km · 3 vueltas · playa firme, cortaderos, médano grande, laguna y pinar',
+    load: async () => {
+      const [{ buildCuesta }, mod, pixels] = await Promise.all([import('./cuesta.js'), import('../tracks/medanos.json'), loadPixels(medanosSatUrl)]);
+      const data = { ...(mod.default || mod) };
+      data._satPixels = pixels && data.sat ? { ...data.sat, data: pixels } : null;
+      return buildCuesta(data);
+    },
   },
   ...[
     ['cuesta', 'Cuesta del Obispo — completa', '23,5 km de bajada por la RP33 · tramo real, una pasada', 0, 99],

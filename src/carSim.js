@@ -391,7 +391,7 @@ export class CarSim {
     // harm: el pajonal casi no hace nada, el monte espinoso pincha y dobla
     this.damage.susp = Math.min(1, this.damage.susp + ((0.004 + sp * 0.0009) * harm) / this.toughSusp);
     this.damage.front = Math.min(1, this.damage.front + (0.003 * harm) / this.toughBody);
-    if (harm >= 1.5 && Math.random() < 0.006 * harm * Math.min(1, sp / 20)) this.puncture(Math.floor(Math.random() * 4), false); // espinas
+    if (harm >= 1.5 && Math.random() < 0.018 * harm * Math.min(1, sp / 15)) this.puncture(Math.floor(Math.random() * 4), Math.random() < 0.15); // espinas (a veces revienta)
   }
 
   /**
@@ -409,7 +409,7 @@ export class CarSim {
     this.pitchRate -= 1.2 * k; this.sRollRate += side * 1.1 * k;
     this.vel.x *= 1 - 0.02 * size; this.vel.z *= 1 - 0.02 * size;
     this.landImpact = Math.max(this.landImpact, 2 + 5 * k);
-    if (this.damageOn && sp > 8) this.damage.susp = Math.min(1, this.damage.susp + ((sp - 8) * 0.0022 * size) / this.toughSusp);
+    if (this.damageOn && sp > 7) this.damage.susp = Math.min(1, this.damage.susp + ((sp - 7) * 0.0022 * size) / this.toughSusp);
     // una piedra filosa, rápido: puede pinchar (más las de adelante, que la pisan primero)
     if (sp > 9 && Math.random() < 0.1 * size * Math.min(1, (sp - 9) / 15)) this.puncture(Math.random() < 0.65 ? (side > 0 ? 1 : 0) : (side > 0 ? 3 : 2), Math.random() < 0.25);
   }
@@ -805,7 +805,7 @@ export class CarSim {
       }
       this.rearOver += (rearOver - (this.rearOver || 0)) * Math.min(1, dt * 6); // la cola sale y vuelve de a poco
       const flatMax = Math.max(...this.flat), flatSum = this.flat[0] + this.flat[1] + this.flat[2] + this.flat[3];
-      const grip = (1 - 0.5 * (hydF + hydR)) * (inp.handbrake ? (D ? 1.2 : 1.5) : S.grip) * (0.7 + 0.3 * road) * (1 - 0.3 * this.damage.susp) * (1 - 0.3 * flatMax) * wetK * lf * (1 - 0.5 * (this.rearOver || 0));
+      const grip = (1 - 0.5 * (hydF + hydR)) * (inp.handbrake ? (D ? 1.2 : 1.5) : S.grip) * (0.7 + 0.3 * road) * (1 - 0.5 * this.damage.susp) * (1 - 0.3 * flatMax) * wetK * lf * (1 - 0.5 * (this.rearOver || 0));
       // cubiertas pinchadas: frenan (se arrastran) y tiran el auto hacia su lado
       if (flatSum > 0) vF -= Math.sign(vF) * Math.min(Math.abs(vF), flatSum * 0.9 * dt);
       const vRbefore = vR;
@@ -1013,7 +1013,7 @@ export class CarSim {
     }
     if (!synced) { if (!shifting) this.rpm += (rpm - this.rpm) * Math.min(1, dt * 15); this.engBrake = 0; }
     if (this.shiftT <= 0 && pedal > 0 && rpm < D.redline + 100) {
-      const T = (Tm = torqueAt(D.torque, rpm) * pedal * (1 - 0.35 * this.damageTotal) * (this.misfire ?? 1) * (this.airPower ?? 1)); // en la altura entra menos aire al motor
+      const T = (Tm = torqueAt(D.torque, rpm) * pedal * (1 - 0.6 * this.damageTotal ** 1.3) * (this.misfire ?? 1) * (this.airPower ?? 1)); // en la altura entra menos aire al motor
       const rotF = 1.04 + (slipping ? 0 : (D.inertia ?? 0.0025) * ratio * ratio); // inercia del motor, la caja y las ruedas (patinando el embrague, sólo las ruedas)
       let ad = (T * ratio * D.eff) / (S.wheelR * S.mass * rotF);
       // Tracción delantera: acelerando se descarga la trompa y patina antes. Tracción trasera: al revés,

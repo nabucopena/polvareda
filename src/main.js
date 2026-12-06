@@ -786,7 +786,7 @@ function renderKeys() {
   // fijas (no se cambian)
   const fixed = document.createElement('li');
   fixed.className = 'kfixed';
-  fixed.innerHTML = '<span class="grow">Menú / pausa: <b>Esc</b> &nbsp;·&nbsp; Joystick: gatillos aceleran y frenan, stick doblar, A freno de mano, Y volver a la pista, X cámara</span>';
+  fixed.innerHTML = '<span class="grow">Menú / pausa: <b>Esc</b> &nbsp;·&nbsp; Joystick: gatillos aceleran y frenan, stick doblar, A freno de mano, Y empujar volcado, X cámara</span>';
   ul.append(fixed);
 }
 /** Ayuda de abajo a la izquierda, con las teclas elegidas. */
@@ -832,7 +832,7 @@ function renderHelp() {
     `${k('ignition')} llave · ${k('horn')} bocina`,
     `${k('spare')} auxilio · ${k('water')} agua · ${k('wipers')} limpia`,
     ...(sim?.spec?.drive?.awd ? [`${k('diff')} diferencial / reductora`] : []),
-    `${k('reset')} a la pista · ${k('camera')} cámara`,
+    `${k('reset')} empujar volcado · ${k('camera')} cámara`,
     `${k('mirror')} espejo · ${k('assist')} autocorr.`,
     `${k('notes')} copiloto`,
     `${k('sound')} sonido · ${k('quality')} calidad`,
@@ -1903,14 +1903,8 @@ function handleKeys() {
     localStorage.setItem('polvareda.assist', sim.assist ? '1' : '0');
     toast(sim.assist ? 'Autocorrección en rectas: activada' : 'Autocorrección en rectas: desactivada');
   }
-  if (input.action('reset') && sim.overState !== 'ok') {
-    sim.startPush(); // volcado: el piloto se baja a empujar ya (dando vueltas todavía no se puede)
-  } else if (input.action('reset') && (race.state === 'racing' || race.state === 'free')) {
-    const tr = W.track;
-    const q = tr.nearestAny(sim.pos.x, sim.pos.z);
-    sim.reset(tr.x[q.i], tr.z[q.i], Math.atan2(tr.tx[q.i], tr.tz[q.i]));
-    view.first = true;
-  }
+  // (ya no hay "volver a la pista": el que se va del camino tiene que volver manejando)
+  if (input.action('reset') && sim.overState !== 'ok') sim.startPush(); // volcado: el piloto se baja a empujar ya (dando vueltas todavía no se puede)
   if (input.wasPressed('Escape')) {
     if (mode === 'solo') goMenu();
     else if (mode === 'mp') show($('lobby').hidden ? 'lobby' : null);

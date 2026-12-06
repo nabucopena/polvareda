@@ -2,8 +2,8 @@ import { CatmullRomCurve3, Vector3 } from 'three';
 import { mulberry32, smoothstep } from './noise.js';
 
 export const ROAD_HALF = 7; // medio ancho del camino del circuito del desierto (m)
-export const SURF_DIRT = 0, SURF_ASPHALT = 1, SURF_MUD = 2, SURF_WET = 3;
-const SURF_BY_NAME = { dirt: SURF_DIRT, asphalt: SURF_ASPHALT, mud: SURF_MUD, wet: SURF_WET };
+export const SURF_DIRT = 0, SURF_ASPHALT = 1, SURF_MUD = 2, SURF_WET = 3, SURF_SAND = 4, SURF_SOFT = 5;
+const SURF_BY_NAME = { dirt: SURF_DIRT, asphalt: SURF_ASPHALT, mud: SURF_MUD, wet: SURF_WET, sand: SURF_SAND, softsand: SURF_SOFT };
 
 /**
  * Pista muestreada cada ~2 m: posición, dirección, altura, medio ancho y superficie.
@@ -194,35 +194,40 @@ export class Track {
   /**
    * Tramo abierto a partir de una polilínea real (metros) y un perfil de alturas
    * def.elev = [[fracción, metros], ...]. def.widths = [[f0, f1, factor], ...] ensancha horquillas.
+   * def.closed: circuito (el último punto empalma con el primero; se corre en vueltas).
    */
   static fromPolyline(def) {
+    const closed = !!def.closed;
     // Intercalar puntos en los tramos largos (máx. 15 m): la curva de Catmull-Rom se pasa de largo
     // cuando la separación entre puntos cambia mucho (p. ej. una recta de 2 km seguida de puntos
     // cada 50 m) y dibuja rulos donde el camino va y vuelve sobre sí mismo.
     const P = [];
-    for (let k = 0; k < def.points.length; k++) {
-      const p = def.points[k];
+    const src = closed ? [...def.points, def.points[0]] : def.points;
+    for (let k = 0; k < src.length; k++) {
+      const p = src[k];
       if (k > 0) {
-        const q = def.points[k - 1], L = Math.hypot(p[0] - q[0], p[1] - q[1]), m = Math.ceil(L / 15);
+        const q = src[k - 1], L = Math.hypot(p[0] - q[0], p[1] - q[1]), m = Math.ceil(L / 15);
         for (let s = 1; s < m; s++) P.push([q[0] + ((p[0] - q[0]) * s) / m, q[1] + ((p[1] - q[1]) * s) / m]);
       }
       P.push(p);
     }
+    if (closed) P.pop(); // el primero ya está
     const np = P.length;
     // 1) curva fina con Catmull-Rom
     const fine = [];
     const sub = 4;
-    for (let i = 0; i < np - 1; i++) {
-      const p0 = P[Math.max(0, i - 1)], p1 = P[i], p2 = P[i + 1], p3 = P[Math.min(np - 1, i + 2)];
+    const W = (i) => P[closed ? (i + np) % np : Math.max(0, Math.min(np - 1, i))];
+    for (let i = 0; i < (closed ? np : np - 1); i++) {
+      const p0 = W(i - 1), p1 = W(i), p2 = W(i + 1), p3 = W(i + 2);
       for (let k = 0; k < sub; k++) fine.push(catmull(p0, p1, p2, p3, k / sub));
     }
-    fine.push(P[np - 1]);
+    fine.push(closed ? P[0] : P[np - 1]);
     const cum = [0];
     for (let i = 1; i < fine.length; i++) cum.push(cum[i - 1] + Math.hypot(fine[i][0] - fine[i - 1][0], fine[i][1] - fine[i - 1][1]));
     const length = cum[cum.length - 1];
     // 2) re-muestreo uniforme cada ~2 m
-    const n = Math.round(length / 2) + 1;
-    const step = length / (n - 1);
+    const n = Math.round(length / 2) + (closed ? 0 : 1);
+    const step = length / (closed ? n : n - 1);
     const x = new Float32Array(n), z = new Float32Array(n);
     let j = 0;
     for (let i = 0; i < n; i++) {
@@ -237,25 +242,26 @@ export class Track {
     const E = def.elev.slice().sort((p, q) => p[0] - q[0]);
     let h = new Float32Array(n);
     let k = 0;
+    const fd = closed ? n : n - 1;
     for (let i = 0; i < n; i++) {
-      const f = i / (n - 1);
+      const f = i / fd;
       while (k < E.length - 1 && E[k + 1][0] <= f) k++;
       const [f0, h0] = E[k], [f1, h1] = E[Math.min(E.length - 1, k + 1)];
       h[i] = f1 > f0 ? h0 + (h1 - h0) * Math.min(1, (f - f0) / (f1 - f0)) : h0;
     }
-    h = blur(h, Math.round((def.elevSmooth || 40) / step), 3, true);
+    h = blur(h, Math.round((def.elevSmooth || 40) / step), 3, !closed);
     // 4) ancho (ensanches en horquillas, con transición suave) y superficie por tramo
     let half = new Float32Array(n).fill(def.halfWidth);
     for (const [f0, f1, fac] of def.widths || []) {
-      for (let i = Math.floor(f0 * (n - 1)); i <= Math.ceil(f1 * (n - 1)) && i < n; i++) half[i] = def.halfWidth * fac;
+      for (let i = Math.floor(f0 * fd); i <= Math.ceil(f1 * fd) && i < n; i++) half[i] = def.halfWidth * fac;
     }
-    half = blur(half, 6, 2, true);
+    half = blur(half, 6, 2, !closed);
     const surf = new Uint8Array(n).fill(def.base === 'asphalt' ? SURF_ASPHALT : SURF_DIRT);
     for (const [f0, f1, type] of def.sections || []) {
       const s = SURF_BY_NAME[type] ?? SURF_DIRT;
-      for (let i = Math.floor(f0 * (n - 1)); i <= Math.ceil(f1 * (n - 1)) && i < n; i++) surf[i] = s;
+      for (let i = Math.floor(f0 * fd); i <= Math.ceil(f1 * fd) && i < n; i++) surf[i] = s;
     }
-    return new Track({ x, z, h, half, surf, open: true, length });
+    return new Track({ x, z, h, half, surf, open: !closed, length });
   }
 }
 
