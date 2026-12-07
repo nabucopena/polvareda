@@ -232,64 +232,63 @@ export const C3CV = {
 };
 
 /**
- * Ford Falcon De Luxe argentino (Ford Motor Argentina, General Pacheco), de la serie 1978–1981:
- * el de familia, con el 3.0 y la caja de 3 en la columna, banco corrido adelante.
- * Fuentes: todofalcon.com.ar (líneas 1970, 1973 y 1978), ficha del Falcon Standard 1978 de
- * archivodeautos.blogspot.com, pruebas de Test del Ayer (Falcon 1962 de Parabrisas: suspensión,
- * comportamiento y frenos; Futura 221 SP de Corsa, 1973: dirección y medidas) y Wikipedia.
- * - Motor 188 (3.0): seis en línea, 3080 cc (93,47 × 74,67), 7,4:1, 84 CV DIN / 116 HP SAE a
- *   4000 rpm, ~183 Nm DIN a 2000. Máxima 155 km/h y 0–100 en 14,8 s según todofalcon.
- * - Caja de 3 en la columna (la "3.03", primera sincronizada) y diferencial Dana 30. Relaciones
- *   no publicadas: las de la 3.03 de Ford (2,99 · 1,75 · 1:1) y diferencial 3,50 (el del Falcon
- *   1962, la única que encontré). Cubiertas 6.95 × 14.
- * - Adelante parrillas con espirales; atrás EJE RÍGIDO con elásticos semielípticos (4 hojas). Sin
- *   barra estabilizadora. Discos adelante con servo, tambores atrás. Dirección de tornillo y bolas
- *   recirculantes, 28:1, sin asistencia; giro de ~11,5–12 m.
- * - 2,78 m entre ejes, trochas 1,41 / 1,38 m, largo 4,73, ancho 1,79, alto 1,40 m; ~1260 kg.
- * - Las pruebas: muy cómodo y blando, los amortiguadores hacen tope fácil; en asfalto subvira
- *   suave, en tierra y ripio la cola se va; la cola salta acelerando en empedrado.
+ * Ford Falcon Sprint argentino (Ford Motor Argentina, General Pacheco), el de la prueba de Corsa
+ * n.º 602 (diciembre de 1977, releída en testdelayer.com.ar), con la carrocería de 1978–81.
+ * - Motor 221 (3.6): seis en línea, 3620 cc (93,47 × 87,88), 8,1:1, siete bancadas, Holley
+ *   Argelite 2300 de doble boca: 166 HP a 4500 rpm, 31 mkg a 3000. "Muy elástico" desde 1500 rpm.
+ * - Caja de 4 AL PISO: 2,85 · 2,02 · 1,35 · 1:1, reversa 2,85; diferencial 3,07. 37,91 km/h cada
+ *   1000 rpm en 4ª -> rueda de 0,309 m (Fate radial 175 SR 14, llantas cromadas 14 × 5 JJ).
+ *   Corsa la estiró a 5000 rpm: 71 / 110 / 164 km/h en 1ª–3ª.
+ * - Adelante parrillas con espirales y barra; atrás EJE RÍGIDO con elásticos y SIN barra (la
+ *   prueba lo marca como defecto: "zapatea" en el empedrado y la cola se desacomoda en curvas
+ *   rápidas). Discos adelante con servo, tambores atrás: los mejores frenos de un Falcon.
+ *   Dirección de sector y sinfín 19,9:1.
+ * - 1281 kg en orden de marcha; 2,781 m entre ejes, trochas 1,412 / 1,384 m, largo 4,73, ancho
+ *   1,79, alto 1,40 m.
+ * - Medido por Corsa: máxima 179,6 km/h; 0–60 5,5 s, 0–100 10,8, 0–120 15,4, 0–140 20,3, 0–160
+ *   28,5; 1000 m en 32,5 s; frenando 100–0 en 52,7 m y 140–0 en 113.
  */
 export const FALCON = {
   id: 'falcon',
-  name: 'Ford Falcon De Luxe',
+  name: 'Ford Falcon Sprint',
   model: 'falcon',
-  mass: 1335, // ~1260 kg + piloto
-  // Chapa gruesa y paragolpes de hierro ("robustez estructural", prueba de Corsa); el eje rígido
-  // con elásticos aguanta, pero la suspensión blanda hace tope fácil
-  tough: { body: 1.35, susp: 1.15 },
+  mass: 1356, // 1281 kg + piloto
+  // Chapa gruesa y paragolpes de hierro; el eje rígido con elásticos aguanta ("su fama para caminos
+  // malos está bien ganada")
+  tough: { body: 1.35, susp: 1.2 },
   gH: 9.81,
   // Seis en línea largo adelante, tracción atrás: ~55 % adelante. 2,78 m entre ejes.
   axleF: 1.25, axleR: 1.53, track: 0.7, frontFrac: 0.55,
-  // Blanda (~1,1 Hz) y poco amortiguada: flota, cabecea y hace tope; sin barra, se inclina bastante.
-  sag: 0.2, travel: 0.3, bump: 240, dampC: 0.95, dampR: 1.4,
-  pitchI: 1.9, rollSI: 0.55, longTransfer: 0.55, latTransfer: 0.38,
-  cgH: 0.56, halfW: 0.7, rollI: 1.25, tripG: 2.4,
+  // Más firme que el De Luxe (barra adelante, radiales), pero atrás sin barra: la cola baila
+  sag: 0.18, travel: 0.3, bump: 240, dampC: 1.1, dampR: 1.65,
+  pitchI: 1.9, rollSI: 0.5, longTransfer: 0.55, latTransfer: 0.36,
+  cgH: 0.55, halfW: 0.7, rollI: 1.25, tripG: 2.4,
   dig: 1,
   rigidRear: true, // eje rígido con elásticos
   flatDrop: 0.08,
   engine: 0, brake: 0, reverse: 0, maxReverse: 7, aero: 0,
   wheelbase: 2.78,
   steerMaxAngle: 0.49, // ~28°: ~11,8 m de giro
-  // Volante grande y dirección lenta (28:1, sin asistencia): unas 4,4 vueltas de tope a tope
-  steerWheel: { turns: 4.4, rate: 600, rateBack: 720, parked: 0.5 },
-  understeer: 0.008, // subvirador suave en asfalto
-  latMu: 0.76, // cubiertas convencionales 6.95 × 14
+  // Dirección más directa que la del De Luxe (19,9:1): unas 3,6 vueltas
+  steerWheel: { turns: 3.6, rate: 600, rateBack: 740, parked: 0.5 },
+  understeer: 0.0065,
+  latMu: 0.84, // radiales 175 SR 14
   grip: 6, airSteer: 0.4,
-  wheelR: 0.322,
+  wheelR: 0.309,
   drive: {
     fwd: false, // tracción trasera
-    gears: [2.99, 1.75, 1.0], reverseRatio: 3.17, final: 3.5,
-    // par neto (Nm): ~183 a 2000 rpm, 84 CV DIN a 4000
-    torque: [[650, 140], [1200, 170], [2000, 186], [2800, 182], [3500, 170], [4000, 153], [4400, 134], [4700, 108]],
-    displ: 3.08, // litros (rozamiento interno: calor a muchas vueltas)
-    idle: 650, redline: 4700, upshift: 4500, downshift: 1500, launch: 1800, shiftTime: 0.5, // palanca en la columna: más lenta que en el piso
+    gears: [2.85, 2.02, 1.35, 1.0], reverseRatio: 2.85, final: 3.07,
+    // par neto (Nm): ~285 entre 2500 y 3200 rpm (31 mkg a 3000), ~166 HP brutos a 4500
+    torque: [[600, 175], [1200, 225], [2000, 255], [3000, 265], [3600, 252], [4200, 228], [4600, 205], [5000, 172], [5300, 135]],
+    displ: 3.62,
+    idle: 650, redline: 5000, upshift: 4900, downshift: 1700, launch: 2000, shiftTime: 0.45,
     eff: 0.9,
     inertia: 0.0016, // seis cilindros con volante pesado
-    roll: 0.16,
-    aero: 0.0004, // Cd ~0,45 × 2,0 m² / 1335 kg
+    roll: 0.15,
+    aero: 0.00043, // Cd ~0,47 × 2,05 m² / 1356 kg
     offroad: 0.25,
-    brakeMu: 0.62,
-    voice: { bright: 0.72, body: 1.25, cyl: 6 }, // seis en línea: grave y parejo
+    brakeMu: 0.68, // discos con servo: 52,7 m de 100 a 0
+    voice: { bright: 0.75, body: 1.3, cyl: 6 }, // el seis grande: grave y lleno
   },
   carR: 0.9, colF: 1.3, colR: -1.7,
   eye: [0.38, 1.13, -0.55], look: [0.38, 0.88, 22],
@@ -488,5 +487,66 @@ export const D1500 = {
   roof: 1.36, hood: [0, 0.88, 1.4],
 };
 
-export const VEHICLES = [TRUCK, R12, P504, D1500, C3CV, FALCON, NIVA, C10];
+/**
+ * IKA Torino 380 W cupé (Industrias Kaiser Argentina, 1967), el de la prueba de Parabrisas n.º 80
+ * (agosto de 1967, releída en testdelayer.com.ar); medidas y suspensión de la de Automundo n.º 108
+ * (Torino 380 de un carburador).
+ * - Motor Tornado Interceptor 230: seis en línea con árbol de levas a la cabeza, 3770 cc
+ *   (84,94 × 111,12), 7,5:1, TRES Weber 45 DCOE de doble boca: 176 HP a 4500 rpm; límite de
+ *   fábrica 4600, "tiraditas" a 5000–5100. Elástico desde 1000–1500 rpm, tranquilo, no nervioso.
+ * - Caja ZF de 4 al piso, sincronizada: 2,83 · 1,85 · 1,38 · 1:1, reversa 3,15; diferencial 3,07.
+ *   40,06 km/h cada 1000 rpm en 4ª -> rueda de 0,326 m (7.35 × 15, Pirelli Cinturato).
+ * - Adelante parrillas con espirales y barra; atrás eje rígido con espirales y cuatro brazos.
+ *   Discos adelante con un servo "más que generoso", tambores atrás. Dirección Saginaw de bolas
+ *   recirculantes 16:1; radio de giro 5,95 m.
+ * - Cupé hard-top de dos puertas sin parante: 2,723 m entre ejes, trochas 1,44 / 1,432 m, largo
+ *   4,72, ancho 1,78, alto 1,42 m. Peso no publicado en las pruebas (~1270 kg), más adelante.
+ * - Medido por Parabrisas: máxima 199,39 km/h; 0–60 4,7 s, 0–100 10,3, 0–120 13,8, 0–140 18,8;
+ *   frenando 100–0 en 51 m y 140–0 en 100. Suspensión dura; "marcado subviraje" en curvas
+ *   rápidas, y en tierra flota y subvira más; estable con viento cruzado; cola liviana descargado.
+ */
+export const TORINO = {
+  id: 'torino',
+  name: 'IKA Torino 380 W',
+  model: 'torino',
+  mass: 1345, // ~1270 kg + piloto
+  tough: { body: 1.25, susp: 1.2 }, // monocasco robusto (ganó la Marathon de la Route en Nürburgring)
+  gH: 9.81,
+  axleF: 1.225, axleR: 1.498, track: 0.72, frontFrac: 0.55,
+  // Dura (más de lo que se espera de un auto así) y se inclina en las curvas rápidas
+  sag: 0.15, travel: 0.3, bump: 240, dampC: 1.35, dampR: 2.0,
+  pitchI: 1.85, rollSI: 0.52, longTransfer: 0.5, latTransfer: 0.34,
+  cgH: 0.53, halfW: 0.72, rollI: 1.25, tripG: 2.4,
+  dig: 1,
+  rigidRear: true,
+  flatDrop: 0.08,
+  engine: 0, brake: 0, reverse: 0, maxReverse: 7, aero: 0,
+  wheelbase: 2.723,
+  steerMaxAngle: 0.46, // ~12 m de giro (radio 5,95)
+  steerWheel: { turns: 3.6, rate: 600, rateBack: 740, parked: 0.5 },
+  understeer: 0.0095, // "marcado subviraje"
+  latMu: 0.82, // Cinturato
+  grip: 6, airSteer: 0.4,
+  wheelR: 0.326,
+  drive: {
+    fwd: false,
+    gears: [2.83, 1.85, 1.38, 1.0], reverseRatio: 3.15, final: 3.07,
+    // par neto (Nm): mucho abajo (30 mkg a 2000 en el de un carburador), ~176 HP brutos a 4500
+    torque: [[600, 170], [1200, 212], [2000, 238], [2800, 248], [3500, 246], [4200, 236], [4700, 224], [5100, 202], [5400, 160]],
+    displ: 3.77,
+    idle: 700, redline: 5100, upshift: 5000, downshift: 1800, launch: 2100, shiftTime: 0.4,
+    eff: 0.9,
+    inertia: 0.0016,
+    roll: 0.15,
+    aero: 0.00036, // cupé bajo: Cd ~0,42 × 1,95 m² / 1345 kg
+    offroad: 0.25,
+    brakeMu: 0.7,
+    voice: { bright: 0.85, body: 1.25, cyl: 6 }, // seis con árbol a la cabeza y tres Weber: más ronco y con más chispa
+  },
+  carR: 0.9, colF: 1.3, colR: -1.65,
+  eye: [0.38, 1.1, -0.62], look: [0.38, 0.86, 22],
+  roof: 1.36, hood: [0, 0.88, 1.7],
+};
+
+export const VEHICLES = [TRUCK, R12, P504, D1500, C3CV, FALCON, TORINO, NIVA, C10];
 export const vehicleById = (id) => VEHICLES.find((v) => v.id === id) || TRUCK;

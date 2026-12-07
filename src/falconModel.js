@@ -3,7 +3,10 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { part, B } from './geom.js';
 import { r12GaugeTexture, r12Arm, r12Hand } from './r12Model.js';
 
-// Ford Falcon De Luxe argentino (serie 1978–1981), low-poly, a escala real.
+// Ford Falcon Sprint argentino (el 3.6 de fines de los 70, la carrocería de 1978–1981), low-poly,
+// a escala real. Del De Luxe cambia lo que dice la prueba de Corsa n.º 602: butacas con consola y
+// palanca al piso, interior todo negro, cuentavueltas, volante de cuero, espejos en los guardabarros
+// y llantas cromadas de 14" con cubiertas radiales 175 SR 14.
 // Coordenadas del auto: +z adelante, +x izquierda (lado del piloto), y arriba; el origen es el piso
 // debajo del centro de gravedad: eje delantero en z = +1,25, trasero en z = −1,53 (2,78 m entre ejes).
 // Largo 4,73 m (z de −2,62 a +2,21 con paragolpes), ancho 1,79 m, alto 1,40 m.
@@ -12,14 +15,14 @@ import { r12GaugeTexture, r12Arm, r12Hand } from './r12Model.js';
 // doblan la esquina, techo bajo y largo, baúl largo y chato, faros traseros horizontales anchos,
 // moldura cromada con centro negro a lo largo del costado y paragolpes cromados con tacos negros.
 
-export const FALCON_WHEEL_R = 0.322; // 6.95 × 14
+export const FALCON_WHEEL_R = 0.309; // 175 SR 14 (37,91 km/h cada 1000 rpm en 4ª con el 3,07)
 const ZF = 1.25, ZR = -1.53, ARCH = 0.41, WC = FALCON_WHEEL_R;
 const BW = 1.78; // ancho de carrocería
 const CX = 0.73; // costados de la cabina: arrancan bien adentro, con hombro de chapa (fotos de frente y de atrás: ~80 % del ancho)
 const SX = BW / 2 + 0.01; // cara exterior de los costados
 
 const CHROME = 0xc9ced3, BLACK = 0x18181a, RUBBER = 0x141416, SEAM = 0x2a2a2c;
-const DASH = 0x2a2522, WOOD = 0x6b4a2e, CLOTH = 0x8a6a48, CLOTH_D = 0x6e5439, LINER = 0xcfc5b2;
+const DASH = 0x1e1c1b, WOOD = 0x2c2a29, CLOTH = 0x2a2827, CLOTH_D = 0x1f1d1c, LINER = 0x3a3836; // interior todo negro
 
 function extrude(list, pts, width, hex, { holes = [], bevel = 0, x = 0, steps = 1, warp = null } = {}) {
   const shape = new THREE.Shape(pts.map(([z, y]) => new THREE.Vector2(z, y)));
@@ -167,9 +170,8 @@ export function falconBody(paint) {
   for (const x of [-0.8, 0.8]) slab(p, [TZ - 0.04, 0.94], [-2.52, 0.895], 0.012, 0.012, SEAM, x); // tapa del baúl
   for (const s of [-1, 1]) {
     const x = s * (SX + 0.004);
-    // moldura cromada con centro negro a lo largo del costado (la del De Luxe)
-    part(p, B(0.012, 0.04, 4.55), CHROME, x + s * 0.004, 0.62, -0.2);
-    part(p, B(0.014, 0.018, 4.55), BLACK, x + s * 0.008, 0.62, -0.2);
+    // (sin la moldura cromada del De Luxe: el Sprint va de color liso)
+    part(p, B(0.012, 0.02, 4.55), BLACK, x + s * 0.004, 0.62, -0.2);
     // pliegue de la cintura
     part(p, B(0.01, 0.018, 4.6), shade, x, 0.84, -0.2);
     // juntas de las puertas
@@ -200,8 +202,12 @@ export function falconBody(paint) {
     part(p, B(0.39, 0.105, 0.016), 0x111113, 0, y, z + Math.sign(z) * 0.004);
     for (let k = 0; k < 6; k++) part(p, B(0.03, 0.055, 0.018), 0xe8e8e8, -0.14 + k * 0.056 + (k > 2 ? 0.02 : 0), y, z + Math.sign(z) * 0.006);
   }
-  // Espejo exterior y escape
-  part(p, B(0.02, 0.02, 0.1), CHROME, 0.9, 0.97, 0.42);
+  // Espejos del Sprint en los guardabarros delanteros (lo que más lo distingue de afuera) y escape
+  for (const s of [-1, 1]) {
+    part(p, new THREE.CylinderGeometry(0.008, 0.012, 0.09, 6), CHROME, s * 0.8, 0.93, 1.72);
+    part(p, B(0.11, 0.07, 0.05), CHROME, s * 0.8, 1.0, 1.72);
+    part(p, B(0.1, 0.06, 0.008), 0x6a7880, s * 0.8, 1.0, 1.694);
+  }
   { const g = new THREE.CylinderGeometry(0.028, 0.028, 0.26, 6); g.rotateX(Math.PI / 2); part(p, g, 0x56585c, -0.55, 0.25, -2.5); }
   // ---- Interior
   part(p, B(SX * 2 - 0.18, 0.15, 0.4), DASH, 0, 0.83, 0.36); // tablero
@@ -216,26 +222,32 @@ export function falconBody(paint) {
     part(p, B(0.03, 0.58, 1.62), CLOTH_D, s * (SX - 0.08), 0.6, -0.27); // paneles de puerta (sin asomar por el arco de atrás)
     part(p, B(0.07, 0.05, 0.4), 0x4a3826, s * (SX - 0.12), 0.7, -0.2); // apoyabrazos
   }
-  // banco corrido adelante (de lado a lado) y banco de atrás
-  part(p, B(1.5, 0.13, 0.55), CLOTH, 0, 0.47, -0.62);
-  { const back = B(1.5, 0.6, 0.12); back.rotateX(0.2); part(p, back, CLOTH, 0, 0.8, -0.94); }
-  for (let k = -3; k <= 3; k++) part(p, B(0.012, 0.135, 0.56), CLOTH_D, k * 0.2, 0.472, -0.62); // costuras
+  // butacas adelante (con consola grande al medio) y banco de atrás
+  for (const x of [0.38, -0.38]) {
+    part(p, B(0.52, 0.13, 0.54), CLOTH, x, 0.47, -0.62);
+    const back = B(0.52, 0.66, 0.12); back.rotateX(0.2); part(p, back, CLOTH, x, 0.83, -0.94);
+    for (const dx of [-0.12, 0.12]) part(p, B(0.012, 0.135, 0.55), CLOTH_D, x + dx, 0.472, -0.62); // costuras
+  }
+  part(p, B(0.22, 0.16, 0.7), 0x1a1918, 0, 0.44, -0.3); // consola central (ahí sale la palanca)
+  part(p, B(0.12, 0.012, 0.14), 0x101010, 0.0, 0.525, -0.18); // fuelle de la palanca
+  part(p, B(0.2, 0.12, 0.05), 0x1a1918, 0, 0.72, 0.17); // consolita del tablero: aceite y amperímetro
+  for (const dx of [-0.05, 0.05]) part(p, new THREE.CylinderGeometry(0.03, 0.03, 0.02, 12).rotateX(Math.PI / 2), 0x0e0e0e, dx, 0.72, 0.145);
   part(p, B(1.42, 0.13, 0.52), CLOTH, 0, 0.47, -1.48);
   { const back = B(1.42, 0.55, 0.13); back.rotateX(0.27); part(p, back, CLOTH, 0, 0.77, -1.74); }
-  part(p, B(0.24, 0.05, 0.8), 0x1d1b1a, 0, 0.36, -0.2); // túnel (sin consola: la palanca va en la columna)
   return taper(mergeGeometries(p));
 }
 
-/** Volante grande y finito de dos rayos, con la barra de bocina. Plano XY, eje z adelante. */
+/** Volante deportivo forrado en cuero, de tres rayos de aluminio. Plano XY, eje z adelante. */
 export function falconSteeringWheel() {
-  const p = [], DARK = 0x1a1817, R = 0.2;
-  part(p, new THREE.TorusGeometry(R, 0.013, 5, 24), DARK);
+  const p = [], DARK = 0x1a1817, R = 0.19;
+  part(p, new THREE.TorusGeometry(R, 0.017, 5, 24), DARK);
+  { const g = B(0.026, R - 0.05, 0.012); part(p, g, 0x9aa0a6, 0, -0.025 - (R - 0.05) / 2, 0); } // rayo de abajo
   for (const s of [-1, 1]) {
-    const a = -0.18; // casi horizontales, apenas caídos
+    const a = -0.1;
     const x1 = s * 0.05, y1 = -0.02, x2 = s * (R - 0.004) * Math.cos(a), y2 = (R - 0.004) * Math.sin(a);
     const L = Math.hypot(x2 - x1, y2 - y1), g = B(L, 0.026, 0.014);
     g.rotateZ(Math.atan2(y2 - y1, x2 - x1));
-    part(p, g, DARK, (x1 + x2) / 2, (y1 + y2) / 2, 0);
+    part(p, g, 0x9aa0a6, (x1 + x2) / 2, (y1 + y2) / 2, 0);
   }
   part(p, B(0.11, 0.07, 0.04), 0x242120, 0, -0.025, 0); // maza
   part(p, B(0.03, 0.02, 0.01), 0xb9bec4, 0, -0.025, -0.022); // escudito
@@ -244,30 +256,32 @@ export function falconSteeringWheel() {
   return mergeGeometries(p);
 }
 
-/** Relojes: velocímetro grande al medio y la temperatura al costado (no tiene cuentavueltas). */
+/** Relojes del Sprint: velocímetro y cuentavueltas grandes, la temperatura al medio. */
 export const FALCON_GAUGES = [
-  { kind: 'speed', pos: [0.38, 0.86, 0.138], r: 0.058, min: 0, max: 180, step: 20, minor: 10, label: 'km/h', sweep: 4.2 },
-  { kind: 'temp', pos: [0.25, 0.855, 0.138], r: 0.03, min: 40, max: 130, step: 45, minor: 15, red: 115, sweep: 1.7, marks: [[40, 'C'], [130, 'H']], label: '°C agua' },
+  { kind: 'rpm', pos: [0.465, 0.86, 0.138], r: 0.052, min: 0, max: 6, step: 1, minor: 0.5, red: 5, label: 'x1000 rpm', sweep: 4.2 },
+  { kind: 'speed', pos: [0.295, 0.86, 0.138], r: 0.052, min: 0, max: 200, step: 20, minor: 10, label: 'km/h', sweep: 4.2 },
+  { kind: 'temp', pos: [0.38, 0.835, 0.138], r: 0.022, min: 40, max: 130, step: 45, minor: 15, red: 115, sweep: 1.7, marks: [[40, 'C'], [130, 'H']], label: '°C agua' },
 ];
 export const FALCON_GAUGE_TILT = 0.15;
 export const FALCON_TELLTALES = [['turnL', 0x3cff4a], ['high', 0x3a6bff], ['oil', 0xff2a1a], ['batt', 0xff2a1a], ['temp', 0xff2a1a], ['hand', 0xff2a1a], ['turnR', 0x3cff4a]];
 export const FALCON_TELL_POS = { x0: 0.53, dx: -0.02, y: 0.835, z: 0.14, size: 0.011 };
 export const falconGaugeTexture = r12GaugeTexture;
 
-/**
- * Palanca de cambios en la columna, a la derecha del volante: sale hacia la derecha del piloto con
- * un pomo en la punta. Se tira hacia el piloto o se empuja hacia el tablero (plano) y se sube o
- * baja (marcha). Origen = el pie, en la columna.
- */
+/** Palanca de cuatro al piso en la consola (la del Sprint). Origen = el pie. */
 export function falconGearLever() {
+  const p = [];
+  part(p, new THREE.CylinderGeometry(0.009, 0.011, 0.3, 6).translate(0, 0.15, 0), 0x2a2a2c);
+  part(p, new THREE.SphereGeometry(0.028, 8, 6).translate(0, 0.31, 0), 0x141416);
+  return mergeGeometries(p);
+}
+export const FALCON_LEVER_BASE = [0.0, 0.52, -0.18];
+/** Palanca de columna de tres (la usa la C-10). Origen = el pie, en la columna. */
+export function columnGearLever() {
   const p = [];
   part(p, new THREE.CylinderGeometry(0.007, 0.009, 0.24, 6).rotateZ(Math.PI / 2).translate(-0.12, 0, 0), 0xb9bec4);
   part(p, new THREE.SphereGeometry(0.02, 8, 6).translate(-0.245, 0, 0), 0x141416);
   return mergeGeometries(p);
 }
-export const FALCON_LEVER_BASE = [0.32, 0.84, 0.02];
-// "Tres en la columna": R arriba y 1ª abajo tirando hacia el piloto; 2ª arriba y 3ª abajo empujando
-export const FALCON_LEVER_POS = { '-1': [-0.12, 0.22], 0: [0, 0], 1: [-0.12, -0.22], 2: [0.12, 0.22], 3: [0.12, -0.22] };
 export const falconArm = r12Arm, falconHand = r12Hand;
 export const FALCON_WHEEL_HUB = [0.38, 0.87, -0.04], FALCON_COLUMN_TILT = 0.45;
 
@@ -297,18 +311,21 @@ export function falconLights() {
   return { head: mergeGeometries(head), tail: mergeGeometries(tail), rev: mergeGeometries(rev), amberL: mergeGeometries(amberL), amberR: mergeGeometries(amberR) };
 }
 
-/** Rueda 6.95 × 14 con llanta cromada de centro gris oscuro y el cono de acero (la del De Luxe). Eje = x. */
+/** Rueda 175 SR 14 con la llanta deportiva cromada del Sprint (14 × 5 JJ, cinco ventanas). Eje = x. */
 export function falconWheel() {
   const p = [];
   const R = FALCON_WHEEL_R, w = 0.085;
   const prof = [[0.18, -w], [0.25, -w - 0.006], [0.29, -w + 0.02], [R, -0.034], [R, 0.034], [0.29, w - 0.02], [0.25, w + 0.006], [0.18, w]]
     .map(([r, y]) => new THREE.Vector2(r, y));
   part(p, new THREE.LatheGeometry(prof, 16), 0x1c1c1e);
-  part(p, new THREE.CylinderGeometry(0.18, 0.18, 0.15, 14), 0x3c3e42); // centro gris oscuro
+  part(p, new THREE.CylinderGeometry(0.18, 0.18, 0.15, 14), CHROME); // llanta cromada
   for (const s of [-1, 1]) {
-    part(p, new THREE.CylinderGeometry(0.18, 0.18, 0.02, 14), CHROME, 0, s * 0.072, 0); // aro cromado
-    part(p, new THREE.CylinderGeometry(0.15, 0.15, 0.022, 14), 0x3c3e42, 0, s * 0.074, 0);
-    part(p, new THREE.CylinderGeometry(0.02, 0.05, 0.05, 8), 0xc9ced3, 0, s * 0.095, 0); // cono
+    for (let k = 0; k < 5; k++) { // cinco ventanas
+      const g = new THREE.CylinderGeometry(0.035, 0.035, 0.022, 8);
+      g.translate(Math.cos((k / 5) * Math.PI * 2 + 0.6) * 0.125, s * 0.074, Math.sin((k / 5) * Math.PI * 2 + 0.6) * 0.125);
+      part(p, g, 0x1a1a1c);
+    }
+    part(p, new THREE.CylinderGeometry(0.045, 0.045, 0.03, 10), 0x2a2a2c, 0, s * 0.082, 0); // centro
     for (let k = 0; k < 5; k++) { // tuercas cromadas (para que se note que gira)
       const g = new THREE.CylinderGeometry(0.012, 0.012, 0.02, 6);
       g.translate(Math.cos((k / 5) * Math.PI * 2) * 0.08, s * 0.084, Math.sin((k / 5) * Math.PI * 2) * 0.08);

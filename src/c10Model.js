@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { part, B } from './geom.js';
 import { r12GaugeTexture, r12Arm, r12Hand } from './r12Model.js';
-import { falconGearLever } from './falconModel.js';
+import { columnGearLever } from './falconModel.js';
 
 // Chevrolet C-10 argentina de 1966 (General Motors Argentina, San Martín), low-poly, a escala real.
 // Coordenadas del auto: +z adelante, +x izquierda (lado del piloto), y arriba; el origen es el piso
@@ -183,7 +183,7 @@ export const C10_GAUGE_TILT = 0.12;
 export const C10_TELLTALES = [['turnL', 0x3cff4a], ['high', 0x3a6bff], ['oil', 0xff2a1a], ['batt', 0xff2a1a], ['temp', 0xff2a1a], ['hand', 0xff2a1a], ['turnR', 0x3cff4a]];
 export const C10_TELL_POS = { x0: 0.3, dx: -0.02, y: 1.25, z: 0.29, size: 0.011 };
 export const c10GaugeTexture = r12GaugeTexture;
-export const c10GearLever = falconGearLever; // "tres en la columna"
+export const c10GearLever = columnGearLever; // "tres en la columna"
 export const C10_LEVER_BASE = [0.34, 1.17, 0.12];
 export const C10_LEVER_POS = { '-1': [-0.12, 0.22], 0: [0, 0], 1: [-0.12, -0.22], 2: [0.12, 0.22], 3: [0.12, -0.22] };
 export const c10Arm = r12Arm, c10Hand = r12Hand;

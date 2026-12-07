@@ -17,6 +17,8 @@ export const AUX = {
   c3cv: { label: 'dos antinieblas Marchal amarillos sobre el paragolpes', shape: 'round', r: 0.06, depth: 0.08, beam: 'fog', cd: 30000, color: 0xffd27a, lamps: [[0.2, 0.52, 1.79], [-0.2, 0.52, 1.79]] },
   // Falcon del Turismo Carretera: dos Hella grandes redondos en el paragolpes
   falcon: { label: 'dos Hella redondos grandes sobre el paragolpes, como en el TC', shape: 'round', r: 0.1, depth: 0.11, beam: 'drive', cd: 200000, lamps: [[0.36, 0.43, 2.32], [-0.36, 0.43, 2.32]] },
+  // Torino de la Marathon de la Route y del TC: dos redondos grandes sobre el paragolpes (además de los de iodo de fábrica)
+  torino: { label: 'dos Marchal redondos grandes sobre el paragolpes, como en Nürburgring', shape: 'round', r: 0.095, depth: 0.11, beam: 'drive', cd: 210000, lamps: [[0.3, 0.55, 2.24], [-0.3, 0.55, 2.24]] },
   // Niva de expedición y del Dakar: barra en el portaequipaje del techo con cuatro redondos
   niva: { label: 'cuatro redondos en una barra sobre el techo, como los Niva del Dakar', shape: 'round', r: 0.08, depth: 0.1, beam: 'flood', cd: 140000, bar: true, lamps: [[0.18, 1.74, 0.12], [0.5, 1.74, 0.12], [-0.18, 1.74, 0.12], [-0.5, 1.74, 0.12]] },
   // C-10 de campo: dos faros rectangulares de trabajo arriba de la cabina

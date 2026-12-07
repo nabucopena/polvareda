@@ -12,6 +12,7 @@ import * as FA from './falconModel.js';
 import * as NV from './nivaModel.js';
 import * as CD from './c10Model.js';
 import * as DG from './d1500Model.js';
+import * as TO from './torinoModel.js';
 
 const clampN = (v, a, b) => Math.min(b, Math.max(a, v));
 // Halos de luces por modelo: [x, y, z] (x + = izquierda). Los giros van por lado.
@@ -44,6 +45,10 @@ const GLOWS = {
   falcon: {
     head: mirrorX([[0.715, 0.6, 2.2]]), tail: mirrorX([[0.71, 0.68, -2.63]]), rev: [[-0.43, 0.68, -2.63]],
     amberL: [[0.86, 0.6, 2.18], [0.51, 0.68, -2.63], [0.9, 0.6, 2.05]], amberR: [[-0.86, 0.6, 2.18], [-0.51, 0.68, -2.63], [-0.9, 0.6, 2.05]],
+  },
+  torino: {
+    head: mirrorX([[0.53, 0.63, 2.18], [0.72, 0.63, 2.18]]), tail: mirrorX([[0.67, 0.675, -2.6]]), rev: mirrorX([[0.37, 0.675, -2.6]]),
+    amberL: [[0.71, 0.425, 2.17], [0.45, 0.675, -2.6], [0.89, 0.6, 1.98]], amberR: [[-0.71, 0.425, 2.17], [-0.45, 0.675, -2.6], [-0.89, 0.6, 1.98]],
   },
   truck: {
     head: mirrorX([[0.72, 1.22, 2.73]]), tail: mirrorX([[0.82, 1.3, -2.69]]), rev: [[0, 1.3, -2.69]],
@@ -87,6 +92,11 @@ export const FALCON_MIRRORS = [
   { name: 'inner', pos: [0, 1.29, -0.02], size: [0.22, 0.06], aim: [0, 1.32, -3.2], straight: true },
   { name: 'side', pos: [0.95, 1.0, 0.42], size: [0.13, 0.085], aim: [1.7, 1.05, -12], chrome: true },
 ];
+export const TORINO_WINDSHIELD = { bottom: [0.55, 0.885], top: [0.05, 1.3], width: 1.3, wipers: [[0.02, 0.55], [-0.64, 0.52]], sweep: 1.72 };
+export const TORINO_MIRRORS = [
+  { name: 'inner', pos: [0, 1.255, 0.0], size: [0.22, 0.06], aim: [0, 1.25, -3.2], straight: true },
+  { name: 'side', pos: [0.93, 0.98, 0.4], size: [0.13, 0.085], aim: [1.7, 1.0, -12], chrome: true },
+];
 // Lo propio de cada auto con ficha real (carrocería, interior, tablero, vidrios, espejos).
 const KITS = {
   r12: {
@@ -129,10 +139,17 @@ const KITS = {
     windshield: NIVA_WINDSHIELD, mirrors: NIVA_MIRRORS,
     blobShift: 0.1, dashGlow: 0xffb070, needle: 0xffffff,
   },
+  torino: {
+    body: TO.torinoBody, glass: TO.torinoGlass, lights: TO.torinoLights, wheel: TO.torinoWheel, sw: TO.torinoSteeringWheel, hub: TO.TORINO_WHEEL_HUB, colTilt: TO.TORINO_COLUMN_TILT,
+    gauges: TO.TORINO_GAUGES, gaugeTilt: TO.TORINO_GAUGE_TILT, tells: TO.TORINO_TELLTALES, tellPos: TO.TORINO_TELL_POS, gaugeTex: TO.torinoGaugeTexture,
+    lever: TO.torinoGearLever, leverBase: TO.TORINO_LEVER_BASE, arm: TO.torinoArm, hand: TO.torinoHand,
+    windshield: TORINO_WINDSHIELD, mirrors: TORINO_MIRRORS,
+    blobShift: 0.15, dashGlow: 0xffc890, needle: 0xffffff,
+  },
   falcon: {
     body: FA.falconBody, glass: FA.falconGlass, lights: FA.falconLights, wheel: FA.falconWheel, sw: FA.falconSteeringWheel, hub: FA.FALCON_WHEEL_HUB, colTilt: FA.FALCON_COLUMN_TILT,
     gauges: FA.FALCON_GAUGES, gaugeTilt: FA.FALCON_GAUGE_TILT, tells: FA.FALCON_TELLTALES, tellPos: FA.FALCON_TELL_POS, gaugeTex: FA.falconGaugeTexture,
-    lever: FA.falconGearLever, leverBase: FA.FALCON_LEVER_BASE, leverPos: FA.FALCON_LEVER_POS, columnLever: true, arm: FA.falconArm, hand: FA.falconHand,
+    lever: FA.falconGearLever, leverBase: FA.FALCON_LEVER_BASE, arm: FA.falconArm, hand: FA.falconHand,
     windshield: FALCON_WINDSHIELD, mirrors: FALCON_MIRRORS,
     blobShift: 0.2, dashGlow: 0x9fd4a8, needle: 0xff7a2a,
   },
@@ -426,7 +443,9 @@ const MODELS = {
     dent: { f0: 1.35, fl: 0.7, r0: -2.1, rl: 0.8, s0: 0.35, sl: 0.6, k: 0.55 }, decal: [0.905, 0.9, -0.1, 0.36] },
   niva: { wheelR: 0.335, halfW: 0.84, top: 1.64, roof: 1.64, pushY: 1.6, wheelMin: -0.26, wheelMax: 0.2, blob: [1.9, 4.0],
     dent: { f0: 0.95, fl: 0.8, r0: -1.35, rl: 0.7, s0: 0.3, sl: 0.55, k: 0.5 }, decal: [0.855, 0.76, -0.05, 0.34] },
-  falcon: { wheelR: 0.322, halfW: 0.9, top: 1.4, roof: 1.4, pushY: 1.38, wheelMin: -0.24, wheelMax: 0.17, blob: [2.15, 5.2],
+  torino: { wheelR: 0.326, halfW: 0.89, top: 1.38, roof: 1.36, pushY: 1.34, wheelMin: -0.24, wheelMax: 0.17, blob: [2.15, 5.2],
+    dent: { f0: 1.2, fl: 0.95, r0: -1.6, rl: 0.97, s0: 0.3, sl: 0.55, k: 0.55 }, decal: [0.9, 0.7, -0.35, 0.36] },
+  falcon: { wheelR: 0.309, halfW: 0.9, top: 1.4, roof: 1.4, pushY: 1.38, wheelMin: -0.24, wheelMax: 0.17, blob: [2.15, 5.2],
     dent: { f0: 1.2, fl: 1.0, r0: -1.6, rl: 1.03, s0: 0.3, sl: 0.55, k: 0.55 }, decal: [0.915, 0.66, -0.25, 0.36] },
   // 3CV: suspensión de recorrido larguísimo (las ruedas cuelgan mucho al levantarse)
   c3cv: { wheelR: 0.29, halfW: 0.74, top: 1.6, roof: 1.58, pushY: 1.55, wheelMin: -0.3, wheelMax: 0.2, blob: [1.85, 4.3],
