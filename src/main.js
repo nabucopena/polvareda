@@ -51,6 +51,7 @@ scene.add(sun, sun.target);
 
 // ---------- Noche: estrellas, luna y faros ----------
 let night = false;
+let fogOn = true; // niebla y nubes: la preferencia propia; en una sala, la que eligió el anfitrión
 const stars = (() => {
   const N = 1800, pos = new Float32Array(N * 3);
   for (let i = 0; i < N; i++) {
@@ -528,7 +529,7 @@ function weatherAt(t) {
   for (const e of weatherPlan) {
     const k = smoothstep(e.t0, e.t0 + e.ramp, t) * (1 - smoothstep(e.t0 + e.ramp + e.hold, e.t0 + 2 * e.ramp + e.hold, t));
     out[e.kind] = Math.max(out[e.kind], e.amount * k);
-    if (!e.told && t > e.t0 + 3 && (e.kind !== 'fog' || prefs.fog)) { e.told = true; toast({ rain: 'Empieza a lloviznar: el camino se pone resbaloso', fog: 'Entra niebla', wind: 'Se levanta viento' }[e.kind]); }
+    if (!e.told && t > e.t0 + 3 && (e.kind !== 'fog' || fogOn)) { e.told = true; toast({ rain: 'Empieza a lloviznar: el camino se pone resbaloso', fog: 'Entra niebla', wind: 'Se levanta viento' }[e.kind]); }
   }
   return out;
 }
@@ -572,6 +573,7 @@ async function startSolo() {
   mode = 'solo';
   sim.damageOn = prefs.damage;
   setNight(prefs.night);
+  fogOn = prefs.fog;
   setMyCar(prefs.color);
   prepareRace(0, 1);
   show(null);
@@ -587,6 +589,7 @@ function goMenu(err = '', startup = false) {
   netPanel.on = false; netPanel.el.hidden = true;
   queueMicrotask(renderHelp);
   if (night !== prefs.night) setNight(prefs.night); // si venía de una sala de noche
+  fogOn = prefs.fog;
   if (!view) setMyCar(prefs.color);
   if (W) prepareRace(0, 1, 'menu');
   if (!startup) {
@@ -613,10 +616,11 @@ function wireSession(s) {
     prepareRace(freeSlot(), 8, 'free');
     renderLobby();
   };
-  s.onStart = async (order, trackId, goAt, damageOn, nightOn) => {
+  s.onStart = async (order, trackId, goAt, damageOn, nightOn, fogOnHost) => {
     if (!W || W.id !== trackId) await loadWorld(trackId);
     sim.damageOn = damageOn !== false;
     setNight(nightOn);
+    fogOn = fogOnHost !== false;
     const slot = Math.max(0, order.indexOf(s.selfId));
     prepareRace(slot, order.length, 'countdown', goAt);
     order.forEach((id, k) => {
@@ -642,9 +646,10 @@ function wireSession(s) {
 async function createRoom() {
   setBusy(true, 'Creando sala…');
   await transportReady;
-  const s = new Session({ isHost: true, name: prefs.name, color: prefs.color, car: prefs.car, track: prefs.track, damage: prefs.damage, night: prefs.night });
+  const s = new Session({ isHost: true, name: prefs.name, color: prefs.color, car: prefs.car, track: prefs.track, damage: prefs.damage, night: prefs.night, fog: prefs.fog });
   sim.damageOn = prefs.damage;
   setNight(prefs.night);
+  fogOn = prefs.fog;
   wireSession(s);
   try {
     await s.host();
@@ -704,8 +709,17 @@ const prefs = {
   bot: localStorage.getItem('polvareda.bot') === '1',
   fog: localStorage.getItem('polvareda.fog') !== '0', // niebla y nubes (opcional: es lo que más pesa)
 };
-$('optFog').checked = prefs.fog;
-$('optFog').onchange = () => { prefs.fog = $('optFog').checked; localStorage.setItem('polvareda.fog', prefs.fog ? '1' : '0'); };
+fogOn = prefs.fog;
+for (const id of ['optFog', 'lobbyFog']) {
+  $(id).checked = prefs.fog;
+  $(id).onchange = () => {
+    prefs.fog = $(id).checked;
+    localStorage.setItem('polvareda.fog', prefs.fog ? '1' : '0');
+    for (const o of ['optFog', 'lobbyFog']) $(o).checked = prefs.fog;
+    if (session?.isHost) session.fog = prefs.fog; // vale desde la próxima largada
+    if (mode !== 'mp') fogOn = prefs.fog;
+  };
+}
 night = prefs.night;
 sim.lights = night ? 2 : 0;
 for (const id of ['optNight', 'lobbyNight']) {
@@ -979,6 +993,7 @@ function renderLobby() {
   $('lobbyTrack').disabled = !session.isHost;
   $('lobbyDamage').disabled = !session.isHost;
   $('lobbyNight').disabled = !session.isHost;
+  $('lobbyFog').disabled = !session.isHost;
   $('lobbyVisibleRow').hidden = !session.isHost || transport.kind !== 'relay' || LOCAL_TEST;
   if (session.isHost) $('lobbyVisible').checked = session.visible;
   if (session.isHost) $('lobbyDamage').checked = session.damage;
@@ -1201,17 +1216,17 @@ function updateWeather(dt, now) {
     const n = W.track.n, f = clamp(race.lastT / (n - 1), 0, 1), b = 150 / W.track.length;
     for (const [f0, f1, w] of Wz) {
       const k = smoothstep(f0 - b, f0 + b, f) * (1 - smoothstep(f1 - b, f1 + b, f));
-      if (prefs.fog) fog = Math.max(fog, (w.fog || 0) * k);
+      if (fogOn) fog = Math.max(fog, (w.fog || 0) * k);
       rn = Math.max(rn, (w.rain || 0) * k); wind = Math.max(wind, (w.wind || 0) * k);
     }
   }
   // niebla de altura: una capa de nubes sobre las zonas altas (heightFog.js). Se ve desde abajo
   // y, adentro, es espesa; acá sólo se calcula cuánta nube rodea a la cámara (cielo, luces).
   // (sin niebla: ni nubes de altura ni bancos; la lluvia y el viento siguen)
-  const FA = prefs.fog ? W?.fogAlt : null;
+  const FA = fogOn ? W?.fogAlt : null;
   HF.a.value.set(FA ? FA.from : 0, FA ? FA.full - FA.from : 1, FA ? 0.11 * FA.max : 0, FA ? 1 : 0); // bancos sueltos, más espesos adentro
   HF.t.value = now / 1000;
-  const FM = prefs.fog ? W?.fogMid : null;
+  const FM = fogOn ? W?.fogMid : null;
   HF.m.value.set(FM ? FM.lo : 0, FM ? FM.hi : 0, FM ? FM.edge : 1, FM && FA ? 0.11 * FM.max : 0);
   HF.color.value.copy(_fogGray);
   let inCloud = 0;
@@ -1221,7 +1236,7 @@ function updateWeather(dt, now) {
   // clima que cambia en la etapa (ver planWeather)
   if (mode !== 'menu' && race.state === 'racing') {
     const dyn = weatherAt(race.time);
-    if (prefs.fog) fog = Math.max(fog, dyn.fog);
+    if (fogOn) fog = Math.max(fog, dyn.fog);
     rn = Math.max(rn, dyn.rain); wind = Math.max(wind, dyn.wind);
   }
   const a = 1 - Math.exp(-2 * dt);
@@ -1289,7 +1304,7 @@ const _fogGray = new THREE.Color(0xc5ccd1), _skyGray = new THREE.Color(0x9aa3aa)
 /** Neblina en la parte baja de la quebrada (Cuesta del Obispo). */
 function updateAtmosphere() {
   const mist = W?.theme.mist;
-  if (!mist || !prefs.fog) return;
+  if (!mist || !fogOn) return;
   const t = smoothstep(mist.belowY + 80, mist.belowY - 150, camera.position.y);
   scene.fog.far = baseFogFar * (1 - 0.35 * t);
   scene.fog.color.copy(themeBase.fogColor).lerp(themeBase.mistColor, t * 0.5);
@@ -2205,4 +2220,4 @@ loadWorld(prefs.track).then(() => goMenu('', true));
 requestAnimationFrame(frame);
 
 // Acceso de depuración (sólo en desarrollo, no se incluye en el build final).
-if (import.meta.env.DEV) window.__game = { THREE, HF, cloud, pace, renderer, scene, camera, sky, sim, race, remotes, get W() { return W; }, get session() { return session; }, get view() { return view; }, get wiperMode() { return wiperMode; }, get weatherPlan() { return weatherPlan; }, get bot() { return bot; }, crowd, startReplay, recorder, replay, animals };
+if (import.meta.env.DEV) window.__game = { THREE, HF, cloud, pace, renderer, scene, camera, sky, sim, race, remotes, get W() { return W; }, get session() { return session; }, get fogOn() { return fogOn; }, get view() { return view; }, get wiperMode() { return wiperMode; }, get weatherPlan() { return weatherPlan; }, get bot() { return bot; }, crowd, startReplay, recorder, replay, animals };

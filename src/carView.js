@@ -94,7 +94,7 @@ export const FALCON_MIRRORS = [
 ];
 export const TORINO_WINDSHIELD = { bottom: [0.55, 0.885], top: [0.05, 1.3], width: 1.3, wipers: [[0.02, 0.55], [-0.64, 0.52]], sweep: 1.72 };
 export const TORINO_MIRRORS = [
-  { name: 'inner', pos: [0, 1.255, 0.0], size: [0.22, 0.06], aim: [0, 1.25, -3.2], straight: true },
+  { name: 'inner', pos: [0, 1.255, 0.0], size: [0.22, 0.06], aim: [0, 1.0, -3.2], straight: true }, // mira por la luneta inclinada
   { name: 'side', pos: [0.93, 0.98, 0.4], size: [0.13, 0.085], aim: [1.7, 1.0, -12], chrome: true },
 ];
 // Lo propio de cada auto con ficha real (carrocería, interior, tablero, vidrios, espejos).

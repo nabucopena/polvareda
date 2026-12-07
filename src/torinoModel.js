@@ -128,7 +128,9 @@ export function torinoBody(paint) {
   for (const s of [-1, 1]) part(p, B(SX - CX + 0.02, 0.025, 1.58), paint, (s * (SX + CX)) / 2, 0.86, -0.21); // hombro sobre la puerta
   slab(p, [0.05, 1.31], [-0.9, 1.35], CX * 2 + 0.01, 0.04, paint); // techo
   slab(p, [-0.88, 1.35], [-1.13, 1.325], CX * 2 + 0.01, 0.04, paint);
-  slab(p, [-1.1, 1.33], [-1.56, 1.08], CX * 2 + 0.01, 0.035, paint); // caída hacia la luneta (los parantes anchos)
+  // parantes de atrás anchos a los costados de la luneta (la luneta queda al medio, a la vista)
+  for (const sx of [-1, 1]) slab(p, [-1.1, 1.33], [TZ + 0.02, 0.9], 0.07, 0.035, paint, sx * (CX - 0.025));
+  slab(p, [-1.1, 1.333], [-1.16, 1.31], CX * 2 + 0.01, 0.03, paint); // borde del techo sobre la luneta
   // ---- Detalles de chapa
   for (const x of [-0.8, 0.8]) slab(p, [0.62, 0.874], [2.05, 0.8], 0.012, 0.012, SEAM, x); // juntas del capó
   slab(p, [0.59, 0.88], [0.69, 0.875], 1.38, 0.016, BLACK); // rejilla al pie del parabrisas

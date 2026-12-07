@@ -54,11 +54,12 @@ const AWAY_MS = 25000; // cuánto se le guarda el lugar a un jugador que se desc
  *                    ping/pong (reloj) · sig (señalización de la malla) · lk (enlaces directos abiertos) · an (animal)
  */
 export class Session {
-  constructor({ isHost, name, color, car = 'truck', track = 'desierto', damage = true, night = false }) {
+  constructor({ isHost, name, color, car = 'truck', track = 'desierto', damage = true, night = false, fog = true }) {
     this.myCar = okCar(car);
     this.track = track;
     this.damage = damage; // opción "daño por golpes" (la decide el anfitrión)
     this.night = night; // de noche (lo decide el anfitrión)
+    this.fog = fog; // niebla y nubes (lo decide el anfitrión)
     this.visible = true; // la sala aparece en la lista de salas abiertas del servidor
     this.isHost = isHost;
     this.myName = cleanName(name);
@@ -226,9 +227,9 @@ export class Session {
     this.hostOrder = null;
     // semilla común de la carrera (clima, animales): la misma para todos
     this.raceSeed = Math.floor(Math.random() * 4294967296);
-    this.net.broadcast({ t: 'start', order, track: this.track, at, damage: this.damage, night: this.night, seed: this.raceSeed });
+    this.net.broadcast({ t: 'start', order, track: this.track, at, damage: this.damage, night: this.night, fog: this.fog, seed: this.raceSeed });
     this.broadcastLobby();
-    this.onStart?.(order, this.track, at - this.offset, this.damage, this.night);
+    this.onStart?.(order, this.track, at - this.offset, this.damage, this.night, this.fog);
   }
 
   /** Sólo el anfitrión: cambiar de pista (los invitados la cargan solos). */
@@ -387,9 +388,10 @@ export class Session {
       this.raceSeed = Number.isFinite(m.seed) ? m.seed >>> 0 : Math.floor((m.at || 0) / 1000);
       this.damage = m.damage !== false; // por si después me toca ser el anfitrión
       this.night = m.night === true;
+      this.fog = m.fog !== false; // un anfitrión con la versión vieja no la manda: con niebla
       this.hostOrder = null;
       const at = Number.isFinite(m.at) ? m.at - this.offset : performance.now() + 4000; // a mi reloj
-      this.onStart?.(m.order, this.track, at, this.damage, this.night);
+      this.onStart?.(m.order, this.track, at, this.damage, this.night, this.fog);
     } else if (m.t === 's' && typeof m.id === 'string') {
       this.gotState(m.id, m);
     } else if (m.t === 'sig' && typeof m.from === 'string') {
