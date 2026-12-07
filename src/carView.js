@@ -13,6 +13,8 @@ import * as NV from './nivaModel.js';
 import * as CD from './c10Model.js';
 import * as DG from './d1500Model.js';
 import * as TO from './torinoModel.js';
+import * as BU from './busModel.js';
+import * as UM from './unimogModel.js';
 
 const clampN = (v, a, b) => Math.min(b, Math.max(a, v));
 // Halos de luces por modelo: [x, y, z] (x + = izquierda). Los giros van por lado.
@@ -45,6 +47,14 @@ const GLOWS = {
   falcon: {
     head: mirrorX([[0.715, 0.6, 2.2]]), tail: mirrorX([[0.71, 0.68, -2.63]]), rev: [[-0.43, 0.68, -2.63]],
     amberL: [[0.86, 0.6, 2.18], [0.51, 0.68, -2.63], [0.9, 0.6, 2.05]], amberR: [[-0.86, 0.6, 2.18], [-0.51, 0.68, -2.63], [-0.9, 0.6, 2.05]],
+  },
+  unimog: {
+    head: mirrorX([[0.83, 1.11, 1.77]]), tail: mirrorX([[0.78, 0.98, -2.36]]), rev: [[-0.48, 0.98, -2.36]],
+    amberL: [[0.83, 1.28, 1.64], [0.62, 0.98, -2.36]], amberR: [[-0.83, 1.28, 1.64], [-0.62, 0.98, -2.36]],
+  },
+  bus: {
+    head: mirrorX([[0.88, 0.86, 4.8], [0.62, 0.86, 4.8]]), tail: mirrorX([[1.05, 1.07, -3.9]]), rev: mirrorX([[0.82, 0.78, -3.9]]),
+    amberL: [[1.08, 0.86, 4.79], [1.05, 0.82, -3.9], [1.27, 0.98, 4.32]], amberR: [[-1.08, 0.86, 4.79], [-1.05, 0.82, -3.9], [-1.27, 0.98, 4.32]],
   },
   torino: {
     head: mirrorX([[0.53, 0.63, 2.18], [0.72, 0.63, 2.18]]), tail: mirrorX([[0.67, 0.675, -2.6]]), rev: mirrorX([[0.37, 0.675, -2.6]]),
@@ -97,6 +107,16 @@ export const TORINO_MIRRORS = [
   { name: 'inner', pos: [0, 1.255, 0.0], size: [0.22, 0.06], aim: [0, 1.0, -3.2], straight: true }, // mira por la luneta inclinada
   { name: 'side', pos: [0.93, 0.98, 0.4], size: [0.13, 0.085], aim: [1.7, 1.0, -12], chrome: true },
 ];
+export const UNIMOG_WINDSHIELD = { bottom: [0.75, 1.64], top: [0.75, 2.16], width: 1.76, wipers: [[0.45, 0.45], [-0.45, 0.45]], sweep: 1.72 };
+export const UNIMOG_MIRRORS = [
+  { name: 'side', pos: [1.18, 1.85, 0.69], size: [0.14, 0.2], aim: [2.0, 1.6, -12], chrome: false },
+  { name: 'right', pos: [-1.18, 1.85, 0.69], size: [0.14, 0.2], aim: [-2.0, 1.6, -12], chrome: false },
+];
+export const BUS_WINDSHIELD = { bottom: [4.775, 1.38], top: [4.765, 2.38], width: 2.2, wipers: [[0.55, 0.85], [-0.55, 0.85]], sweep: 1.72 };
+export const BUS_MIRRORS = [ // espejos grandes de brazo largo, uno de cada lado
+  { name: 'side', pos: [1.54, 1.9, 4.64], size: [0.2, 0.32], aim: [2.6, 1.6, -14], chrome: true },
+  { name: 'right', pos: [-1.54, 1.9, 4.64], size: [0.2, 0.32], aim: [-2.6, 1.6, -14], chrome: true },
+];
 // Lo propio de cada auto con ficha real (carrocería, interior, tablero, vidrios, espejos).
 const KITS = {
   r12: {
@@ -138,6 +158,20 @@ const KITS = {
     lever: NV.nivaGearLever, leverBase: NV.NIVA_LEVER_BASE, arm: NV.nivaArm, hand: NV.nivaHand,
     windshield: NIVA_WINDSHIELD, mirrors: NIVA_MIRRORS,
     blobShift: 0.1, dashGlow: 0xffb070, needle: 0xffffff,
+  },
+  unimog: {
+    body: UM.unimogBody, glass: UM.unimogGlass, lights: UM.unimogLights, wheel: UM.unimogWheel, sw: UM.unimogSteeringWheel, hub: UM.UNIMOG_WHEEL_HUB, colTilt: UM.UNIMOG_COLUMN_TILT,
+    gauges: UM.UNIMOG_GAUGES, gaugeTilt: UM.UNIMOG_GAUGE_TILT, tells: UM.UNIMOG_TELLTALES, tellPos: UM.UNIMOG_TELL_POS, gaugeTex: UM.unimogGaugeTexture,
+    lever: UM.unimogGearLever, leverBase: UM.UNIMOG_LEVER_BASE, leverPos: UM.UNIMOG_LEVER_POS, arm: UM.unimogArm, hand: UM.unimogHand,
+    windshield: UNIMOG_WINDSHIELD, mirrors: UNIMOG_MIRRORS,
+    blobShift: 0, dashGlow: 0xb8e0c8, needle: 0xffffff,
+  },
+  bus: {
+    body: BU.busBody, glass: BU.busGlass, lights: BU.busLights, wheel: BU.busWheel, wheelRear: BU.busWheelRear, sw: BU.busSteeringWheel, hub: BU.BUS_WHEEL_HUB, colTilt: BU.BUS_COLUMN_TILT,
+    gauges: BU.BUS_GAUGES, gaugeTilt: BU.BUS_GAUGE_TILT, tells: BU.BUS_TELLTALES, tellPos: BU.BUS_TELL_POS, gaugeTex: BU.busGaugeTexture,
+    lever: BU.busGearLever, leverBase: BU.BUS_LEVER_BASE, leverPos: BU.BUS_LEVER_POS, arm: BU.busArm, hand: BU.busHand,
+    windshield: BUS_WINDSHIELD, mirrors: BUS_MIRRORS,
+    blobShift: -0.5, dashGlow: 0xb8e0c8, needle: 0xffffff,
   },
   torino: {
     body: TO.torinoBody, glass: TO.torinoGlass, lights: TO.torinoLights, wheel: TO.torinoWheel, sw: TO.torinoSteeringWheel, hub: TO.TORINO_WHEEL_HUB, colTilt: TO.TORINO_COLUMN_TILT,
@@ -443,6 +477,10 @@ const MODELS = {
     dent: { f0: 1.35, fl: 0.7, r0: -2.1, rl: 0.8, s0: 0.35, sl: 0.6, k: 0.55 }, decal: [0.905, 0.9, -0.1, 0.36] },
   niva: { wheelR: 0.335, halfW: 0.84, top: 1.64, roof: 1.64, pushY: 1.6, wheelMin: -0.26, wheelMax: 0.2, blob: [1.9, 4.0],
     dent: { f0: 0.95, fl: 0.8, r0: -1.35, rl: 0.7, s0: 0.3, sl: 0.55, k: 0.5 }, decal: [0.855, 0.76, -0.05, 0.34] },
+  unimog: { wheelR: 0.48, halfW: 1.07, top: 2.3, roof: 2.28, pushY: 2.1, wheelMin: -0.3, wheelMax: 0.22, blob: [2.3, 4.4], portal: 0.2,
+    dent: { f0: 1.3, fl: 0.6, r0: -1.9, rl: 0.4, s0: 0.5, sl: 0.6, k: 0.5 }, decal: [0.995, 1.36, 0.17, 0.36] },
+  bus: { wheelR: 0.49, halfW: 1.24, top: 2.9, roof: 2.86, pushY: 2.7, wheelMin: -0.2, wheelMax: 0.14, blob: [2.9, 9.2],
+    dent: { f0: 3.2, fl: 1.6, r0: -2.6, rl: 1.3, s0: 0.5, sl: 0.8, k: 0.6 }, decal: [1.268, 0.72, 0.9, 0.42] },
   torino: { wheelR: 0.326, halfW: 0.89, top: 1.38, roof: 1.36, pushY: 1.34, wheelMin: -0.24, wheelMax: 0.17, blob: [2.15, 5.2],
     dent: { f0: 1.2, fl: 0.95, r0: -1.6, rl: 0.97, s0: 0.3, sl: 0.55, k: 0.55 }, decal: [0.9, 0.7, -0.35, 0.36] },
   falcon: { wheelR: 0.309, halfW: 0.9, top: 1.4, roof: 1.4, pushY: 1.38, wheelMin: -0.24, wheelMax: 0.17, blob: [2.15, 5.2],
@@ -676,12 +714,13 @@ export class CarView {
     shockMat ??= new THREE.MeshLambertMaterial({ color: 0xd9a21b });
     this.wheels = [];
     const wg = isR12 ? (sh.wheel ??= kit.wheel()) : getWheelGeo();
+    const wgR = isR12 && kit.wheelRear ? (sh.wheelRear ??= kit.wheelRear()) : wg; // duales atrás (colectivo)
     this.wheelGeoRef = wg; this.wheelMat = mat;
     const wx = isR12 ? spec.track : WX, wzF = isR12 ? spec.axleF : WZ, wzR = isR12 ? spec.axleR : WZ, wr = M.wheelR;
     for (const [x, z, front] of [[wx, wzF, true], [-wx, wzF, true], [wx, -wzR, false], [-wx, -wzR, false]]) {
       const pivot = new THREE.Group();
       pivot.position.set(x, wr, z);
-      const spinner = new THREE.Mesh(wg, mat);
+      const spinner = new THREE.Mesh(front ? wg : wgR, mat);
       spinner.castShadow = true;
       pivot.add(spinner);
       this.root.add(pivot);
@@ -697,10 +736,20 @@ export class CarView {
 
     // R12: eje rígido trasero (se ve abajo, une las dos ruedas de atrás)
     if (isR12 && spec.rigidRear) {
-      this.axle = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, wx * 2 - 0.1, 6), new THREE.MeshLambertMaterial({ color: 0x222224 }));
-      this.axle.rotation.order = 'ZXY';
-      this.axle.position.set(0, wr, -wzR);
-      this.root.add(this.axle);
+      // ejes pórtico (Unimog): el tubo va más arriba que el centro de la rueda y en cada punta hay una
+      // caja de engranajes que baja hasta la maza; los dos ejes son rígidos
+      const P = M.portal || 0, axMat = new THREE.MeshLambertMaterial({ color: 0x222224 });
+      const mk = (z) => { const m = new THREE.Mesh(new THREE.CylinderGeometry(P ? 0.07 : 0.035, P ? 0.07 : 0.035, wx * 2 - (P ? 0.5 : 0.1), 6), axMat); m.rotation.order = 'ZXY'; m.position.set(0, wr + P, z); this.root.add(m); return m; };
+      this.axle = mk(-wzR);
+      if (P) {
+        this.axleF = mk(wzF);
+        sh.portalBox ??= new THREE.BoxGeometry(0.16, P + 0.22, 0.3).translate(0, P / 2, 0);
+        for (const w of this.wheels) { // la caja del pórtico gira con la dirección pero no con la rueda
+          const b = new THREE.Mesh(sh.portalBox, axMat);
+          b.position.x = -Math.sign(w.attach.x) * 0.2;
+          w.pivot.add(b);
+        }
+      }
     }
 
     const blobGeo = new THREE.PlaneGeometry(M.blob[0], M.blob[1]);
@@ -1088,10 +1137,11 @@ export class CarView {
       w.shock.quaternion.setFromUnitVectors(_up0, dir.divideScalar(len));
       w.shock.scale.set(1, len, 1);
     });
-    if (this.axle) {
-      const a = this.wheels[2].pivot.position.y, b = this.wheels[3].pivot.position.y;
-      this.axle.position.y = (a + b) / 2;
-      this.axle.rotation.set(0, 0, Math.PI / 2 + Math.atan2(a - b, this.spec.track * 2));
+    for (const [ax, i] of [[this.axle, 2], [this.axleF, 0]]) {
+      if (!ax) continue;
+      const a = this.wheels[i].pivot.position.y, b = this.wheels[i + 1].pivot.position.y;
+      ax.position.y = (a + b) / 2 + (this.M.portal || 0);
+      ax.rotation.set(0, 0, Math.PI / 2 + Math.atan2(a - b, this.spec.track * 2));
     }
 
     // --- Cabeceo al acelerar/frenar y rolido al doblar (más marcados: suspensión blanda).

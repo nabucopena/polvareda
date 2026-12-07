@@ -17,7 +17,7 @@ export const ACTIONS = [
   { id: 'aux', group: 'Auto', label: 'Luces auxiliares (las de rally de cada auto)', keys: ['KeyG'] },
   { id: 'shiftUp', group: 'Caja manual (autos de época)', label: 'Subir un cambio (R → N → 1ª … última)', keys: ['KeyE'] },
   { id: 'shiftDown', group: 'Caja manual (autos de época)', label: 'Bajar un cambio', keys: ['KeyQ'] },
-  { id: 'diff', group: 'Tracción (Niva)', label: 'Diferencial central: libre → trabado → trabado con reductora (la reductora, parado)', keys: ['KeyY'] },
+  { id: 'diff', group: 'Tracción (Niva, Unimog)', label: 'Niva: central libre → trabado → con reductora (parado). Unimog: 4x2 → 4x4 → 4x4 con bloqueos', keys: ['KeyY'] },
   { id: 'lights', group: 'Luces', label: 'Luces: apagadas → posición → bajas', keys: ['KeyL'] },
   { id: 'high', group: 'Luces', label: 'Altas (se suman a las bajas)', keys: ['KeyK'] },
   { id: 'signalL', group: 'Luces', label: 'Guiño izquierdo (se corta solo al enderezar)', keys: ['KeyZ'] },

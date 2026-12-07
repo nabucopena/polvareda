@@ -1,10 +1,10 @@
 // Choques en 2D (vista desde arriba): el auto son dos círculos (trompa y cola),
 // los objetos del escenario son círculos con altura. Simple, barato y estable.
 
-const CAR_R = 1.15; // radio máximo de cada círculo del auto (el truck; el R12 es más chico)
+const CAR_R = 1.32; // radio máximo de cada círculo del auto (el colectivo; los autos son más chicos)
 const CAR_OFF = 1.35; // distancia de cada círculo al centro (si el auto no trae ficha)
-// Círculos del auto según su ficha: [adelante, atrás] y radio.
-const circles = (car) => { const S = car.spec; return S ? [S.colF, S.colR, S.carR] : [CAR_OFF, -CAR_OFF, CAR_R]; };
+// Círculos del auto según su ficha: posiciones a lo largo (adelante, atrás; el colectivo, cuatro) y radio.
+const circles = (car) => { const S = car.spec; return S ? [S.colZ ?? [S.colF, S.colR], S.carR] : [[CAR_OFF, -CAR_OFF], 1.15]; };
 
 export class Colliders {
   constructor(terrain) {
@@ -44,9 +44,9 @@ export class Colliders {
   resolve(sim) {
     const sx = Math.sin(sim.yaw), sz = Math.cos(sim.yaw);
     let hit = 0;
-    const [oF, oR, carR] = circles(sim);
-    for (let s = -1; s <= 1; s += 2) {
-      const off = s > 0 ? oF : oR;
+    const [offs, carR] = circles(sim);
+    for (const off of offs) {
+      const s = off >= 0 ? 1 : -1;
       const cx = sim.pos.x + sx * off, cz = sim.pos.z + sz * off;
       const b = this.grid.get(this.key(Math.floor(cx / this.cell), Math.floor(cz / this.cell)));
       if (!b) continue;
@@ -97,16 +97,15 @@ export class Colliders {
 export function collideCars(me, other) {
   if (Math.abs(me.pos.y - other.pos.y) > 1.8) return 0;
   const dxc = me.pos.x - other.pos.x, dzc = me.pos.z - other.pos.z;
-  if (dxc * dxc + dzc * dzc > 36) return 0;
+  if (dxc * dxc + dzc * dzc > 100) return 0;
   const ax = Math.sin(me.yaw), az = Math.cos(me.yaw);
   const bx = Math.sin(other.yaw), bz = Math.cos(other.yaw);
-  const [aF, aR, aRad] = circles(me), [bF, bR, bRad] = circles(other);
+  const [aOff, aRad] = circles(me), [bOff, bRad] = circles(other);
   let best = 0, nx = 0, nz = 0, side = 0;
-  for (let i = -1; i <= 1; i += 2) {
-    const oa = i > 0 ? aF : aR;
+  for (const oa of aOff) {
+    const i = oa >= 0 ? 1 : -1;
     const px = me.pos.x + ax * oa, pz = me.pos.z + az * oa;
-    for (let j = -1; j <= 1; j += 2) {
-      const ob = j > 0 ? bF : bR;
+    for (const ob of bOff) {
       const qx = other.pos.x + bx * ob, qz = other.pos.z + bz * ob;
       const dx = px - qx, dz = pz - qz;
       const d = Math.hypot(dx, dz);

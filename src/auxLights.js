@@ -19,6 +19,10 @@ export const AUX = {
   falcon: { label: 'dos Hella redondos grandes sobre el paragolpes, como en el TC', shape: 'round', r: 0.1, depth: 0.11, beam: 'drive', cd: 200000, lamps: [[0.36, 0.43, 2.32], [-0.36, 0.43, 2.32]] },
   // Torino de la Marathon de la Route y del TC: dos redondos grandes sobre el paragolpes (además de los de iodo de fábrica)
   torino: { label: 'dos Marchal redondos grandes sobre el paragolpes, como en Nürburgring', shape: 'round', r: 0.095, depth: 0.11, beam: 'drive', cd: 210000, lamps: [[0.3, 0.55, 2.24], [-0.3, 0.55, 2.24]] },
+  // colectivo: dos faros de largo alcance redondos debajo del paragolpes
+  bus: { label: 'dos redondos de largo alcance debajo del paragolpes', shape: 'round', r: 0.08, depth: 0.1, beam: 'drive', cd: 150000, lamps: [[0.45, 0.4, 4.82], [-0.45, 0.4, 4.82]] },
+  // Unimog: dos faros de trabajo arriba de la cabina
+  unimog: { label: 'dos faros de trabajo arriba de la cabina', shape: 'rect', w: 0.22, h: 0.14, depth: 0.12, beam: 'flood', cd: 110000, bar: true, lamps: [[0.5, 2.36, 0.62], [-0.5, 2.36, 0.62]] },
   // Niva de expedición y del Dakar: barra en el portaequipaje del techo con cuatro redondos
   niva: { label: 'cuatro redondos en una barra sobre el techo, como los Niva del Dakar', shape: 'round', r: 0.08, depth: 0.1, beam: 'flood', cd: 140000, bar: true, lamps: [[0.18, 1.74, 0.12], [0.5, 1.74, 0.12], [-0.18, 1.74, 0.12], [-0.5, 1.74, 0.12]] },
   // C-10 de campo: dos faros rectangulares de trabajo arriba de la cabina

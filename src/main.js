@@ -117,7 +117,7 @@ const AUX_BEAMS = {
   flood: { half: 0.8, cookie: beamCookie((h, v) => g2(h, 18) * g2(v + 0.8, 1.8) + 0.2 * g2(h, 32) * g2(v + 3, 3), 0.8, 256) },
 };
 // Intensidad máxima por faro (candelas) de cada auto. El trophy truck lleva además una barra de luces.
-const BEAM_CD = { c10: { low: 18000, high: 42000 }, niva: { low: 18000, high: 45000 }, falcon: { low: 20000, high: 50000 }, c3cv: { low: 14000, high: 34000 }, r12: { low: 18000, high: 45000 }, p504: { low: 20000, high: 52000 }, d1500: { low: 18000, high: 44000 }, torino: { low: 20000, high: 50000 }, truck: { low: 26000, high: 160000 } };
+const BEAM_CD = { c10: { low: 18000, high: 42000 }, niva: { low: 18000, high: 45000 }, falcon: { low: 20000, high: 50000 }, c3cv: { low: 14000, high: 34000 }, r12: { low: 18000, high: 45000 }, p504: { low: 20000, high: 52000 }, d1500: { low: 18000, high: 44000 }, torino: { low: 20000, high: 50000 }, bus: { low: 16000, high: 38000 }, unimog: { low: 16000, high: 38000 }, truck: { low: 26000, high: 160000 } };
 const CD_TO_GAME = 0.18; // de candelas a la escala de luz del juego (calibrado a ojo con la noche)
 // Luces: L recorre apagadas → posición → bajas; K prende/apaga las altas. Los focos existen siempre
 // (cantidad fija: no se recompilan los materiales); sólo cambia su intensidad.
@@ -168,7 +168,7 @@ function updateRemoteBeams() {
   });
 }
 // posición de los faros en cada auto: [x, y, z]
-const LAMPS = { c10: [0.72, 0.88, 2.02], niva: [0.6, 0.83, 1.72], falcon: [0.715, 0.6, 2.15], c3cv: [0.49, 0.86, 1.45], truck: [0.72, 1.22, 2.6], r12: [0.52, 0.63, 1.9], p504: [0.6, 0.675, 2.1], d1500: [0.61, 0.62, 1.93], torino: [0.62, 0.63, 2.15] };
+const LAMPS = { c10: [0.72, 0.88, 2.02], niva: [0.6, 0.83, 1.72], falcon: [0.715, 0.6, 2.15], c3cv: [0.49, 0.86, 1.45], truck: [0.72, 1.22, 2.6], r12: [0.52, 0.63, 1.9], p504: [0.6, 0.675, 2.1], d1500: [0.61, 0.62, 1.93], torino: [0.62, 0.63, 2.15], bus: [0.75, 0.86, 4.8], unimog: [0.83, 1.11, 1.79] };
 function attachHeadlights() {
   if (!view) return;
   for (const l of headlights) view.body.add(l, l.target);
@@ -253,7 +253,7 @@ let myCarColor = null, myCarId = null;
 function setMyCar(color, carId = prefs.car) {
   if (view && color === myCarColor && carId === myCarId) return;
   myCarColor = color;
-  if (carId !== myCarId) { myCarId = carId; sim.manual = !!vehicleById(carId).drive; sim.setSpec(vehicleById(carId)); sim.centerLock = sim.lowRange = false; queueMicrotask(renderHelp); }
+  if (carId !== myCarId) { myCarId = carId; sim.manual = !!vehicleById(carId).drive; sim.setSpec(vehicleById(carId)); sim.centerLock = sim.lowRange = sim.axleLock = false; queueMicrotask(renderHelp); }
   const old = view;
   if (old) { scene.remove(old.object); old.dispose(); }
   view = new CarView(hex(color), accentFor(color), numberFor(color), sim.spec);
@@ -546,7 +546,7 @@ function prepareRace(slot, count, state = 'countdown', goAt = null) {
   // lo que se toca manejando no pasa de una carrera a otra: siempre se larga con luces, limpias,
   // guiños y balizas apagados, el diferencial libre y la caja en punto muerto
   sim.lights = 0; sim.highBeam = false; sim.signal = 0; sim.sigArmed = false; sim.hazard = false;
-  sim.hornOn = false; sim.centerLock = false; sim.lowRange = false; sim.aux = false;
+  sim.hornOn = false; sim.centerLock = false; sim.lowRange = false; sim.axleLock = false; sim.aux = false;
   wiperMode = 0;
   repairMsg = 0;
   race.state = state;
@@ -849,7 +849,7 @@ function renderHelp() {
     `${k('signalL')} ${k('signalR')} guiños · ${k('hazard')} balizas`,
     `${k('ignition')} llave · ${k('horn')} bocina`,
     `${k('spare')} auxilio · ${k('water')} agua · ${k('wipers')} limpia`,
-    ...(sim?.spec?.drive?.awd ? [`${k('diff')} diferencial / reductora`] : []),
+    ...(sim?.spec?.drive?.partTime ? [`${k('diff')} 4x2 / 4x4 / bloqueos`] : sim?.spec?.drive?.awd ? [`${k('diff')} diferencial / reductora`] : []),
     `${k('reset')} empujar volcado · ${k('camera')} cámara`,
     `${k('mirror')} espejo · ${k('assist')} autocorr.`,
     `${k('notes')} copiloto`,
@@ -861,6 +861,7 @@ function renderHelp() {
 }
 $('btnKeys').onclick = () => { renderKeys(); show('controls'); };
 $('btnKeysBack').onclick = () => { input.capture = null; show('menu'); };
+
 $('btnKeysReset').onclick = () => { input.resetBindings(); renderKeys(); renderHelp(); };
 renderHelp();
 
@@ -871,6 +872,8 @@ const CAR_DESC = {
   c10: 'General Motors Argentina, 1966: seis en línea 230 de 125 HP, 0 a 100 en 18 s, 130 km/h, caja de 3 en la columna, caja Stepside. Cómoda como un auto grande; frena con tambores (72 m de 100 a 0) y vacía la cola es liviana.',
   niva: 'VAZ (URSS), el de los 90: 1600 de 80 CV, 0 a 100 en ~21 s, 132 km/h. Doble tracción permanente: con Y trabás el diferencial central y, parado, ponés la reductora. Sube lo que los otros no.',
   falcon: 'Sprint, como el de la prueba de Corsa de 1977: seis en línea 3.6 de 166 HP, 0 a 100 en 10,8 s, 180 km/h, caja de 4 al piso, butacas y consola. Muy elástico y frena muy bien; atrás no tiene barra: zapatea en el empedrado y la cola se desacomoda en curvas rápidas.',
+  unimog: 'Mercedes-Benz Unimog 406 (Gaggenau, 1963–89), el U 84 de cabina cerrada: diésel OM 353 de 84 CV a 2550, caja de 6 en dos grupos y dos reversas, ejes pórtico (44 cm de despeje), espirales largos que copian todo, 3,7 t, 75–80 km/h. Con 4x4 sube cuestas de 50 % en tierra; con tracción trasera sola, apenas 25 %. Tracción delantera y bloqueos de los dos ejes se ponen andando. Lento y alto, pero no lo para nada; en asfalto los tacos patinan y con los bloqueos no dobla.',
+  bus: 'Colectivo urbano de los 70 sobre chasis Mercedes-Benz LO 1114 (Virrey del Pino): diésel OM 352 de 5,7 litros y 130 CV, caja de 5 al piso, 7 toneladas, 90 km/h y 0 a 60 en unos 30 s. Ruedas traseras duales, frenos de aire; alto y largo (8,6 m): en las curvas se inclina mucho, frena largo y en las horquillas hay que abrirse. Los choferes arrancaban en segunda.',
   torino: 'IKA 1967, como el de la prueba de Parabrisas: Tornado 3.8 con árbol a la cabeza y tres Weber, 176 HP, 0 a 100 en 10,3 s, 199 km/h, caja ZF de 4 al piso. Cupé sin parante; suspensión dura, subvira marcado y en tierra flota. El más rápido de los autos de calle.',
   c3cv: 'Citroën Argentina, años 70: bóxer de 602 cc enfriado por aire, 32 CV, 0 a 100 en ~38 s, 110 km/h, tracción delantera. Suspensión interconectada: copia los pozos, cabecea y se inclina muchísimo.',
   d1500: 'Chrysler Fevre 1975, como el de la prueba de Corsa: 1.5 de 72 HP SAE con la automática Borg Warner 45 de 4, 0 a 100 en 18 s, 144 km/h, tracción trasera. Liviano, ágil y silencioso; frena muy bien.',
@@ -881,6 +884,7 @@ function carDesc(id) {
   const k = (a) => input.bindings[a].map(keyName).join('/') || '—';
   const D = vehicleById(id).drive;
   if (D?.converter) return (CAR_DESC[id] || '') + ` Caja automática con palanca R · N · D · 3 · 2: ${k('shiftUp')} la empuja hacia la R y ${k('shiftDown')} la trae hacia el 2 (en 3 y 2 rebaja y frena con el motor en las bajadas). La R entra sólo parado. Se larga en D; en D y en R camina solo si no frenás. ${k('brake')} y ${k('reverse')} sólo frenan.`;
+  if (D?.partTime) return (CAR_DESC[id] || '') + ` Caja de 6 en dos grupos: ${k('shiftUp')} sube y ${k('shiftDown')} baja (se larga en punto muerto); bajando de 1ª entran las dos reversas (R1 y R2). ${k('diff')}: 4x2 → 4x4 → 4x4 con los bloqueos de los dos ejes (se ponen andando).`;
   return (CAR_DESC[id] || '') + (D ? ` Caja manual: ${k('shiftUp')} sube y ${k('shiftDown')} baja (se larga en punto muerto).` : '');
 }
 for (const sel of [$('carSel'), $('lobbyCar')]) {
@@ -1322,7 +1326,8 @@ function updateCamera(dt) {
   camera.up.set(0, 1, 0);
   if (mode === 'menu') {
     cam.orbit += dt * 0.12;
-    camera.position.set(sim.pos.x + Math.sin(cam.orbit) * 8.5, sim.pos.y + 2.6, sim.pos.z + Math.cos(cam.orbit) * 8.5);
+    const od = 8.5 + (view?.spec.camBack ?? 0) * 1.1; // el colectivo es largo: la vuelta, más abierta
+    camera.position.set(sim.pos.x + Math.sin(cam.orbit) * od, sim.pos.y + 2.6 + (view?.spec.camUp ?? 0), sim.pos.z + Math.cos(cam.orbit) * od);
     camera.lookAt(sim.pos.x, sim.pos.y + 1.2, sim.pos.z);
     sky.position.copy(camera.position);
     return;
@@ -1345,8 +1350,8 @@ function updateCamera(dt) {
     // La cámara va más alta que el techo (2,5 m) y apunta lejos: el auto queda en el tercio
     // inferior y la pista de adelante se ve por encima de él.
     const far = cam.mode === 1;
-    const dist = far ? 11 : 7.4 + clamp(speed, 0, 50) * 0.03;
-    const height = far ? 5.6 : 4.1;
+    const dist = (far ? 11 : 7.4 + clamp(speed, 0, 50) * 0.03) + (view.spec.camBack ?? 0);
+    const height = (far ? 5.6 : 4.1) + (view.spec.camUp ?? 0);
     const fx = Math.sin(cam.yaw), fz = Math.cos(cam.yaw);
     camera.position.set(sim.pos.x - fx * dist, cam.y + height, sim.pos.z - fz * dist);
     const minY = W.terrain.heightAt(camera.position.x, camera.position.z) + 1.0;
@@ -1453,8 +1458,9 @@ function renderMirror() {
   if (mode !== 'menu' && innerMirrorOn()) renderInnerMirrors(); // queda listo para el próximo cuadro
   if (!mirrorVisible()) return;
   const m = view.root.matrixWorld;
-  mirror.cam.position.copy(_v.set(0, 2.5, -3.1).applyMatrix4(m));
-  mirror.cam.lookAt(_v.set(0, 1.9, -30).applyMatrix4(m));
+  const S = view.spec, mz = Math.min(-3.1, (S.colR ?? -1) - (S.carR ?? 1) - 0.3), my = Math.max(2.5, (S.roof ?? 0) + 0.35);
+  mirror.cam.position.copy(_v.set(0, my, mz).applyMatrix4(m));
+  mirror.cam.lookAt(_v.set(0, my - 0.6, -30).applyMatrix4(m));
   mirror.cam.far = camera.far; // tiene que llegar hasta la esfera del cielo
   if ((mirrorFrame = (mirrorFrame + 1) | 0) % 2 === 0) { // la escena del espejo, un cuadro sí y uno no
     mirror.cam.updateProjectionMatrix();
@@ -1643,11 +1649,13 @@ function updateHud(dt) {
   if (!inGame) { $msg.textContent = ''; $sub.textContent = ''; $warn.style.display = 'none'; return; }
 
   $speed.textContent = Math.round(sim.speed * 3.6);
-  const awd = sim.spec.drive?.awd ? (sim.lowRange ? ' 4L' : ' 4H') + (sim.centerLock ? '🔒' : '') : '';
+  const awd = sim.spec.drive?.partTime ? (sim.centerLock ? ' 4x4' : ' 4x2') + (sim.axleLock ? '🔒' : '')
+    : sim.spec.drive?.awd ? (sim.lowRange ? ' 4L' : ' 4H') + (sim.centerLock ? '🔒' : '') : '';
+  const rev = sim.gear === -1 && !(sim.spec.drive?.reverseRatios?.length > 1) ? 'R' : 'R' + -sim.gear;
   const D = sim.spec.drive;
   const gtxt = !D ? '' : D.converter
     ? (sim.gear === -1 ? 'R' : sim.gear === 0 ? 'N' : (sim.autoMax >= D.gears.length ? 'D' : sim.autoMax) + ' ' + sim.gear + 'ª') + ' · '
-    : (sim.gear === -1 ? 'R' : sim.gear === 0 ? 'N' : sim.gear + 'ª') + awd + ' · ';
+    : (sim.gear < 0 ? rev : sim.gear === 0 ? 'N' : sim.gear + 'ª') + awd + ' · ';
   if ($gear.textContent !== gtxt) $gear.textContent = gtxt;
   hudTimer -= dt;
   if (hudTimer <= 0) {
@@ -1905,7 +1913,12 @@ function handleKeys() {
   if (input.action('signalR')) { sim.signal = sim.signal === 1 ? 0 : 1; sim.sigArmed = false; }
   if (input.action('hazard')) { sim.hazard = !sim.hazard; toast(sim.hazard ? 'Balizas' : 'Balizas apagadas'); }
   if (input.action('diff')) {
-    if (!sim.spec.drive?.awd) toast('Este auto no tiene doble tracción');
+    if (sim.spec.drive?.partTime) {
+      // Unimog: 4x2 → 4x4 (delantera conectada) → 4x4 con los bloqueos de los dos ejes → 4x2. Neumático: se pone andando.
+      if (!sim.centerLock) { sim.centerLock = true; toast('Tracción delantera conectada (4x4): los dos ejes juntos, no hay diferencial central'); }
+      else if (!sim.axleLock) { sim.axleLock = true; toast('Bloqueos de diferencial puestos: las dos ruedas de cada eje giran igual (cuesta doblar)'); }
+      else { sim.centerLock = false; sim.axleLock = false; toast('Tracción trasera sola (4x2), diferenciales libres'); }
+    } else if (!sim.spec.drive?.awd) toast('Este auto no tiene doble tracción');
     else {
       // libre (4H) → trabado (4H🔒) → trabado con reductora (4L🔒, sólo parado) → libre
       const stopped = Math.abs(sim.forwardSpeed) < 1;
@@ -2088,9 +2101,9 @@ function frame(now) {
   if (sim.spec.drive && sim.gear !== lastGear) { if (lastGear !== null && inGameNow) audio.clunk(0.45); lastGear = sim.gear; }
   // Luces de freno: prendidas mientras se pisa el freno (Espacio siempre, aunque esté parado). La
   // tecla de frenar/reversa también, salvo cuando está haciendo andar el auto marcha atrás.
-  const revGear = sim.manual ? false : sim.spec.drive ? sim.gear === -1 : sim.forwardSpeed < 0.3;
+  const revGear = sim.manual ? false : sim.spec.drive ? sim.gear < 0 : sim.forwardSpeed < 0.3;
   sim.braking = input.held('brake') || (sim.manual ? sim.pedalBrake(inp) > 0 : inp.brake > 0 && (inp.noReverse || !revGear)) || (!sim.manual && inp.throttle > 0 && sim.forwardSpeed < -0.3);
-  sim.reversing = sim.spec.drive ? sim.gear === -1 : sim.forwardSpeed < -0.5;
+  sim.reversing = sim.spec.drive ? sim.gear < 0 : sim.forwardSpeed < -0.5;
   // Guiños: se cortan solos al enderezar el volante después de doblar (como el de verdad).
   if (sim.signal) {
     const s = sim.steer * sim.signal;

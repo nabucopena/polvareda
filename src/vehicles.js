@@ -548,5 +548,136 @@ export const TORINO = {
   roof: 1.36, hood: [0, 0.88, 1.7],
 };
 
-export const VEHICLES = [TRUCK, R12, P504, D1500, C3CV, FALCON, TORINO, NIVA, C10];
+/**
+ * Colectivo Mercedes-Benz LO 1114 (Mercedes-Benz Argentina, Virrey del Pino, 1970–88; más de
+ * 29.000 hechos), con carrocería urbana "frontal" de los 70. El chasis es el del camión L 1114
+ * hecho acá; la carrocería la ponía cada carrocero (El Detalle, La Favorita, San Juan, El Cóndor…).
+ * - Motor OM 352: seis en línea diésel de inyección directa, 5675 cc (97 × 128), 17:1. 130 CV DIN
+ *   (147 SAE) a 2800 rpm, regulado; 37 mkg DIN (41 SAE) a 2000 (ficha del LPO 1113 brasileño, el
+ *   mismo conjunto, y la del OF 1114 argentino).
+ * - Caja MB G 3/36-5/8,98 de cinco sincronizadas: 8,98 · 4,769 · 2,754 · 1,66 · 1:1, reversa 8,29
+ *   (Wikipedia, OF 1114). Diferencial simple; el LO 1114 traía 40:7 (5,714) o 49:7 (7,0): con el
+ *   5,714 y cubiertas 9.00 × 20 (r ≈ 0,49 m) da ~90 km/h a 2800 (la ficha del LPO: 90,1).
+ *   "Jamás usé la primera", dice un chofer: arranca en segunda.
+ * - Entre ejes 4,20 / 4,83 / 5,17 m (este, el de 4,83: largo ~8,6 m), ancho 2,48, alto ~2,9.
+ *   Chasis vacío ~3300 kg, con la carrocería y el chofer ~7200 kg; bruto 11.000.
+ * - Elásticos adelante y atrás con amortiguadores y barras; frenos hidráulicos de dos circuitos con
+ *   servo de aire (tambores); dirección hidráulica ZF 8062; giro de ~17,7 m de diámetro.
+ */
+export const BUS = {
+  id: 'bus',
+  name: 'Colectivo Mercedes LO 1114',
+  model: 'bus',
+  mass: 7200,
+  tough: { body: 2.2, susp: 2.0 }, // chasis de camión
+  gH: 9.81,
+  // vacío lleva más peso atrás: el motor adelante, pero toda la caja y la cola larga
+  axleF: 2.9, axleR: 1.93, track: 0.95, frontFrac: 0.4,
+  // elásticos de camión: duro y saltón vacío, se hamaca en los pozos
+  sag: 0.1, travel: 0.22, bump: 320, dampC: 1.4, dampR: 2.0,
+  pitchI: 3.5, rollSI: 0.75, longTransfer: 0.5, latTransfer: 0.75,
+  // centro de gravedad alto (~1,2 m): en las curvas se inclina mucho y puede volcar
+  cgH: 1.2, halfW: 0.95, rollI: 2.6, tripG: 2.0,
+  dig: 1,
+  rigidRear: true,
+  flatDrop: 0.12,
+  engine: 0, brake: 0, reverse: 0, maxReverse: 6, aero: 0,
+  wheelbase: 4.83,
+  steerMaxAngle: 0.6, // ~17,7 m de giro
+  steerWheel: { turns: 5, rate: 520, rateBack: 560, parked: 0.75 }, // hidráulica: liviana pero lenta
+  understeer: 0.016,
+  latMu: 0.72, // cubiertas de lona de camión
+  grip: 6, airSteer: 0.3,
+  wheelR: 0.49,
+  drive: {
+    fwd: false,
+    gears: [8.98, 4.769, 2.754, 1.66, 1.0], reverseRatio: 8.29, final: 5.714,
+    // par neto (Nm): ~360 a 1600–2000, 130 CV a 2800; el regulador corta arriba de 2800
+    torque: [[600, 230], [1000, 300], [1400, 345], [2000, 360], [2400, 345], [2800, 318], [2950, 200], [3050, 60]],
+    displ: 5.675,
+    idle: 600, redline: 2900, upshift: 2750, downshift: 1300, launch: 1100, shiftTime: 0.9,
+    eff: 0.86,
+    inertia: 0.0009, // motor y volante grandes, pero 7 toneladas
+    roll: 0.09, // cubiertas de camión infladas duras
+    aero: 0.00047, // Cd ~0,8 × 7 m² / 7200 kg
+    offroad: 0.22,
+    brakeMu: 0.5, // tambores con servo de aire
+    voice: { bright: 0.35, body: 1.7, cyl: 6 }, // diésel grave
+  },
+  // cuatro círculos para los choques (es largo)
+  carR: 1.3, colF: 3.45, colR: -2.52, colZ: [3.45, 1.15, -1.15, -2.52],
+  eye: [0.72, 2.12, 3.62], look: [0.72, 1.85, 30],
+  roof: 2.86, hood: [0, 1.25, 4.85],
+  camBack: 5, camUp: 1.4, // la cámara de atrás más lejos y más alta
+};
+
+/**
+ * Mercedes-Benz Unimog 406 (Gaggenau, 1963–89; 37.069 hechos), el U 84 con cabina cerrada.
+ * - Motor OM 353 (la familia del OM 352 del colectivo): seis en línea diésel de inyección
+ *   directa, 5675 cc, 84 PS DIN (62 kW) a 2550 rpm (régimen nominal), 25,9 kpm (254 Nm) DIN.
+ *   La caja aguanta 27 kpm: por eso nunca le dieron más. Sin carga el regulador lo deja subir
+ *   hasta ~2900 (foros: estos motores cortan entre 2900 y 3100).
+ * - Caja UG-2/27 totalmente sincronizada, de cuatro marchas en dos grupos = 6 adelante
+ *   (14,53 · 8,66 · 4,50 · 2,69 · 1,65 · 1:1, foro pirate4x4) y DOS REVERSAS por un grupo de
+ *   inversión aparte que sólo anda con el grupo bajo (relaciones supuestas, como 1ª y 2ª).
+ * - Ejes PÓRTICO: el tubo va por arriba del centro de la rueda y en cada punta una caja de
+ *   engranajes baja hasta la maza (27:13) — de ahí el despeje enorme (~44 cm) —; diferencial
+ *   22:7. Total de serie 6,527. Con 10.5–20 (r ≈ 0,48 m): ~71 km/h a 2550 en 6ª y ~80 al corte
+ *   (Traktorenlexikon: 80 km/h; foro: 72 a 2550 con 12.5–20).
+ * - Tracción trasera con la delantera conectable y bloqueos de diferencial en los dos ejes, por
+ *   garras con mando neumático: se ponen andando. No hay diferencial central.
+ * - Suspensión: espirales con amortiguadores en los cuatro, ejes guiados por TUBOS DE EMPUJE (el
+ *   árbol de transmisión va adentro) y barras Panhard: los ejes se cruzan muchísimo y las ruedas
+ *   siguen apoyadas. Frenos hidráulicos con servo de aire (discos desde 1973), dirección asistida.
+ * - 2380 mm entre ejes, largo ~4,16 m, ancho ~2,13, alto ~2,33, trocha 1,555; ~3600 kg.
+ */
+export const UNIMOG = {
+  id: 'unimog',
+  name: 'Unimog 406 (U 84)',
+  model: 'unimog',
+  mass: 3700, // ~3600 kg + chofer
+  tough: { body: 1.9, susp: 2.3 }, // chasis de largueros, ejes de tractor
+  gH: 9.81,
+  // ~56 % adelante (el motor largo sobre el eje, la caja vacía)
+  axleF: 1.047, axleR: 1.333, track: 0.78, frontFrac: 0.56,
+  // espirales largos y blandos, mucho recorrido: copia todo y no se cae de las piedras
+  sag: 0.17, travel: 0.42, bump: 260, dampC: 1.25, dampR: 1.9,
+  pitchI: 2.2, rollSI: 0.65, longTransfer: 0.55, latTransfer: 0.6,
+  // alto (ejes pórtico): centro de gravedad a ~1 m; angosto para lo alto que es
+  cgH: 1.0, halfW: 0.78, rollI: 1.9, tripG: 2.2,
+  dig: 1,
+  rigidRear: true,
+  flatDrop: 0.08,
+  engine: 0, brake: 0, reverse: 0, maxReverse: 2.5, aero: 0, // R1 ~9 km/h, R2 ~18
+  wheelbase: 2.38,
+  steerMaxAngle: 0.5, // ~12 m de giro
+  steerWheel: { turns: 4.5, rate: 520, rateBack: 600, parked: 0.6 },
+  understeer: 0.012,
+  latMu: 0.66, // cubiertas de taco de tractor: en asfalto patinan, en barro muerden
+  grip: 6, airSteer: 0.3,
+  wheelR: 0.48,
+  drive: {
+    fwd: false, awd: true, partTime: true, axleLocks: true,
+    gears: [14.53, 8.66, 4.5, 2.69, 1.65, 1.0], reverseRatios: [14.0, 8.4], reverseRatio: 14.0,
+    final: 6.527, // pórtico 27:13 × diferencial 22:7
+    // par neto (Nm): 254 a ~1600, 84 PS a 2550; el regulador corta de ahí hasta ~2900
+    torque: [[600, 185], [1000, 230], [1400, 250], [1600, 254], [2000, 249], [2300, 240], [2550, 232], [2750, 160], [2900, 30]],
+    displ: 5.675,
+    idle: 600, redline: 2750, upshift: 2550, downshift: 1200, launch: 1100, shiftTime: 0.8,
+    eff: 0.8, // dos reducciones más en cada rueda
+    inertia: 0.0014,
+    roll: 0.18, // tacos
+    aero: 0.00051, // Cd ~0,75 × 4,2 m² / 3700 kg
+    offroad: 0.08, // ruedas grandes y despeje: lo que mejor anda fuera del camino
+    brakeMu: 0.6,
+    voice: { bright: 0.4, body: 1.55, cyl: 6 },
+  },
+  carR: 1.05, colF: 0.85, colR: -1.2,
+  eye: [0.42, 1.98, 0.1], look: [0.42, 1.6, 22],
+  roof: 2.3, hood: [0, 1.55, 1.8],
+  camBack: 1.2, camUp: 0.5,
+};
+
+// (el colectivo, BUS, queda deshabilitado por ahora)
+export const VEHICLES = [TRUCK, R12, P504, D1500, C3CV, FALCON, TORINO, NIVA, C10, UNIMOG];
 export const vehicleById = (id) => VEHICLES.find((v) => v.id === id) || TRUCK;
